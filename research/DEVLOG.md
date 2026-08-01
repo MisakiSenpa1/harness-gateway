@@ -12,5 +12,11 @@
   source-provenance requirements.
 - Prepared the first desktop Codex task: V1 persistent Task Store and Event Log
   core skeleton.
+- Created the central bare repository and four permanent isolated worktrees.
+- Disabled non-fast-forward pushes and branch deletion in the central repo.
+- Confirmed this VPS filesystem does not permit the setgid directory mode needed
+  for automatic shared-repository ownership inheritance. Root SSH pushes remain
+  usable during bootstrap, but each push requires an object-ownership check
+  before review or integration.
 - No Gateway runtime, MCP transport, external dependency, production change, or
   deployment has been introduced yet.

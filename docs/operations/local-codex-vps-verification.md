@@ -6,8 +6,15 @@
 /srv/chatgpt-mcp-workspace/harness-gateway-infra/repo.git
 ```
 
-The bare repository is configured as a shared Git repository so root SSH pushes
-remain group-writable by the MCP service account.
+The bare repository is owned by the MCP service account. Root SSH can clone and
+push during bootstrap, but a root push may create root-owned loose Git objects
+on this VPS filesystem. After each push, ChatGPT must verify repository object
+ownership before performing review commits or branch integration.
+
+Do not solve this with mode `777`. A later operations task should provide a
+dedicated Git service identity or a receive-pack wrapper that always runs as the
+repository owner. Until then, one candidate push followed by one ownership check
+is the supported workflow.
 
 ## Desktop workflow
 
@@ -29,6 +36,9 @@ Push only the task branch:
 ```bash
 git push -u origin task/v1-core-skeleton
 ```
+
+After the push, stop and hand the branch name and commit hash to ChatGPT. Do not
+perform another push until the VPS repository ownership check is complete.
 
 ## VPS verification
 

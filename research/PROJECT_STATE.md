@@ -28,6 +28,11 @@ Completed:
 - narrow-waist contract approach accepted
 - local Codex / VPS verification workflow defined
 - V1 core-skeleton execution plan prepared
+- independent central bare repository created at
+  `/srv/chatgpt-mcp-workspace/harness-gateway-infra/repo.git`
+- permanent clean worktrees created for `stable`, `bootstrap/codex`,
+  `research/chatgpt`, and `rescue/main`
+- non-fast-forward pushes and branch deletion disabled in the central bare repo
 
 Pending:
 
@@ -37,6 +42,8 @@ Pending:
 - restart recovery
 - offline health entrypoint
 - authoritative Tokyo VPS verification
+- dedicated non-root Git receive identity; bootstrap currently requires an
+  ownership check after each root SSH push
 
 ## Next action
 
