@@ -1,10 +1,10 @@
 # Codex Plan: V2 Durable Capability Layer
 
-Status: proposed
+Status: accepted
 
 Change origin: `codex-bootstrap`
 
-Review status: `pending-chatgpt-review`
+Review status: `accepted`
 
 Implementation authorized: `false`
 
@@ -25,10 +25,11 @@ V2.0 deterministic context foundation
 ```
 
 Each slice must be implemented on its own future `task/*` branch, reviewed
-independently, and accepted before the next slice starts. Acceptance of this
-planning document does not itself authorize implementation, merge, deployment,
-or creation of an experiment reference. No V2 capability described here is
-implemented at the planning base.
+independently, and accepted before the next slice starts. ChatGPT has accepted
+this planning document, but that acceptance does not itself authorize
+implementation, permanent-branch merge, deployment, or creation of an
+experiment reference. Those remain separate user decisions. No V2 capability
+described here is implemented at the planning base.
 
 ## Required reading
 
@@ -149,11 +150,12 @@ MCP transport.
 Project scope is the exact normalized workspace root. Task scope additionally
 requires an existing task whose workspace root matches the project scope.
 Creation identity consists of memory ID, project root, scope, scope task ID,
-provenance, creator, and creation timestamp; it never changes. An update may
-replace only title, body, and tags, must supply `expected_version`, appends an
-immutable revision, increments the version exactly once, updates the search
-index, and appends a bounded audit event in one transaction. V2.1 has no hard
-delete or scope-changing operation.
+provenance, and creation timestamp; it never changes. `MemoryProvenance.actor`
+is the single canonical creator identity; no separate duplicate `creator` field
+is proposed. An update may replace only title, body, and tags, must supply
+`expected_version`, appends an immutable revision, increments the version
+exactly once, updates the search index, and appends a bounded audit event in one
+transaction. V2.1 has no hard delete or scope-changing operation.
 
 V2.1 has no embeddings, no vector database, and no reflection Agent or memory
 Agent.
@@ -227,6 +229,12 @@ The complete packet size includes all metadata and omission records. Size is
 measured after canonical UTF-8 serialization. Limit values are constants in
 V2.0; a later change requires a reviewed contract/schema version.
 
+Before V2.0 implementation, the contract checkpoint must freeze behavior when
+more than 1,000 event candidates exist: whether excess candidates emit a
+`ContextOmission`, how the omitted count and first omitted event reference are
+computed deterministically, and how tests prove that no silent truncation can
+occur.
+
 ### Memory filtering and search
 
 V2.1 freezes these maximums:
@@ -292,12 +300,20 @@ documents fail explicitly; there is no shadowing by discovery order.
 Loading validates and snapshots text. It never downloads, installs, imports,
 executes, or invokes the instructions in a skill.
 
+Configured administrator skill roots are read-only inputs. V2 may read and
+snapshot validated documents into its own SQLite state, but it must not create,
+modify, delete, install, or otherwise write skill files in those roots.
+
 ### Recovery
 
 V2.3 considers `created`, `active`, and `blocked` tasks recoverable and orders
 them by creation timestamp then task ID. A successful context build may append
 a bounded recovery manifest only after all references have been revalidated in
 the write transaction.
+
+Recovery accepts an explicit manifest identity at its public boundary. If a
+future reviewed API permits the identity to be omitted, its default selection
+rule must be fully deterministic and tested for tasks with multiple manifests.
 
 After process restart, recovery:
 
@@ -532,24 +548,33 @@ V2 excludes:
 
 ## Review checkpoints
 
-1. **Plan review:** ChatGPT reviews this document. Until accepted and followed
-   by explicit user approval, `implementation_authorized` remains `false`.
+1. **Plan review:** ChatGPT has accepted this document. Permanent-branch merge
+   and V2.0 implementation authorization remain separate explicit user
+   decisions; `implementation_authorized` remains `false`.
 2. **V2.0 contract checkpoint:** freeze fields, canonical serialization,
    ordering, limits, failure codes, and read-snapshot behavior before coding.
+   For more than 1,000 event candidates, freeze omission presence, deterministic
+   omitted count, first omitted event reference, and tests prohibiting silent
+   truncation.
 3. **V2.0 candidate review:** review complete diff and tests; advance the
    reviewed baseline only after acceptance.
 4. **V2.1 storage checkpoint:** review memory/revision/FTS schema, CJK token
    fixtures, update transaction, limits, and migration rollback before coding.
+   Freeze one canonical creator/actor representation and persist no duplicate
+   semantic creator field.
 5. **V2.1 candidate review:** review migration, complete diff, restart tests,
    and storage/security impact before advancing.
 6. **V2.2 security checkpoint:** review discovery roots, restricted metadata
    grammar, SemVer, permission declarations, path containment, snapshot schema,
-   and limits before coding.
+   and limits before coding. Freeze administrator roots as read-only inputs:
+   V2 may read and snapshot validated documents but never write skill files
+   there.
 7. **V2.2 candidate review:** review migration, adversarial path/metadata tests,
    complete diff, and proof of non-execution before advancing.
 8. **V2.3 recovery checkpoint:** review manifest/reference schema, exact-version
    resolution, corruption matrix, digest rules, and no-fallback behavior before
-   coding.
+   coding. Prefer explicit manifest identity at the recovery boundary; any
+   default among multiple manifests must be fully deterministic and tested.
 9. **V2.3 candidate review:** run complete offline and authoritative review,
    record remaining limitations, and decide separately whether V2 is eligible
    for a frozen experiment ref. Production deployment remains a separate
@@ -569,7 +594,7 @@ Its handoff metadata remains:
 
 ```text
 change_origin: codex-bootstrap
-review_status: pending-chatgpt-review
+review_status: accepted
 experiment_eligible: false
 implementation_authorized: false
 ```

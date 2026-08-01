@@ -72,9 +72,9 @@ Completed:
 
 ## Current planning phase
 
-A documentation-only candidate plan for the V2 durable capability layer is
-being prepared on `task/v2-capability-plan` from
-`51ebd38485d28a98ac00973b7ff96ebc30554c36`. The proposed slices are:
+ChatGPT reviewed and accepted the substantive V2 durable capability-layer plan
+on `task/v2-capability-plan`, prepared from
+`51ebd38485d28a98ac00973b7ff96ebc30554c36`. The accepted plan defines:
 
 1. V2.0 deterministic bounded `ContextPacket` assembly over task/event inputs;
 2. V2.1 project/task Memory Service with versioned SQLite persistence and
@@ -83,14 +83,15 @@ being prepared on `task/v2-capability-plan` from
    administrator-installed `SKILL.md` resources; and
 4. V2.3 exact-reference cross-session context recovery after process restart.
 
-The plan is pending ChatGPT review. Implementation is not authorized, no V2
-capability is implemented, and no production deployment is implied. V2
-explicitly excludes MCP transport, a Coding Tools MCP client, Tool Broker,
-code/symbol indexing, embeddings/vector search, automatic context compression,
-delegation, additional model calls, Pi/Hermes Agent loops, network skill
-installation, and arbitrary plugin execution.
+No V2 capability is implemented, V2.0 implementation is not authorized, and no
+production deployment is implied. Permanent-branch merge and implementation
+authorization remain separate user decisions. V2 explicitly excludes MCP
+transport, a Coding Tools MCP client, Tool Broker, code/symbol indexing,
+embeddings/vector search, automatic context compression, delegation, additional
+model calls, Pi/Hermes Agent loops, network skill installation, and arbitrary
+plugin execution.
 
 ## Next action
 
-Review `docs/exec-plans/active/v2-capability-layer.md`. Do not begin V2.0 until
-ChatGPT accepts the plan and the user explicitly authorizes implementation.
+Await separate user decisions on permanent-branch merge and V2.0 implementation
+authorization. Do not begin V2.0 without explicit user authorization.

@@ -50,7 +50,7 @@ V1.0 has not been deployed as a production service. It does not yet include an
 MCP transport, Tool Broker, Context Service, Memory Service, Skill Registry,
 delegation, or a second model loop.
 
-## Proposed V2 capability plan
+## Accepted V2 capability plan
 
 The documentation-only V2 plan is at:
 
@@ -58,18 +58,19 @@ The documentation-only V2 plan is at:
 docs/exec-plans/active/v2-capability-layer.md
 ```
 
-It proposes four separately reviewed slices: V2.0 deterministic bounded
+ChatGPT has reviewed and accepted the plan. It defines four separately reviewed
+slices: V2.0 deterministic bounded
 context assembly, V2.1 scoped/versioned memory with SQLite FTS5 and
 CJK-compatible lexical search, V2.2 deterministic local/administrator
 `SKILL.md` validation and snapshots, and V2.3 exact-reference cross-session
 recovery.
 
-The plan is pending ChatGPT review and implementation is not authorized. No V2
-capability is implemented. V2 does not include MCP transport, a Coding Tools
-MCP client, Tool Broker, production deployment, code/symbol indexing,
-embeddings/vector search, automatic context compression, delegation, additional
-model calls, Pi/Hermes Agent loops, network skill installation, or arbitrary
-plugin execution.
+No V2 capability is implemented, and V2.0 implementation is not authorized.
+Permanent-branch merge and implementation authorization remain separate user
+decisions. V2 does not include MCP transport, a Coding Tools MCP client, Tool
+Broker, production deployment, code/symbol indexing, embeddings/vector search,
+automatic context compression, delegation, additional model calls, Pi/Hermes
+Agent loops, network skill installation, or arbitrary plugin execution.
 
 ## Planned module boundary
 

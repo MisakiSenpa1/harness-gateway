@@ -76,6 +76,12 @@
   transport, Coding Tools MCP client, Tool Broker, code indexing, embeddings,
   automatic compression, delegation, model calls, network skill installation,
   plugin execution, deployment, and security-policy changes outside V2.
-- This entry records planning only. ChatGPT review is pending,
-  `implementation_authorized` is `false`, and no runtime code, test, migration,
+- At initial candidate handoff, ChatGPT review was pending,
+  `implementation_authorized` was `false`, and no runtime code, test, migration,
   dependency, service, or permanent branch was changed.
+- ChatGPT subsequently reviewed and accepted the substantive V2 capability-layer
+  plan. No V2 capability is implemented and V2.0 implementation remains
+  unauthorized.
+- Permanent-branch merge and implementation authorization remain separate user
+  decisions. This review closeout changes documentation only and does not begin
+  V2.0.

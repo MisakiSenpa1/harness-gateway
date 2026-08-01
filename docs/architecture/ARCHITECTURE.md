@@ -50,11 +50,13 @@ V1.0 has no MCP transport, Coding Tools MCP client, Tool Broker, Context
 Service, Memory Service, Skill Registry, delegation, or second Agent/model
 loop.
 
-## Proposed V2 planning boundary
+## Accepted V2 planning boundary
 
-The proposed V2 durable capability plan is documented in
-`docs/exec-plans/active/v2-capability-layer.md`. It is pending ChatGPT review,
-and implementation is not authorized. The plan divides future work into a
+The V2 durable capability plan is documented in
+`docs/exec-plans/active/v2-capability-layer.md`. ChatGPT has reviewed and
+accepted the plan, but no V2 capability is implemented and V2.0 implementation
+is not authorized. Permanent-branch merge and implementation authorization
+remain separate user decisions. The plan divides future work into a
 deterministic context foundation, Memory Service, Skill Registry, and
 cross-session recovery.
 
@@ -194,16 +196,17 @@ rules.
 The accepted V1.0 runtime boundary above is authoritative. Additional
 capabilities require separately reviewed execution plans.
 
-### V2 (planned)
+### V2 (accepted plan; not implemented)
 
 - V2.0: deterministic bounded `ContextPacket` foundation over task/event inputs
 - V2.1: project/task Memory Service with SQLite FTS5/CJK lexical search
 - V2.2: deterministic local/administrator `SKILL.md` registry and snapshots
 - V2.3: exact-reference cross-session context recovery
 
-The V2 plan is pending review and does not authorize implementation. It adds no
-MCP transport, Coding Tools MCP client, Tool Broker, delegation, model call, or
-production deployment.
+The V2 plan has been reviewed and accepted, but V2.0 implementation remains
+unauthorized. Permanent-branch merge is a separate user decision. The plan adds
+no MCP transport, Coding Tools MCP client, Tool Broker, delegation, model call,
+or production deployment.
 
 ### V3 (planned)
 
