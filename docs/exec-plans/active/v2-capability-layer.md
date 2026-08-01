@@ -1,0 +1,575 @@
+# Codex Plan: V2 Durable Capability Layer
+
+Status: proposed
+
+Change origin: `codex-bootstrap`
+
+Review status: `pending-chatgpt-review`
+
+Implementation authorized: `false`
+
+Experiment eligible: `false`
+
+Planning base: `51ebd38485d28a98ac00973b7ff96ebc30554c36`
+
+## Purpose
+
+Define V2 as a durable, deterministic capability layer built on the accepted
+V1.0 persistent core. This document plans four incremental slices:
+
+```text
+V2.0 deterministic context foundation
+  -> V2.1 Memory Service
+  -> V2.2 Skill Registry
+  -> V2.3 cross-session recovery
+```
+
+Each slice must be implemented on its own future `task/*` branch, reviewed
+independently, and accepted before the next slice starts. Acceptance of this
+planning document does not itself authorize implementation, merge, deployment,
+or creation of an experiment reference. No V2 capability described here is
+implemented at the planning base.
+
+## Required reading
+
+Before any V2 slice is authorized or implemented, read:
+
+1. `AGENTS.md`
+2. `research/PROJECT_STATE.md`
+3. `research/DEVLOG.md`
+4. `docs/architecture/ARCHITECTURE.md`
+5. `docs/architecture/V1_CORE.md`
+6. `docs/decisions/ADR-0001-frozen-architecture.md`
+7. `docs/decisions/ADR-0002-narrow-waist.md`
+8. this execution plan
+
+## Frozen constraints
+
+All V2 slices preserve these decisions:
+
+1. ChatGPT Web / Mobile is the only primary reasoning and decision Agent.
+2. Harness Gateway is deterministic and model-free.
+3. Coding Tools MCP remains the sole coding execution backend.
+4. Harness Gateway does not reimplement read, edit, shell, Git, PTY, command
+   sandboxing, or workspace-security tools.
+5. Pi and Hermes Agent loops remain outside the primary path.
+6. Delegation remains disabled until V4.
+7. There is no second model loop.
+8. V2 planning and acceptance do not imply production deployment.
+9. V1 task, event, health, migration, and append-only guarantees remain
+   compatible and authoritative.
+10. V2 uses the Python standard library and SQLite facilities already available
+    through `sqlite3`; this plan authorizes no package dependency.
+
+No slice may begin until ChatGPT has reviewed the relevant contract and storage
+design and the user has explicitly authorized that slice.
+
+## Slice and branch discipline
+
+The expected future implementation branches are:
+
+| Slice | Future task branch | Required accepted input |
+| --- | --- | --- |
+| V2.0 | `task/v2-context-foundation` | reviewed V2 plan and current reviewed baseline |
+| V2.1 | `task/v2-memory-service` | accepted V2.0 baseline |
+| V2.2 | `task/v2-skill-registry` | accepted V2.1 baseline |
+| V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
+
+Branch names are planning labels, not branches to create as part of this
+documentation task. Desktop Codex works only in the authorized task branch and
+its worktree. It never updates a permanent ref, changes worktree topology,
+merges, or force-pushes.
+
+## Module boundaries
+
+The following boundaries are proposed for V2. A slice creates only the modules
+it needs after that slice is authorized.
+
+| Module | Planned responsibility | Prohibited responsibility |
+| --- | --- | --- |
+| `core/contracts.py` | Frozen public value objects, enums, and structured domain failures required by the accepted slice | SQL rows, transport payloads, model messages, or speculative post-V2 APIs |
+| `core/context.py` | Read a consistent task/event/capability snapshot and assemble a bounded `ContextPacket` | Model calls, summarization, semantic compression, transport, or tool execution |
+| `memory/store.py` | Create, read, and optimistically revise scoped memories through a storage interface | Raw connection exposure, reflection, autonomous memory writes, or vector storage |
+| `memory/search.py` | Normalize lexical queries and perform bounded deterministic FTS5 filtering | Embeddings, network search, implicit SQL/FTS query syntax, or model ranking |
+| `skills/loader.py` | Read and validate bounded UTF-8 `SKILL.md` documents from configured roots | Download, install, import, execute, or grant permissions |
+| `skills/registry.py` | Resolve validated descriptors and immutable snapshots in deterministic order | Plugin execution, dependency installation, or directory discovery outside configured roots |
+| `core/recovery.py` | Persist and resolve bounded reference manifests and reconstruct packets after restart | Generated summaries, best-effort substitution, task planning, or Agent continuation |
+| `storage/` | Private migrations, transactions, repository queries, FTS tables, and integrity checks | Cross-module business rules or a public raw SQLite connection |
+
+`server.py` remains the offline health entrypoint during V2. No MCP server,
+Coding Tools MCP client, Tool Broker, network listener, or model adapter is
+added by any slice in this plan.
+
+Business modules communicate through public contracts and repository
+interfaces. They must not query another module's private tables or import its
+private SQLite implementation.
+
+## Proposed contracts
+
+These are design candidates to freeze at the pre-implementation checkpoint for
+the slice that first needs them. They do not exist at the planning base. All
+persisted identifiers, text, timestamps, enums, versions, and digests must be
+validated at construction and again when read from storage.
+
+### V2.0 context contracts
+
+- `ContextSourceKind`: the finite V2 source kinds `task`, `event`, `memory`,
+  and `skill`. V2.0 emits only task and event items.
+- `ContextProvenance`: source kind, stable source identifier, source version or
+  event sequence, and lowercase SHA-256 content digest. Filesystem-backed
+  sources also carry a normalized, bounded source-relative locator; absolute
+  discovery roots are configuration, not packet content.
+- `ContextItem`: immutable provenance, an allowlisted content type, and bounded
+  UTF-8 text. Task and event items use canonical JSON text; memory and skill
+  items use their validated persisted text when their slices are accepted.
+- `ContextOmission`: source kind, deterministic omitted-item count, first
+  omitted stable reference, and a finite reason such as `item_limit` or
+  `byte_limit`. Omission is reported and is never a silent fallback.
+- `ContextPacket`: packet schema version, task ID and task version, event
+  watermark, ordered immutable items, ordered omissions, and a lowercase
+  SHA-256 digest of the canonical packet representation. It has no generated
+  timestamp, random packet ID, prompt, or model output.
+
+The digest is computed over canonical UTF-8 serialization with the digest field
+omitted. Tuples or equivalent immutable collections are used at public
+boundaries so callers cannot mutate a validated packet in place.
+
+V2.0 has no model calls, no LLM summarization, no semantic compression, and no
+MCP transport.
+
+### V2.1 memory contracts
+
+- `MemoryScope`: `project` or `task`.
+- `MemoryProvenance`: immutable origin task ID, optional origin event ID,
+  bounded actor, bounded source label, and creation timestamp.
+- `MemoryRecord`: canonical lowercase UUID, normalized project root, scope,
+  optional scope task ID, immutable provenance, current optimistic version,
+  bounded title/body/tags, content digest, and created/updated timestamps.
+
+Project scope is the exact normalized workspace root. Task scope additionally
+requires an existing task whose workspace root matches the project scope.
+Creation identity consists of memory ID, project root, scope, scope task ID,
+provenance, creator, and creation timestamp; it never changes. An update may
+replace only title, body, and tags, must supply `expected_version`, appends an
+immutable revision, increments the version exactly once, updates the search
+index, and appends a bounded audit event in one transaction. V2.1 has no hard
+delete or scope-changing operation.
+
+V2.1 has no embeddings, no vector database, and no reflection Agent or memory
+Agent.
+
+### V2.2 skill contracts
+
+- `SkillScope`: `repository` or `administrator`.
+- `SkillPermission`: a validated declaration from a finite identifier
+  allowlist. A declaration is metadata only and grants no runtime permission.
+- `SkillDescriptor`: deterministic snapshot ID, name, strict semantic version,
+  description, scope, normalized source-relative path, ordered permission
+  declarations, source-content digest, and validated Markdown content.
+
+The snapshot ID is a lowercase SHA-256 digest over scope, normalized
+source-relative path, validated metadata, and exact normalized UTF-8 content.
+A changed document therefore cannot masquerade as an existing immutable
+snapshot. Reuse of the same source/name/version with different content is a
+structured version conflict rather than an implicit replacement.
+
+V2.2 has no automatic download, no automatic installation, no arbitrary Python
+plugin loading, and no automatic execution.
+
+### V2.3 recovery contracts
+
+- `RecoveryReference`: ordinal, source kind, source ID, source
+  version/sequence, and content digest. It contains no generated summary or
+  executable payload.
+- `RecoveryManifest`: canonical lowercase manifest UUID, task ID and version,
+  event watermark, ordered references, expected `ContextPacket` digest,
+  manifest schema version, and creation timestamp.
+
+Manifests and references are append-only. Recovery resolves exact referenced
+versions and verifies every digest before returning a packet. The packet is
+returned only when its recomputed digest matches the manifest.
+
+## Deterministic and bounded behavior
+
+For an identical validated storage snapshot, configured roots, explicit query,
+and limit set, V2 must produce byte-identical canonical results.
+
+### Context assembly
+
+V2.0 opens one consistent SQLite read transaction, reads the task and event
+watermark, and selects candidate items in this order:
+
+1. the task record;
+2. events by database `sequence ASC`;
+3. task-scoped then project-scoped memory results in the ordering defined by
+   V2.1; and
+4. repository then administrator skill snapshots in the ordering defined by
+   V2.2.
+
+Only the categories implemented by the accepted slice participate. The task
+item is mandatory. Other items are included whole until an item or packet limit
+would be exceeded. Content is never sliced, summarized, semantically compressed,
+or rewritten. Excluded candidates produce deterministic `ContextOmission`
+entries. A single source that violates its own source limit is an error rather
+than an omission.
+
+V2.0 freezes these maximums:
+
+| Value | Limit |
+| --- | ---: |
+| items in one packet | 256 |
+| one item content | 65,536 UTF-8 bytes |
+| complete canonical packet | 262,144 UTF-8 bytes |
+| omission groups | 4 |
+| event candidates examined per build | 1,000 |
+
+The complete packet size includes all metadata and omission records. Size is
+measured after canonical UTF-8 serialization. Limit values are constants in
+V2.0; a later change requires a reviewed contract/schema version.
+
+### Memory filtering and search
+
+V2.1 freezes these maximums:
+
+| Value | Limit |
+| --- | ---: |
+| memory title | 512 UTF-8 bytes |
+| memory body | 32,768 UTF-8 bytes |
+| tags per memory | 32 |
+| one normalized tag | 128 UTF-8 bytes |
+| lexical query | 1,024 UTF-8 bytes |
+| search result limit | 1 through 100 |
+
+Search is lexical and offline. Input is normalized with Unicode NFKC,
+case-folding where applicable, bounded whitespace normalization, and escaping
+that prevents callers from injecting raw FTS syntax. SQLite FTS5 with the
+`unicode61` tokenizer indexes Latin/text tokens. A deterministic Python
+standard-library tokenizer also emits separated CJK unigrams and overlapping
+bigrams into a dedicated indexed field; the same tokenizer processes queries.
+This provides CJK-compatible lexical matching without embeddings or an
+external tokenizer.
+
+FTS5 selects the candidate set but does not supply an implicit order. Results
+are ordered by exact scope match (task before project), current revision
+timestamp descending, and memory ID ascending. All filters are explicit and
+parameterized. If FTS5 is unavailable, initialization/search raises a
+structured capability error; there is no silent `LIKE`, full-scan, vector, or
+network fallback.
+
+### Skill discovery and loading
+
+V2.2 reads only explicitly configured administrator roots and explicitly
+configured repository-relative roots resolved beneath the task workspace. It
+does not search home directories or global installation locations as a
+fallback.
+
+| Value | Limit |
+| --- | ---: |
+| `SKILL.md` files considered per registry build | 256 |
+| recursive discovery depth below one configured root | 8 |
+| one `SKILL.md` file | 65,536 UTF-8 bytes |
+| skill name | 128 UTF-8 bytes |
+| semantic version text | 64 UTF-8 bytes |
+| description | 2,048 UTF-8 bytes |
+| permission declarations | 32 |
+| one permission identifier | 128 UTF-8 bytes |
+| normalized source-relative path | 4,096 UTF-8 bytes |
+
+Documents must be UTF-8 and use a documented restricted YAML-front-matter
+subset: explicit `---` delimiters, allowlisted flat scalar keys, and bounded
+scalar lists. Anchors, aliases, tags, nested mappings, executable values, and
+unknown permission identifiers are rejected. This subset is parsed without a
+third-party YAML package. Versions use a strict SemVer 2.0 shape; no dependency
+resolution is performed.
+
+Containment is checked after path resolution. Symlink, junction, reparse-point,
+case-fold, or normalization ambiguity that could escape a configured root is a
+structured boundary failure. Valid documents are ordered by scope priority
+(repository before administrator), normalized source-relative UTF-8 path, name,
+version, and snapshot ID. Duplicate identities and same-version/different-digest
+documents fail explicitly; there is no shadowing by discovery order.
+
+Loading validates and snapshots text. It never downloads, installs, imports,
+executes, or invokes the instructions in a skill.
+
+### Recovery
+
+V2.3 considers `created`, `active`, and `blocked` tasks recoverable and orders
+them by creation timestamp then task ID. A successful context build may append
+a bounded recovery manifest only after all references have been revalidated in
+the write transaction.
+
+After process restart, recovery:
+
+1. loads the selected task and exact manifest;
+2. resolves the recorded task version and event IDs/sequences;
+3. resolves exact memory revision versions and immutable skill snapshots;
+4. verifies each content digest and the configured workspace boundary;
+5. rebuilds using the same category and ordinal order; and
+6. returns the packet only if its canonical digest matches the manifest.
+
+There is no "latest available" substitution, omission of a missing reference,
+filesystem search outside configured roots, or model-generated recovery
+summary. A caller may explicitly request a new context build after handling a
+recovery failure, but recovery never performs that fallback itself.
+
+## Storage and migration strategy
+
+V2 extends the V1 database only through ordered additive migrations. Applied
+migrations remain immutable, checksummed, and fail closed when missing or
+modified.
+
+- **V2.0:** no migration. Context assembly reads V1 task/event repositories
+  through new narrow repository queries and persists no packet.
+- **V2.1:** planned `0002_memory.sql` adds immutable memory identities,
+  append-only versioned revisions, deterministic scope/query indexes, and the
+  FTS5 index. Identity, new revision, current-version pointer, FTS state, and
+  audit event change atomically. Historical revisions remain addressable for
+  recovery.
+- **V2.2:** planned `0003_skill_snapshots.sql` adds immutable, append-only
+  validated skill snapshots and provenance/digest indexes. The filesystem
+  remains the discovery source; snapshot persistence is an audit/recovery copy,
+  not installation or execution. Registry refresh never deletes an older
+  snapshot.
+- **V2.3:** planned `0004_recovery.sql` adds append-only manifest and ordered
+  reference tables, bounded to the ContextPacket item limit, with task foreign
+  keys and mutation-prevention triggers.
+
+Migration filenames assume no intervening accepted migration. If the accepted
+baseline changes, the implementation plan must allocate the next contiguous
+versions without renaming or editing any applied file. Every migration is
+tested from a fresh database, from the immediately preceding accepted schema,
+and after close/reopen. An error rolls back the entire migration transaction.
+
+Memory revisions, skill snapshots, and recovery manifests are durable and may
+grow. Automatic retention, compaction, vacuum policy, and deletion are not
+introduced by V2. Storage documentation must quantify rows and UTF-8 limits,
+and operators remain responsible for database backup and disk capacity.
+
+## Failure behavior
+
+Expected failures cross module boundaries as stable domain errors with a
+finite reason code and bounded identifiers, not raw SQLite rows, tracebacks, or
+unstructured best-effort results. At minimum, each slice must distinguish:
+
+- invalid, oversized, noncanonical, or unsupported contract input;
+- task, event, memory revision, skill snapshot, or manifest not found;
+- optimistic memory-version conflict;
+- context item/packet limit failure and explicit bounded omission;
+- FTS5 unavailable or malformed lexical query;
+- skill metadata/version/permission conflict;
+- configured-root containment or permission denial;
+- persisted row, digest, FTS index, manifest, or reference corruption; and
+- closed storage, transaction, and migration failures.
+
+Corrupt or missing required state stops the operation. Security and permission
+failures include the failed operation and safe configured-root/reference
+identity. No slice silently broadens a path, drops a filter, changes a query
+strategy, uses a newer record, or escapes the configured workspace.
+
+## Security and operating constraints
+
+- Implementation and tests must work while Coding Tools MCP operates in
+  `trusted` mode.
+- V2 must not require disabling Landlock.
+- Core implementation and tests must not require root, `sudo`, `chown`, or host
+  administration.
+- Codex operates only in its authorized task branch and worktree.
+- Permanent refs, worktree topology, system services, ownership, permissions,
+  backups, and deployment are operator responsibilities.
+- Security and permission failures are explicit, structured, and fail closed.
+- No silent fallback may read or write outside the configured workspace or an
+  explicitly configured administrator skill root.
+- V2 does not modify Coding Tools MCP, its security policies, its service, or
+  its deployment.
+- Tests are offline and use bounded fixtures under an allowed worktree-local
+  temporary root; they do not depend on network, home-directory, or privileged
+  paths.
+- Callers must not place secrets in tasks, events, memories, skills, context
+  packets, manifests, logs, or test fixtures.
+
+## Test strategy
+
+Every slice adds deterministic standard-library `unittest` coverage, runs its
+focused tests first, and then runs the complete offline suite. No test invokes
+a model, network service, MCP transport, Coding Tools MCP client, Docker, root,
+or host administration.
+
+The minimum full verification for each future implementation candidate is:
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py' -v
+python -m compileall -q src tests
+git diff --check
+git status --short --branch
+```
+
+Tests must additionally prove:
+
+- **V2.0:** immutable contract validation; canonical byte-for-byte output;
+  consistent task/event snapshots; provenance; sequence ordering; item/count/
+  packet bounds; whole-item omission metadata; and no model or MCP path.
+- **V2.1:** project/task isolation; provenance and creation-identity
+  immutability; optimistic updates; atomic revision/index/event writes;
+  deterministic Latin and CJK queries; FTS syntax neutralization; explicit
+  FTS5-unavailable behavior; and close/reopen persistence.
+- **V2.2:** configured-root discovery; deterministic ordering; restricted
+  metadata and SemVer validation; file/count/depth bounds; duplicate/version
+  conflicts; symlink/junction/path escape rejection; immutable snapshot
+  persistence; permission failures; and proof that no file is executed,
+  installed, or downloaded.
+- **V2.3:** deterministic recoverable-task ordering; close/reopen
+  reconstruction with an identical packet digest; exact historical memory and
+  skill snapshot resolution; missing, changed, and corrupt references;
+  workspace-boundary failures; and absence of generated summaries or silent
+  fallback.
+
+Each migration slice also tests fresh apply, repeated initialization, checksum
+verification, rollback on failure, and upgrade from the immediately preceding
+accepted schema. Environment capability failures are reported separately from
+source regressions.
+
+## Slice acceptance criteria
+
+### V2.0 - Deterministic context foundation
+
+Accepted only when:
+
+- the narrow-waist `ContextPacket` family is reviewed, immutable, versioned,
+  canonical, and explicitly bounded;
+- task and event inputs are read from one consistent snapshot;
+- provenance and ordering are complete and deterministic;
+- byte/item exhaustion is visible and never performs partial semantic
+  compression;
+- focused and full offline tests pass in trusted-mode-compatible paths;
+- no migration, model call, LLM summarization, semantic compression, MCP
+  transport, or production deployment is introduced; and
+- ChatGPT review accepts the candidate before V2.1 begins.
+
+### V2.1 - Memory Service
+
+Accepted only when:
+
+- project and task scopes cannot leak across normalized workspace/task
+  boundaries;
+- creation identity and provenance are immutable, while content updates use
+  optimistic versions and append-only revisions;
+- SQLite identity, revision, FTS, and audit writes are atomic and recover after
+  restart;
+- bounded FTS5 Latin/CJK lexical search has explicit filters and stable tie
+  ordering;
+- FTS5 absence and corrupt index/state fail explicitly with no fallback;
+- there are no embeddings, vector database, reflection Agent, memory Agent, or
+  additional model calls; and
+- migration and candidate review are accepted before V2.2 begins.
+
+### V2.2 - Skill Registry
+
+Accepted only when:
+
+- only administrator-configured or repository-local `SKILL.md` roots are
+  discovered;
+- metadata, strict versions, provenance, scope, permissions, digests, count,
+  depth, paths, and file size are validated;
+- loading and snapshot identity are deterministic across restart;
+- missing, conflicting, unreadable, out-of-root, or changed-without-version
+  sources fail explicitly;
+- no automatic download, installation, arbitrary Python/plugin loading,
+  permission grant, or automatic execution exists; and
+- migration and candidate review are accepted before V2.3 begins.
+
+### V2.3 - Cross-session recovery
+
+Accepted only when:
+
+- recoverable tasks and manifests are selected deterministically;
+- task/event/memory/skill references include exact versions/sequences and
+  digests;
+- process close/reopen reconstructs the same bounded `ContextPacket` and digest;
+- missing references, version drift, digest mismatch, corruption, and
+  permission failures are structured and fail closed;
+- no model-generated recovery summary, substitution, or second Agent/model
+  loop exists; and
+- the complete V2 offline suite and authoritative review pass without implying
+  production deployment.
+
+## Explicit V2 non-goals
+
+V2 excludes:
+
+- MCP server transport;
+- a Coding Tools MCP client;
+- Tool Broker implementation;
+- production deployment or service management;
+- code index or symbol graph;
+- embeddings or vector search;
+- automatic context compression or model summarization;
+- Agent delegation;
+- the Hermes Agent Loop;
+- the Pi Agent Loop;
+- additional model calls or a second model loop;
+- network skill download or installation;
+- arbitrary extension, plugin, or Python execution;
+- workspace coding tools, shell, Git, PTY, or security reimplementation; and
+- automatic retention, migration downgrade, or destructive cleanup.
+
+## Rollback and compatibility expectations
+
+- V1 contracts, rows, events, and `0001_core.sql` remain unchanged.
+- Each V2 schema change is additive and receives a new migration and contract/
+  manifest schema version where required.
+- Rejection of an unmerged candidate means discarding its task branch and test
+  databases; no permanent branch or production database is changed.
+- Before applying an accepted migration to durable data, the operator takes a
+  restorable database backup. There are no down migrations.
+- After a V2 migration is applied, code that lacks that applied migration file
+  is expected to fail closed under V1 checksum rules. Code rollback therefore
+  also requires the matching migration sources or restoration of the
+  pre-upgrade database; silent schema downgrade is not supported.
+- A new reader must continue to read all valid V1 task/event data. New V2
+  readers fail explicitly on unknown future contract or manifest versions.
+- No slice changes the Coding Tools MCP protocol or security contract.
+
+## Review checkpoints
+
+1. **Plan review:** ChatGPT reviews this document. Until accepted and followed
+   by explicit user approval, `implementation_authorized` remains `false`.
+2. **V2.0 contract checkpoint:** freeze fields, canonical serialization,
+   ordering, limits, failure codes, and read-snapshot behavior before coding.
+3. **V2.0 candidate review:** review complete diff and tests; advance the
+   reviewed baseline only after acceptance.
+4. **V2.1 storage checkpoint:** review memory/revision/FTS schema, CJK token
+   fixtures, update transaction, limits, and migration rollback before coding.
+5. **V2.1 candidate review:** review migration, complete diff, restart tests,
+   and storage/security impact before advancing.
+6. **V2.2 security checkpoint:** review discovery roots, restricted metadata
+   grammar, SemVer, permission declarations, path containment, snapshot schema,
+   and limits before coding.
+7. **V2.2 candidate review:** review migration, adversarial path/metadata tests,
+   complete diff, and proof of non-execution before advancing.
+8. **V2.3 recovery checkpoint:** review manifest/reference schema, exact-version
+   resolution, corruption matrix, digest rules, and no-fallback behavior before
+   coding.
+9. **V2.3 candidate review:** run complete offline and authoritative review,
+   record remaining limitations, and decide separately whether V2 is eligible
+   for a frozen experiment ref. Production deployment remains a separate
+   operator decision.
+
+## Planning-task verification and handoff
+
+This documentation-only planning task must run:
+
+```bash
+git diff --check
+git status --short --branch
+git diff --name-status bootstrap/codex...HEAD
+```
+
+Its handoff metadata remains:
+
+```text
+change_origin: codex-bootstrap
+review_status: pending-chatgpt-review
+experiment_eligible: false
+implementation_authorized: false
+```

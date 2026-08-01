@@ -14,6 +14,7 @@ Harness Gateway MCP Server
         +-- Append-only events
         +-- Context service
         +-- Memory and skills
+        +-- Cross-session recovery
         +-- Tool broker
         +-- Optional disabled delegation
         |
@@ -48,6 +49,18 @@ The accepted V1.0 runtime contains only:
 V1.0 has no MCP transport, Coding Tools MCP client, Tool Broker, Context
 Service, Memory Service, Skill Registry, delegation, or second Agent/model
 loop.
+
+## Proposed V2 planning boundary
+
+The proposed V2 durable capability plan is documented in
+`docs/exec-plans/active/v2-capability-layer.md`. It is pending ChatGPT review,
+and implementation is not authorized. The plan divides future work into a
+deterministic context foundation, Memory Service, Skill Registry, and
+cross-session recovery.
+
+V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
+index, symbol graph, embeddings, vector search, automatic context compression,
+delegation, additional model call, Agent loop, or production deployment.
 
 ## Narrow waist
 
@@ -96,6 +109,11 @@ project snapshots, test results, artifacts, memories, and skills, but requires
 a separately reviewed execution plan and must not call a model to summarize
 context.
 
+The proposed V2.0 slice narrows that first implementation to a versioned
+`ContextPacket`, task/event inputs, explicit provenance, canonical ordering,
+and fixed byte/item limits. Memory and skill inputs would be integrated only
+after their own slices are reviewed and accepted.
+
 ### `core/extensions.py`
 
 No extension implementation exists in accepted V1.0. Any future internal
@@ -109,12 +127,29 @@ Hermes-inspired explicit provenance, scoped persistence, SQLite FTS5, and
 deterministic filters. Embeddings and vector databases are not part of the
 accepted path.
 
+The proposed V2.1 slice would add project/task-scoped immutable identities,
+optimistic append-only revisions, bounded FTS5/CJK-compatible lexical search,
+and stable filtering/order. It excludes reflection and memory Agents.
+
 ### `skills/`
 
 No Skill Registry exists in accepted V1.0. A future implementation may load
 validated local or administrator-installed `SKILL.md` resources with
 provenance, versions, scopes, and permission declarations. Network download and
 automatic installation remain disabled.
+
+The proposed V2.2 slice would limit discovery to explicitly configured roots,
+validate bounded metadata and content, and create immutable snapshots for
+audit/recovery. Loading would not grant permissions, import Python, or execute
+skill content.
+
+### `core/recovery.py`
+
+No cross-session context recovery service exists in accepted V1.0. The
+proposed V2.3 slice would reconstruct bounded context from exact task, event,
+memory-revision, and skill-snapshot references after process restart. Missing,
+changed, or corrupt references would fail explicitly; no model-generated
+recovery summary or best-effort substitution is planned.
 
 ### `tools/`
 
@@ -161,9 +196,14 @@ capabilities require separately reviewed execution plans.
 
 ### V2 (planned)
 
-- project and task memory
-- skills registry and loader
-- cross-session recovery
+- V2.0: deterministic bounded `ContextPacket` foundation over task/event inputs
+- V2.1: project/task Memory Service with SQLite FTS5/CJK lexical search
+- V2.2: deterministic local/administrator `SKILL.md` registry and snapshots
+- V2.3: exact-reference cross-session context recovery
+
+The V2 plan is pending review and does not authorize implementation. It adds no
+MCP transport, Coding Tools MCP client, Tool Broker, delegation, model call, or
+production deployment.
 
 ### V3 (planned)
 

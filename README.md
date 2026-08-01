@@ -2,7 +2,7 @@
 
 Harness Gateway is an MCP-native, model-free Harness Core for ChatGPT Web.
 
-The frozen architecture is:
+The frozen target architecture is:
 
 ```text
 ChatGPT Web / Mobile
@@ -33,9 +33,11 @@ ordered SQLite migrations, an optimistic Task Store, an append-only Event Log,
 restart recovery, and an offline health command. All 19 deterministic offline
 tests and the authoritative Tokyo VPS verification passed.
 
-`main`, `stable`, `bootstrap/codex`, and `task/v1-core-skeleton` point to the
-accepted commit; `experiment/v1` is frozen at the same commit. The
-implementation and its limits are documented in:
+`task/v1-core-skeleton` remains at the accepted implementation commit and
+`experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` carry
+that implementation plus reviewed V1 closeout/architecture documentation
+through `51ebd38485d28a98ac00973b7ff96ebc30554c36`. The implementation and its
+limits are documented in:
 
 ```text
 docs/architecture/V1_CORE.md
@@ -47,6 +49,27 @@ separate `adaptive-coding-mcp` repository at `experiment/v0`.
 V1.0 has not been deployed as a production service. It does not yet include an
 MCP transport, Tool Broker, Context Service, Memory Service, Skill Registry,
 delegation, or a second model loop.
+
+## Proposed V2 capability plan
+
+The documentation-only V2 plan is at:
+
+```text
+docs/exec-plans/active/v2-capability-layer.md
+```
+
+It proposes four separately reviewed slices: V2.0 deterministic bounded
+context assembly, V2.1 scoped/versioned memory with SQLite FTS5 and
+CJK-compatible lexical search, V2.2 deterministic local/administrator
+`SKILL.md` validation and snapshots, and V2.3 exact-reference cross-session
+recovery.
+
+The plan is pending ChatGPT review and implementation is not authorized. No V2
+capability is implemented. V2 does not include MCP transport, a Coding Tools
+MCP client, Tool Broker, production deployment, code/symbol indexing,
+embeddings/vector search, automatic context compression, delegation, additional
+model calls, Pi/Hermes Agent loops, network skill installation, or arbitrary
+plugin execution.
 
 ## Planned module boundary
 

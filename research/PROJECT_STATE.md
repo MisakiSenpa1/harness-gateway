@@ -1,6 +1,6 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-01
+Last updated: 2026-08-02
 
 ## Mission
 
@@ -17,7 +17,7 @@ coding execution backend.
 - Optional worker delegation is disabled until V4.
 - Gateway is an independent repository and process.
 
-## Current phase
+## Accepted V1.0 baseline
 
 V1.0 persistent core skeleton completed, reviewed, accepted, and frozen at
 `76ce55a65522a8adf75304de76404394ae784bca`.
@@ -55,8 +55,10 @@ Completed:
 - system `safe.directory` limited to the single Harness Gateway bare repository
 - ChatGPT code review accepted the V1.0 implementation
 - authoritative Tokyo VPS verification passed with all 19 offline tests
-- `main`, `stable`, `bootstrap/codex`, and `task/v1-core-skeleton` pointing to
-  the accepted commit
+- `task/v1-core-skeleton` retained at the accepted implementation commit
+- `main`, `stable`, and `bootstrap/codex` carrying the accepted implementation
+  plus reviewed V1 closeout/architecture documentation through
+  `51ebd38485d28a98ac00973b7ff96ebc30554c36`
 - `experiment/v1` frozen at the accepted commit
 - V1.0 execution plan closed with `review_status: accepted` and
   `experiment_eligible: true`
@@ -68,7 +70,27 @@ Completed:
   Skill Registry, delegation, or second model loop.
 - Coding Tools MCP remains the sole coding execution backend.
 
+## Current planning phase
+
+A documentation-only candidate plan for the V2 durable capability layer is
+being prepared on `task/v2-capability-plan` from
+`51ebd38485d28a98ac00973b7ff96ebc30554c36`. The proposed slices are:
+
+1. V2.0 deterministic bounded `ContextPacket` assembly over task/event inputs;
+2. V2.1 project/task Memory Service with versioned SQLite persistence and
+   deterministic FTS5/CJK-compatible lexical search;
+3. V2.2 deterministic validation and snapshotting of configured local or
+   administrator-installed `SKILL.md` resources; and
+4. V2.3 exact-reference cross-session context recovery after process restart.
+
+The plan is pending ChatGPT review. Implementation is not authorized, no V2
+capability is implemented, and no production deployment is implied. V2
+explicitly excludes MCP transport, a Coding Tools MCP client, Tool Broker,
+code/symbol indexing, embeddings/vector search, automatic context compression,
+delegation, additional model calls, Pi/Hermes Agent loops, network skill
+installation, and arbitrary plugin execution.
+
 ## Next action
 
-Define any post-V1 work through a separate reviewed execution plan. Do not infer
-deployment or additional runtime services from V1.0 acceptance.
+Review `docs/exec-plans/active/v2-capability-layer.md`. Do not begin V2.0 until
+ChatGPT accepts the plan and the user explicitly authorizes implementation.

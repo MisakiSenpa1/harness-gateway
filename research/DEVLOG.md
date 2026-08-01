@@ -58,3 +58,24 @@
 - V1.0 was not deployed as a production service and still contains no MCP
   transport, Tool Broker, Context Service, Memory Service, Skill Registry,
   delegation, or second model loop.
+
+## 2026-08-02
+
+- Started the documentation-only V2 capability-layer planning candidate from
+  reviewed baseline `51ebd38485d28a98ac00973b7ff96ebc30554c36` on
+  `task/v2-capability-plan`.
+- Divided proposed V2 work into separately reviewable V2.0 deterministic
+  context, V2.1 Memory Service, V2.2 Skill Registry, and V2.3 cross-session
+  recovery slices.
+- Specified proposed narrow-waist contracts, fixed context/memory/skill bounds,
+  deterministic ordering, SQLite/FTS5 CJK-compatible lexical search, immutable
+  memory revisions and skill snapshots, exact-reference recovery, structured
+  fail-closed behavior, additive migrations, compatibility, rollback, tests,
+  and per-slice review checkpoints.
+- Preserved the frozen single-Agent/model-free architecture and kept MCP
+  transport, Coding Tools MCP client, Tool Broker, code indexing, embeddings,
+  automatic compression, delegation, model calls, network skill installation,
+  plugin execution, deployment, and security-policy changes outside V2.
+- This entry records planning only. ChatGPT review is pending,
+  `implementation_authorized` is `false`, and no runtime code, test, migration,
+  dependency, service, or permanent branch was changed.
