@@ -19,9 +19,8 @@ coding execution backend.
 
 ## Current phase
 
-V1.0 persistent core skeleton candidate implemented on
-`task/v1-core-skeleton`; pending ChatGPT review and authoritative Tokyo VPS
-verification.
+V1.0 persistent core skeleton final-review fixes on `task/v1-core-skeleton`;
+pending ChatGPT acceptance and authoritative Tokyo VPS verification.
 
 Completed:
 
@@ -45,18 +44,22 @@ Completed:
 - append-only Event Log with canonical bounded JSON, ordered filtering, and
   database mutation-prevention triggers
 - offline health entrypoint and restart recovery coverage
-- all 17 deterministic offline unit tests passing locally, plus successful
+- all 19 deterministic offline unit tests passing locally, plus successful
   bytecode compilation of `src` and `tests`
+- canonical lowercase UUID input enforced for task IDs, parent task IDs, and
+  parent event IDs
+- stable Git receive workflow using a dedicated desktop Ed25519 key and
+  `harnessgit` SSH identity
+- `harnessgit` and `coding-mcp` sharing GID `992`, with setgid and
+  group-writable bare-repository permissions
+- system `safe.directory` limited to the single Harness Gateway bare repository
 
 Pending:
 
-- ChatGPT code review of the candidate task branch
+- ChatGPT final review of the candidate task branch
 - authoritative Tokyo VPS verification
-- dedicated non-root Git receive identity; bootstrap currently requires an
-  ownership check after each root SSH push
 
 ## Next action
 
-After the candidate task branch is pushed, ChatGPT performs the repository
-ownership check, code review, and authoritative Tokyo VPS verification without
-deployment.
+After the final-review commit is pushed, ChatGPT performs code review and
+authoritative Tokyo VPS verification without deployment.

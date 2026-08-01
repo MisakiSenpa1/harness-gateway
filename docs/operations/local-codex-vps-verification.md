@@ -3,23 +3,23 @@
 ## Canonical repository
 
 ```text
-/srv/chatgpt-mcp-workspace/harness-gateway-infra/repo.git
+harnessgit@74.222.12.220:/srv/chatgpt-mcp-workspace/harness-gateway-infra/repo.git
 ```
 
-The bare repository is owned by the MCP service account. Root SSH can clone and
-push during bootstrap, but a root push may create root-owned loose Git objects
-on this VPS filesystem. After each push, ChatGPT must verify repository object
-ownership before performing review commits or branch integration.
+Desktop Codex uses a dedicated Ed25519 key kept outside this repository. The
+only SSH identity used for Git receive operations is `harnessgit`; root pushes
+are not part of the supported workflow.
 
-Do not solve this with mode `777`. A later operations task should provide a
-dedicated Git service identity or a receive-pack wrapper that always runs as the
-repository owner. Until then, one candidate push followed by one ownership check
-is the supported workflow.
+`harnessgit` and `coding-mcp` share numeric GID `992`. The bare repository uses
+setgid directories and group-writable permissions so received objects inherit
+the shared group. Git's system-level `safe.directory` is limited to this single
+bare repository path. Mode `777`, wildcard safe-directory entries, and
+post-push repair of root-owned loose objects are not used.
 
 ## Desktop workflow
 
 ```bash
-git clone root@<TOKYO_VPS>:/srv/chatgpt-mcp-workspace/harness-gateway-infra/repo.git harness-gateway
+git clone harnessgit@74.222.12.220:/srv/chatgpt-mcp-workspace/harness-gateway-infra/repo.git harness-gateway
 cd harness-gateway
 git switch bootstrap/codex
 git switch -c task/v1-core-skeleton
@@ -37,8 +37,8 @@ Push only the task branch:
 git push -u origin task/v1-core-skeleton
 ```
 
-After the push, stop and hand the branch name and commit hash to ChatGPT. Do not
-perform another push until the VPS repository ownership check is complete.
+After the push, stop and hand the branch name and commit hash to ChatGPT. Never
+push a permanent branch, merge remotely, or force-push.
 
 ## VPS verification
 

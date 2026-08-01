@@ -14,10 +14,13 @@
   core skeleton.
 - Created the central bare repository and four permanent isolated worktrees.
 - Disabled non-fast-forward pushes and branch deletion in the central repo.
-- Confirmed this VPS filesystem does not permit the setgid directory mode needed
-  for automatic shared-repository ownership inheritance. Root SSH pushes remain
-  usable during bootstrap, but each push requires an object-ownership check
-  before review or integration.
+- Established the stable Git receive path with a dedicated desktop Ed25519 key
+  and SSH identity `harnessgit`.
+- Configured `harnessgit` and `coding-mcp` to share numeric GID `992`; the bare
+  repository uses setgid directories and group-writable permissions.
+- Limited Git's system `safe.directory` configuration to the single Harness
+  Gateway bare repository. Root pushes and post-push loose-object ownership
+  repairs are no longer part of the workflow.
 - At the preparation checkpoint, no Gateway runtime, MCP transport, external
   dependency, production change, or deployment had been introduced.
 - Implemented the V1 candidate's frozen task, event, and health contracts using
@@ -39,3 +42,8 @@
   memory, skills, artifacts, checkpoints, delegation, model provider, Agent
   loop, network listener, telemetry, external dependency, deployment, or
   production-service change.
+- Tightened UUID input validation during final review so task IDs, parent task
+  IDs, and parent event IDs must exactly match canonical lowercase UUID text.
+- Ran the final-review suite with
+  `python -m unittest discover -s tests -p "test_*.py" -v`: 19 tests passed
+  with exit code 0. Ran `python -m compileall -q src tests`: exit code 0.
