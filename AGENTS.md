@@ -17,6 +17,24 @@ The frozen architecture is:
 - Coding Tools MCP as the only coding execution backend.
 - ChatGPT Web / Mobile as the only primary Agent loop.
 
+## Accepted V1.0 baseline
+
+The V1.0 persistent core skeleton was reviewed and accepted by ChatGPT at
+commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
+
+- `main`, `stable`, `bootstrap/codex`, and `task/v1-core-skeleton` point to the
+  accepted commit.
+- `experiment/v1` is frozen at the accepted commit and must not be moved.
+- All 19 deterministic offline tests and the authoritative Tokyo VPS
+  verification passed.
+- The dedicated `harnessgit` Ed25519 workflow is the stable Git receive path.
+- V1.0 was not deployed as a production service.
+- V1.0 has no MCP transport, Tool Broker, Context Service, Memory Service,
+  Skill Registry, delegation, or second model loop.
+
+These accepted-baseline facts do not change the pending-review audit defaults
+for new `task/*` branch handoffs below.
+
 ## Non-negotiable boundaries
 
 - The Harness Core is model-free and deterministic.
@@ -57,7 +75,7 @@ future APIs speculatively.
 ## Repository roles
 
 - `main`: reviewed integration history; not a scratch branch.
-- `stable`: verified stable candidate.
+- `stable`: verified stable baseline.
 - `bootstrap/codex`: reviewed base for desktop Codex task branches.
 - `research/chatgpt`: ChatGPT-led research and experiment preparation.
 - `rescue/main`: Harness repair only.
@@ -70,7 +88,8 @@ that task branch, and never merge or force-push.
 ## Engineering requirements
 
 - Python 3.11+.
-- Prefer the standard library during V1 bootstrap.
+- Accepted V1.0 uses only the standard library; any later dependency requires
+  explicit permission in its accepted execution plan.
 - SQLite state must use explicit migrations, foreign keys, bounded data,
   transactions, busy timeout, and WAL when supported.
 - Applied migrations are immutable. Fixes use a new migration.
@@ -92,7 +111,7 @@ that task branch, and never merge or force-push.
 6. Review `git diff --check`, complete diff, and status.
 7. Create one scoped commit and push only the task branch.
 
-Every handoff reports:
+Every new task-branch handoff reports:
 
 - branch, base commit, and candidate commit
 - files changed and purpose

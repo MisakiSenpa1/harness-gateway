@@ -22,19 +22,14 @@ post-push repair of root-owned loose objects are not used.
 git clone harnessgit@74.222.12.220:/srv/chatgpt-mcp-workspace/harness-gateway-infra/repo.git harness-gateway
 cd harness-gateway
 git switch bootstrap/codex
-git switch -c task/v1-core-skeleton
+git switch -c task/<task-name>
 ```
 
-Open the repository root in Codex and execute:
-
-```text
-docs/exec-plans/active/v1-core-skeleton.md
-```
-
-Push only the task branch:
+Open the repository root in Codex and execute the approved active plan for the
+task. Push only that task branch:
 
 ```bash
-git push -u origin task/v1-core-skeleton
+git push -u origin task/<task-name>
 ```
 
 After the push, stop and hand the branch name and commit hash to ChatGPT. Never
@@ -48,11 +43,12 @@ ChatGPT creates a short-lived worktree below:
 /srv/chatgpt-mcp-workspace/harness-gateway-infra/verification/
 ```
 
-The candidate is tested and reviewed there. Permanent worktrees are not used
+Candidates are tested and reviewed there. Permanent worktrees are not used
 for scratch verification. No service is deployed or restarted during review.
 
-For the V1 core-skeleton candidate, run from the short-lived verification
-worktree:
+The V1.0 core skeleton was authoritatively verified and accepted at
+`76ce55a65522a8adf75304de76404394ae784bca`. To reproduce that verification,
+run from a short-lived verification worktree:
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py' -v

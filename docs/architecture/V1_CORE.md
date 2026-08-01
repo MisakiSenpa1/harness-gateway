@@ -1,5 +1,14 @@
 # V1 Persistent Core
 
+Status: accepted
+
+Accepted commit: `76ce55a65522a8adf75304de76404394ae784bca`
+
+Experiment ref: `experiment/v1`
+
+Verification: 19 deterministic offline tests and authoritative Tokyo VPS
+verification passed. V1.0 was not deployed as a production service.
+
 ## Scope
 
 V1 implements one model-free, offline vertical slice:
@@ -131,7 +140,8 @@ error and exits with status `1`.
 
 ## Tokyo VPS verification
 
-Run the following exact commands from the candidate's short-lived verification
+The authoritative Tokyo VPS verification passed for the accepted commit. To
+reproduce it, run the following exact commands from a short-lived verification
 worktree, never from a permanent worktree:
 
 ```bash

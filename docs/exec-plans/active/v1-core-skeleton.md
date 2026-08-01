@@ -1,14 +1,30 @@
 # Codex Task: V1 Core Skeleton
 
-Status: ready for desktop Codex
+Status: completed
 
 Change origin: `codex-bootstrap`
 
-Review status: `pending-chatgpt-review`
+Review status: `accepted`
 
-## Branch
+Accepted commit: `76ce55a65522a8adf75304de76404394ae784bca`
 
-Work only on:
+Experiment ref: `experiment/v1`
+
+Tests passed: `19`
+
+Location: retained under `active/` because this repository has no established
+completed/archive execution-plan directory convention.
+
+## Completion record
+
+ChatGPT accepted V1.0 after code review and authoritative Tokyo VPS
+verification. `main`, `stable`, and `bootstrap/codex` were fast-forwarded to the
+accepted commit, and `experiment/v1` was frozen at that commit. V1.0 was not
+deployed as a production service.
+
+## Original implementation branch
+
+The implementation was completed on:
 
 ```text
 task/v1-core-skeleton
@@ -248,7 +264,7 @@ git status --short --branch
 
 Use `python3` instead of `python` on systems where appropriate.
 
-## Commit and push
+## Original commit and push requirement
 
 Create one scoped commit:
 
@@ -262,7 +278,7 @@ Push only:
 task/v1-core-skeleton
 ```
 
-## Required final handoff
+## Original required final handoff
 
 Report:
 
@@ -306,6 +322,9 @@ Only factual next steps.
 
 ```text
 change_origin: codex-bootstrap
-review_status: pending-chatgpt-review
-experiment_eligible: false
+review_status: accepted
+experiment_eligible: true
+accepted_commit: 76ce55a65522a8adf75304de76404394ae784bca
+experiment_ref: experiment/v1
+tests_passed: 19
 ```

@@ -62,15 +62,17 @@ loads, and explicit delegation. Historical events are never updated in place.
 
 ### `core/context.py`
 
-Builds deterministic bounded context packets from current task state, recent
-events, project snapshot, test results, artifacts, memories, and skills. V1 does
-not call a model to summarize context.
+No Context Service exists in accepted V1.0. A future implementation may build
+deterministic bounded context packets from current task state, recent events,
+project snapshots, test results, artifacts, memories, and skills, but requires
+a separately reviewed execution plan and must not call a model to summarize
+context.
 
 ### `core/extensions.py`
 
-Defines internal lifecycle hooks inspired by Pi. V1 uses only statically
-registered trusted extensions. Arbitrary dynamic Python plugin loading is out
-of scope.
+No extension implementation exists in accepted V1.0. Any future internal
+lifecycle hooks inspired by Pi require a separately reviewed execution plan;
+arbitrary dynamic Python plugin loading remains out of scope.
 
 ### `memory/`
 
@@ -105,21 +107,26 @@ not raw SQL from other modules.
 
 ### `server.py`
 
-Remains thin: load configuration, initialize storage, construct services,
-register MCP tools, start transport, and shut down cleanly. It contains no SQL
-or business rules.
+Accepted V1.0 exposes only the thin offline health entrypoint. A future MCP
+transport requires a separately reviewed execution plan and must keep
+`server.py` thin: load configuration, initialize storage, construct services,
+register tools, start transport, and shut down cleanly without SQL or business
+rules.
 
 ## Version path
 
-### V1
+### V1.0 (accepted)
 
-- core contracts
+- contracts required by the persistent task/event slice
 - SQLite migrations
-- task state
+- task lifecycle state and optimistic versions
 - append-only events
-- Coding Tools MCP broker
-- deterministic context packets
-- durable output references and checkpoints
+- restart recovery
+- offline health entrypoint
+
+V1.0 does not include MCP transport, a Coding Tools MCP broker, deterministic
+context packets, memory, skills, artifacts, checkpoints, delegation, or another
+model loop. Those capabilities require separately reviewed execution plans.
 
 ### V2
 

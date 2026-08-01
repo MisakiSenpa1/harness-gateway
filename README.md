@@ -27,10 +27,15 @@ or automatic delegation policy.
 
 ## Status
 
-The `task/v1-core-skeleton` candidate implements the first persistent core
-slice: immutable contracts, ordered SQLite migrations, an optimistic Task
-Store, an append-only Event Log, restart recovery, and an offline health
-command. The implementation and its limits are documented in:
+V1.0 persistent core skeleton was reviewed and accepted by ChatGPT at commit
+`76ce55a65522a8adf75304de76404394ae784bca`. It provides immutable contracts,
+ordered SQLite migrations, an optimistic Task Store, an append-only Event Log,
+restart recovery, and an offline health command. All 19 deterministic offline
+tests and the authoritative Tokyo VPS verification passed.
+
+`main`, `stable`, `bootstrap/codex`, and `task/v1-core-skeleton` point to the
+accepted commit; `experiment/v1` is frozen at the same commit. The
+implementation and its limits are documented in:
 
 ```text
 docs/architecture/V1_CORE.md
@@ -38,6 +43,10 @@ docs/architecture/V1_CORE.md
 
 The verified upstream Coding Tools MCP V0 comparison baseline lives in the
 separate `adaptive-coding-mcp` repository at `experiment/v0`.
+
+V1.0 has not been deployed as a production service. It does not yet include an
+MCP transport, Tool Broker, Context Service, Memory Service, Skill Registry,
+delegation, or a second model loop.
 
 ## Planned module boundary
 
@@ -67,7 +76,7 @@ src/harness_gateway/
     └── migrations/
 ```
 
-Only the modules required by the active execution plan should be created.
+Only modules required by an accepted active execution plan may be created.
 
 ## Offline verification
 

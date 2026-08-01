@@ -47,3 +47,14 @@
 - Ran the final-review suite with
   `python -m unittest discover -s tests -p "test_*.py" -v`: 19 tests passed
   with exit code 0. Ran `python -m compileall -q src tests`: exit code 0.
+- ChatGPT accepted the V1.0 persistent core skeleton at
+  `76ce55a65522a8adf75304de76404394ae784bca` after code review and successful
+  authoritative Tokyo VPS verification.
+- Fast-forwarded `main`, `stable`, and `bootstrap/codex` to the accepted commit,
+  retained `task/v1-core-skeleton` at that commit, and froze `experiment/v1` at
+  the same commit.
+- Closed the V1.0 execution plan with 19 passing offline tests,
+  `review_status: accepted`, and `experiment_eligible: true`.
+- V1.0 was not deployed as a production service and still contains no MCP
+  transport, Tool Broker, Context Service, Memory Service, Skill Registry,
+  delegation, or second model loop.
