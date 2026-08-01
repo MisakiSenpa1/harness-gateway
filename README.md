@@ -27,11 +27,13 @@ or automatic delegation policy.
 
 ## Status
 
-The repository is in V1 bootstrap. The first implementation task is the core
-SQLite Task Store and append-only Event Log described in:
+The `task/v1-core-skeleton` candidate implements the first persistent core
+slice: immutable contracts, ordered SQLite migrations, an optimistic Task
+Store, an append-only Event Log, restart recovery, and an offline health
+command. The implementation and its limits are documented in:
 
 ```text
-docs/exec-plans/active/v1-core-skeleton.md
+docs/architecture/V1_CORE.md
 ```
 
 The verified upstream Coding Tools MCP V0 comparison baseline lives in the
@@ -66,6 +68,22 @@ src/harness_gateway/
 ```
 
 Only the modules required by the active execution plan should be created.
+
+## Offline verification
+
+Run the complete suite from the repository root:
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py' -v
+python -m compileall -q src tests
+```
+
+Run the health entrypoint without installing the package:
+
+```bash
+cd src
+python -m harness_gateway.server --db ../runtime/harness.db health
+```
 
 ## Development model
 

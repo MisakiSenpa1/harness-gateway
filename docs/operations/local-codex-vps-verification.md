@@ -50,3 +50,20 @@ ChatGPT creates a short-lived worktree below:
 
 The candidate is tested and reviewed there. Permanent worktrees are not used
 for scratch verification. No service is deployed or restarted during review.
+
+For the V1 core-skeleton candidate, run from the short-lived verification
+worktree:
+
+```bash
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+python3 -m compileall -q src tests
+git diff --check
+git status --short --branch
+(
+  cd src
+  python3 -m harness_gateway.server --db ../runtime/harness.db health
+)
+```
+
+The health process is offline-only and does not connect to or modify the
+production Coding Tools MCP service.

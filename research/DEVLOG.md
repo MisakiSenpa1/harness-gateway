@@ -18,5 +18,24 @@
   for automatic shared-repository ownership inheritance. Root SSH pushes remain
   usable during bootstrap, but each push requires an object-ownership check
   before review or integration.
-- No Gateway runtime, MCP transport, external dependency, production change, or
-  deployment has been introduced yet.
+- At the preparation checkpoint, no Gateway runtime, MCP transport, external
+  dependency, production change, or deployment had been introduced.
+- Implemented the V1 candidate's frozen task, event, and health contracts using
+  only the Python standard library.
+- Added ordered SQLite migration discovery, normalized SHA-256 applied-file
+  checksums, foreign keys, a 5,000 ms busy timeout, WAL with explicit DELETE
+  fallback, explicit write transactions, and idempotent cleanup.
+- Added the optimistic Task Store lifecycle and append-only Event Log. Task
+  creation and successful status changes write their audit events atomically
+  with the task mutation.
+- Added canonical bounded JSON payload validation, UUID/UTF-8/path validation,
+  event sequence filtering, append-only database triggers, restart recovery,
+  and the offline JSON health command.
+- Added V1 architecture, limits, local verification, Tokyo VPS verification,
+  storage, and known-limitation documentation.
+- Ran `python -m unittest discover -s tests -p 'test_*.py' -v`: 17 tests
+  passed with exit code 0. Ran `python -m compileall -q src tests`: exit code 0.
+- The candidate adds no MCP transport, Coding Tools MCP integration, context,
+  memory, skills, artifacts, checkpoints, delegation, model provider, Agent
+  loop, network listener, telemetry, external dependency, deployment, or
+  production-service change.

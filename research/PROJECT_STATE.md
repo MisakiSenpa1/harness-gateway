@@ -19,7 +19,9 @@ coding execution backend.
 
 ## Current phase
 
-V1.0 persistent core skeleton preparation.
+V1.0 persistent core skeleton candidate implemented on
+`task/v1-core-skeleton`; pending ChatGPT review and authoritative Tokyo VPS
+verification.
 
 Completed:
 
@@ -33,19 +35,28 @@ Completed:
 - permanent clean worktrees created for `stable`, `bootstrap/codex`,
   `research/chatgpt`, and `rescue/main`
 - non-fast-forward pushes and branch deletion disabled in the central bare repo
+- frozen V1 contracts for task status, task records, harness events, health,
+  validation, lifecycle conflicts, and storage/migration failures
+- standard-library SQLite connection and immutable migration layer with foreign
+  keys, busy timeout, WAL/DELETE fallback, applied-checksum verification, and
+  explicit transactions
+- optimistic Task Store lifecycle with atomic `task.created` and
+  `task.status_changed` audit events
+- append-only Event Log with canonical bounded JSON, ordered filtering, and
+  database mutation-prevention triggers
+- offline health entrypoint and restart recovery coverage
+- all 17 deterministic offline unit tests passing locally, plus successful
+  bytecode compilation of `src` and `tests`
 
 Pending:
 
-- SQLite migration layer
-- Task Store
-- append-only Event Log
-- restart recovery
-- offline health entrypoint
+- ChatGPT code review of the candidate task branch
 - authoritative Tokyo VPS verification
 - dedicated non-root Git receive identity; bootstrap currently requires an
   ownership check after each root SSH push
 
 ## Next action
 
-Desktop Codex implements `docs/exec-plans/active/v1-core-skeleton.md` on
-`task/v1-core-skeleton` and pushes only that task branch.
+After the candidate task branch is pushed, ChatGPT performs the repository
+ownership check, code review, and authoritative Tokyo VPS verification without
+deployment.
