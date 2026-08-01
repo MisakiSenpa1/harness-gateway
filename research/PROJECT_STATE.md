@@ -57,8 +57,8 @@ Completed:
 - authoritative Tokyo VPS verification passed with all 19 offline tests
 - `task/v1-core-skeleton` retained at the accepted implementation commit
 - `main`, `stable`, and `bootstrap/codex` carrying the accepted implementation
-  plus reviewed V1 closeout/architecture documentation through
-  `51ebd38485d28a98ac00973b7ff96ebc30554c36`
+  plus reviewed documentation through
+  `51baa86eeae4056835e0053cda34bcaae5d28ff8`
 - `experiment/v1` frozen at the accepted commit
 - V1.0 execution plan closed with `review_status: accepted` and
   `experiment_eligible: true`
@@ -70,7 +70,7 @@ Completed:
   Skill Registry, delegation, or second model loop.
 - Coding Tools MCP remains the sole coding execution backend.
 
-## Current planning phase
+## Current V2.0 candidate phase
 
 ChatGPT reviewed and accepted the substantive V2 durable capability-layer plan
 on `task/v2-capability-plan`, prepared from
@@ -83,15 +83,22 @@ on `task/v2-capability-plan`, prepared from
    administrator-installed `SKILL.md` resources; and
 4. V2.3 exact-reference cross-session context recovery after process restart.
 
-No V2 capability is implemented, V2.0 implementation is not authorized, and no
-production deployment is implied. Permanent-branch merge and implementation
-authorization remain separate user decisions. V2 explicitly excludes MCP
-transport, a Coding Tools MCP client, Tool Broker, code/symbol indexing,
-embeddings/vector search, automatic context compression, delegation, additional
-model calls, Pi/Hermes Agent loops, network skill installation, and arbitrary
-plugin execution.
+The user explicitly authorized V2.0 implementation only. The
+`task/v2-context-foundation` branch now contains a candidate with immutable
+context contracts, canonical task/event serialization, a consistent read-only
+SQLite snapshot, deterministic item/byte/candidate omissions, canonical packet
+digests, and V2.0 tests/documentation.
+
+The candidate is pending ChatGPT review. No V2 runtime capability is accepted,
+merged into a permanent branch, frozen as an experiment, or deployed. V2.1
+Memory, V2.2 Skills, and V2.3 recovery remain unauthorized. The database schema
+remains version 1 with only `0001_core.sql`, and the candidate adds no dependency,
+MCP transport, Coding Tools MCP client, Tool Broker, model call, code/symbol
+indexing, embedding/vector search, automatic context compression, delegation,
+Pi/Hermes Agent loop, network skill installation, or plugin execution.
 
 ## Next action
 
-Await separate user decisions on permanent-branch merge and V2.0 implementation
-authorization. Do not begin V2.0 without explicit user authorization.
+Review the V2.0 candidate, its 15 focused tests, and the complete 34-test offline
+suite. Do not merge a permanent branch or begin V2.1 without separate user
+decisions after ChatGPT review.

@@ -35,9 +35,9 @@ tests and the authoritative Tokyo VPS verification passed.
 
 `task/v1-core-skeleton` remains at the accepted implementation commit and
 `experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` carry
-that implementation plus reviewed V1 closeout/architecture documentation
-through `51ebd38485d28a98ac00973b7ff96ebc30554c36`. The implementation and its
-limits are documented in:
+that implementation plus reviewed documentation through
+`51baa86eeae4056835e0053cda34bcaae5d28ff8`. The implementation and its limits
+are documented in:
 
 ```text
 docs/architecture/V1_CORE.md
@@ -65,12 +65,21 @@ CJK-compatible lexical search, V2.2 deterministic local/administrator
 `SKILL.md` validation and snapshots, and V2.3 exact-reference cross-session
 recovery.
 
-No V2 capability is implemented, and V2.0 implementation is not authorized.
-Permanent-branch merge and implementation authorization remain separate user
-decisions. V2 does not include MCP transport, a Coding Tools MCP client, Tool
-Broker, production deployment, code/symbol indexing, embeddings/vector search,
-automatic context compression, delegation, additional model calls, Pi/Hermes
-Agent loops, network skill installation, or arbitrary plugin execution.
+The user subsequently authorized V2.0 implementation only. The
+`task/v2-context-foundation` branch now contains a deterministic task/event
+Context Foundation candidate documented in:
+
+```text
+docs/architecture/V2_CONTEXT.md
+```
+
+The candidate is pending ChatGPT review. No V2 runtime capability is accepted,
+merged into a permanent branch, frozen as an experiment, or deployed. V2.1
+Memory, V2.2 Skills, and V2.3 recovery remain unauthorized. The candidate adds
+no MCP transport, Coding Tools MCP client, Tool Broker, production deployment,
+code/symbol indexing, embeddings/vector search, automatic context compression,
+delegation, additional model calls, Pi/Hermes Agent loops, network skill
+installation, or arbitrary plugin execution.
 
 ## Planned module boundary
 
@@ -107,6 +116,7 @@ Only modules required by an accepted active execution plan may be created.
 Run the complete suite from the repository root:
 
 ```bash
+python -m unittest tests.test_context -v
 python -m unittest discover -s tests -p 'test_*.py' -v
 python -m compileall -q src tests
 ```

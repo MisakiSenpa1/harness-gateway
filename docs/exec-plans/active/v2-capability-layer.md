@@ -6,7 +6,11 @@ Change origin: `codex-bootstrap`
 
 Review status: `accepted`
 
-Implementation authorized: `false`
+Implementation authorized: `v2.0-only`
+
+V2.0 candidate review status: `pending-chatgpt-review`
+
+V2.1 through V2.3 implementation authorized: `false`
 
 Experiment eligible: `false`
 
@@ -62,8 +66,10 @@ All V2 slices preserve these decisions:
 10. V2 uses the Python standard library and SQLite facilities already available
     through `sqlite3`; this plan authorizes no package dependency.
 
-No slice may begin until ChatGPT has reviewed the relevant contract and storage
-design and the user has explicitly authorized that slice.
+The user explicitly authorized V2.0 after ChatGPT accepted this plan and froze
+the V2.0 contract/storage checkpoint. V2.1 through V2.3 may not begin until
+ChatGPT has reviewed the relevant design and the user has explicitly authorized
+that later slice.
 
 ## Slice and branch discipline
 
@@ -71,7 +77,7 @@ The expected future implementation branches are:
 
 | Slice | Future task branch | Required accepted input |
 | --- | --- | --- |
-| V2.0 | `task/v2-context-foundation` | reviewed V2 plan and current reviewed baseline |
+| V2.0 | `task/v2-context-foundation` | authorized candidate from reviewed baseline; ChatGPT review pending |
 | V2.1 | `task/v2-memory-service` | accepted V2.0 baseline |
 | V2.2 | `task/v2-skill-registry` | accepted V2.1 baseline |
 | V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
@@ -229,11 +235,13 @@ The complete packet size includes all metadata and omission records. Size is
 measured after canonical UTF-8 serialization. Limit values are constants in
 V2.0; a later change requires a reviewed contract/schema version.
 
-Before V2.0 implementation, the contract checkpoint must freeze behavior when
-more than 1,000 event candidates exist: whether excess candidates emit a
-`ContextOmission`, how the omitted count and first omitted event reference are
-computed deterministically, and how tests prove that no silent truncation can
-occur.
+The V2.0 authorization froze this behavior: when more than 1,000 events exist,
+the candidate emits a separate `candidate_limit` `ContextOmission` with exact
+count `N - 1000` and the 1,001st event ID/sequence as the first omitted
+reference. The first 1,000 candidates still use exactly one nonoverlapping
+`item_limit` or `byte_limit` omission when required. Silent truncation is
+prohibited and tested. Exact candidate contracts and algorithms are documented
+in `docs/architecture/V2_CONTEXT.md`.
 
 ### Memory filtering and search
 
@@ -548,16 +556,16 @@ V2 excludes:
 
 ## Review checkpoints
 
-1. **Plan review:** ChatGPT has accepted this document. Permanent-branch merge
-   and V2.0 implementation authorization remain separate explicit user
-   decisions; `implementation_authorized` remains `false`.
-2. **V2.0 contract checkpoint:** freeze fields, canonical serialization,
-   ordering, limits, failure codes, and read-snapshot behavior before coding.
-   For more than 1,000 event candidates, freeze omission presence, deterministic
-   omitted count, first omitted event reference, and tests prohibiting silent
-   truncation.
-3. **V2.0 candidate review:** review complete diff and tests; advance the
-   reviewed baseline only after acceptance.
+1. **Plan review:** ChatGPT accepted this document. The user separately
+   authorized V2.0 implementation only; permanent-branch merge remains a later
+   user decision.
+2. **V2.0 contract checkpoint:** frozen by the explicit V2.0 authorization.
+   Fields, canonical serialization, ordering, limits, failure codes, read
+   snapshot, and exact item/byte/candidate omission semantics are documented in
+   `docs/architecture/V2_CONTEXT.md` and covered by candidate tests.
+3. **V2.0 candidate review:** pending ChatGPT review of the complete diff and
+   tests. Advance the reviewed baseline only after acceptance and a separate
+   permanent-branch decision.
 4. **V2.1 storage checkpoint:** review memory/revision/FTS schema, CJK token
    fixtures, update transaction, limits, and migration rollback before coding.
    Freeze one canonical creator/actor representation and persist no duplicate
@@ -590,11 +598,26 @@ git status --short --branch
 git diff --name-status bootstrap/codex...HEAD
 ```
 
-Its handoff metadata remains:
+The completed planning task recorded:
 
 ```text
 change_origin: codex-bootstrap
 review_status: accepted
 experiment_eligible: false
 implementation_authorized: false
+```
+
+## V2.0 authorization and candidate record
+
+The user explicitly authorized only V2.0 implementation from reviewed baseline
+`51baa86eeae4056835e0053cda34bcaae5d28ff8`. The
+`task/v2-context-foundation` implementation is a candidate pending ChatGPT
+review. It does not authorize V2.1, V2.2, V2.3, permanent-branch merge,
+experiment creation, or production deployment.
+
+```text
+change_origin: codex-bootstrap
+review_status: pending-chatgpt-review
+implementation_scope: v2.0-only
+experiment_eligible: false
 ```

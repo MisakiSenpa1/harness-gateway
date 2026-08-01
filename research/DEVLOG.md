@@ -85,3 +85,26 @@
 - Permanent-branch merge and implementation authorization remain separate user
   decisions. This review closeout changes documentation only and does not begin
   V2.0.
+- The user then explicitly authorized V2.0 implementation only. Created
+  `task/v2-context-foundation` from reviewed baseline
+  `51baa86eeae4056835e0053cda34bcaae5d28ff8` without moving a permanent ref.
+- Added frozen, immutable V2.0 context source/content/omission contracts,
+  provenance digests, canonical packet serialization, packet integrity digest,
+  structured context failures, and the read-only `ContextService`.
+- Added one deferred SQLite read transaction that returns the task, exact
+  task-specific event count/watermark, and first 1,001 ordered task events
+  without exposing a raw connection or changing the schema.
+- Implemented task-first deterministic assembly, validation of all first 1,000
+  event candidates, the 256-item and 262,144-byte limits, nonoverlapping
+  `item_limit`/`byte_limit` omissions, and exact `candidate_limit` metadata for
+  events beyond 1,000.
+- Added 15 focused deterministic V2.0 tests. The focused suite and complete
+  34-test offline suite pass; bytecode compilation and final repository checks
+  are recorded in the candidate handoff.
+- The database remains at schema version 1 with only `0001_core.sql`. No
+  migration, dependency, model call, MCP transport/client, Tool Broker, memory,
+  skill, recovery, artifact, checkpoint, index, delegation, network path, or
+  deployment was added.
+- V2.0 remains a candidate pending ChatGPT review. V2.1 through V2.3 remain
+  unauthorized, `experiment_eligible` remains `false`, and permanent-branch
+  merge remains a separate user decision.

@@ -1,6 +1,19 @@
 """Public contracts and deterministic core services."""
 
 from .contracts import (
+    ContextContentType,
+    ContextError,
+    ContextItem,
+    ContextItemTooLargeError,
+    ContextOmission,
+    ContextOmissionReason,
+    ContextPacket,
+    ContextPacketTooLargeError,
+    ContextProvenance,
+    ContextSnapshot,
+    ContextSnapshotError,
+    ContextSnapshotFailure,
+    ContextSourceKind,
     HarnessEvent,
     HealthReport,
     InvalidParentEventError,
@@ -11,11 +24,27 @@ from .contracts import (
     TaskRecord,
     TaskStatus,
     ValidationError,
+    canonicalize_context_json,
 )
+from .context import ContextService
 from .events import EventLog
 from .tasks import TaskStore
 
 __all__ = [
+    "ContextContentType",
+    "ContextError",
+    "ContextItem",
+    "ContextItemTooLargeError",
+    "ContextOmission",
+    "ContextOmissionReason",
+    "ContextPacket",
+    "ContextPacketTooLargeError",
+    "ContextProvenance",
+    "ContextService",
+    "ContextSnapshot",
+    "ContextSnapshotError",
+    "ContextSnapshotFailure",
+    "ContextSourceKind",
     "EventLog",
     "HarnessEvent",
     "HealthReport",
@@ -28,4 +57,5 @@ __all__ = [
     "TaskStatus",
     "TaskStore",
     "ValidationError",
+    "canonicalize_context_json",
 ]

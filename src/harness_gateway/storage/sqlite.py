@@ -15,6 +15,10 @@ from typing import Iterator
 
 from harness_gateway.core.contracts import (
     EVENT_SCHEMA_VERSION,
+    MAX_CONTEXT_EVENT_CANDIDATES,
+    ContextSnapshot,
+    ContextSnapshotError,
+    ContextSnapshotFailure,
     HarnessEvent,
     HealthReport,
     InvalidParentEventError,
@@ -89,7 +93,7 @@ def _normalize_path(value: object, field: str) -> Path:
 
 
 class SQLiteStorage:
-    """Own one SQLite connection and implement task/event repositories."""
+    """Own one SQLite connection and implement task/event/context repositories."""
 
     def __init__(
         self,
@@ -268,6 +272,133 @@ class SQLiteStorage:
         if row is None:
             raise TaskNotFoundError(task_id)
         return self._task_from_row(row)
+
+    def read_context_snapshot(self, task_id: str) -> ContextSnapshot:
+        """Read one task and its bounded event prefix in one read transaction."""
+
+        self._require_connection()
+        try:
+            with self._read_transaction() as transaction:
+                task_row = transaction.execute(
+                    """
+                    SELECT task_id, workspace_root, title, objective, parent_task_id,
+                           status, version, created_at, updated_at
+                    FROM tasks
+                    WHERE task_id = ?
+                    """,
+                    (task_id,),
+                ).fetchone()
+                if task_row is None:
+                    raise TaskNotFoundError(task_id)
+                try:
+                    task = self._context_task_from_row(task_row)
+                except StorageError as exc:
+                    raise ContextSnapshotError(
+                        task_id,
+                        ContextSnapshotFailure.MALFORMED_TASK,
+                    ) from exc
+
+                aggregate = transaction.execute(
+                    """
+                    SELECT COUNT(*) AS total_event_count,
+                           COALESCE(MAX(sequence), 0) AS event_watermark
+                    FROM harness_events
+                    WHERE task_id = ?
+                    """,
+                    (task_id,),
+                ).fetchone()
+                if aggregate is None:
+                    raise ContextSnapshotError(
+                        task_id,
+                        ContextSnapshotFailure.INCONSISTENT_TOTAL,
+                    )
+                try:
+                    total_event_count = int(aggregate["total_event_count"])
+                    event_watermark = int(aggregate["event_watermark"])
+                except (IndexError, KeyError, TypeError, ValueError) as exc:
+                    raise ContextSnapshotError(
+                        task_id,
+                        ContextSnapshotFailure.INCONSISTENT_TOTAL,
+                    ) from exc
+
+                event_rows = transaction.execute(
+                    """
+                    SELECT sequence, event_id, task_id, event_type, actor, trace_id,
+                           parent_event_id, payload_json, occurred_at, schema_version
+                    FROM harness_events
+                    WHERE task_id = ?
+                    ORDER BY sequence ASC
+                    LIMIT ?
+                    """,
+                    (task_id, MAX_CONTEXT_EVENT_CANDIDATES + 1),
+                ).fetchall()
+                try:
+                    events = tuple(
+                        self._context_event_from_row(row) for row in event_rows
+                    )
+                except StorageError as exc:
+                    raise ContextSnapshotError(
+                        task_id,
+                        ContextSnapshotFailure.MALFORMED_EVENT,
+                    ) from exc
+
+                expected_rows = min(
+                    total_event_count,
+                    MAX_CONTEXT_EVENT_CANDIDATES + 1,
+                )
+                if total_event_count < 0 or len(events) != expected_rows:
+                    raise ContextSnapshotError(
+                        task_id,
+                        ContextSnapshotFailure.INCONSISTENT_EVENT_ROWS,
+                    )
+                if total_event_count == 0:
+                    if event_watermark != 0:
+                        raise ContextSnapshotError(
+                            task_id,
+                            ContextSnapshotFailure.INCONSISTENT_WATERMARK,
+                        )
+                else:
+                    previous_sequence = 0
+                    for event in events:
+                        if event.task_id != task_id:
+                            raise ContextSnapshotError(
+                                task_id,
+                                ContextSnapshotFailure.INCONSISTENT_TASK_REFERENCE,
+                            )
+                        if event.sequence <= previous_sequence:
+                            raise ContextSnapshotError(
+                                task_id,
+                                ContextSnapshotFailure.INCONSISTENT_EVENT_ORDER,
+                            )
+                        previous_sequence = event.sequence
+                    if total_event_count <= MAX_CONTEXT_EVENT_CANDIDATES + 1:
+                        if previous_sequence != event_watermark:
+                            raise ContextSnapshotError(
+                                task_id,
+                                ContextSnapshotFailure.INCONSISTENT_WATERMARK,
+                            )
+                    elif previous_sequence >= event_watermark:
+                        raise ContextSnapshotError(
+                            task_id,
+                            ContextSnapshotFailure.INCONSISTENT_WATERMARK,
+                        )
+
+                try:
+                    return ContextSnapshot(
+                        task=task,
+                        event_watermark=event_watermark,
+                        total_event_count=total_event_count,
+                        events=events,
+                    )
+                except ValidationError as exc:
+                    raise ContextSnapshotError(
+                        task_id,
+                        ContextSnapshotFailure.INCONSISTENT_EVENT_ROWS,
+                    ) from exc
+        except (ContextSnapshotError, TaskNotFoundError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("context snapshot query failed") from exc
 
     def transition_task(
         self,
@@ -604,6 +735,24 @@ class SQLiteStorage:
                     connection.rollback()
                 raise
 
+    @contextmanager
+    def _read_transaction(self) -> Iterator[sqlite3.Connection]:
+        connection = self._require_connection()
+        connection.execute("BEGIN")
+        try:
+            yield connection
+        except BaseException:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        else:
+            try:
+                connection.commit()
+            except BaseException:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
+
     @staticmethod
     def _insert_event(
         connection: sqlite3.Connection,
@@ -673,6 +822,32 @@ class SQLiteStorage:
         except (IndexError, KeyError, TypeError, ValueError) as exc:
             raise StorageError("persisted task row violates the contract") from exc
 
+    @classmethod
+    def _context_task_from_row(cls, row: sqlite3.Row) -> TaskRecord:
+        try:
+            text_fields = (
+                "task_id",
+                "workspace_root",
+                "title",
+                "objective",
+                "status",
+                "created_at",
+                "updated_at",
+            )
+            if any(not isinstance(row[field], str) for field in text_fields):
+                raise TypeError("task text field is not text")
+            if row["parent_task_id"] is not None and not isinstance(
+                row["parent_task_id"], str
+            ):
+                raise TypeError("parent task ID is not text")
+            if isinstance(row["version"], bool) or not isinstance(
+                row["version"], int
+            ):
+                raise TypeError("task version is not an integer")
+        except (IndexError, KeyError, TypeError) as exc:
+            raise StorageError("persisted task row violates the contract") from exc
+        return cls._task_from_row(row)
+
     @staticmethod
     def _event_from_row(row: sqlite3.Row) -> HarnessEvent:
         try:
@@ -694,6 +869,34 @@ class SQLiteStorage:
             )
         except (IndexError, KeyError, TypeError, ValueError) as exc:
             raise StorageError("persisted event row violates the contract") from exc
+
+    @classmethod
+    def _context_event_from_row(cls, row: sqlite3.Row) -> HarnessEvent:
+        try:
+            text_fields = (
+                "event_id",
+                "task_id",
+                "event_type",
+                "actor",
+                "trace_id",
+                "payload_json",
+                "occurred_at",
+            )
+            if any(not isinstance(row[field], str) for field in text_fields):
+                raise TypeError("event text field is not text")
+            if row["parent_event_id"] is not None and not isinstance(
+                row["parent_event_id"], str
+            ):
+                raise TypeError("parent event ID is not text")
+            integer_fields = ("sequence", "schema_version")
+            if any(
+                isinstance(row[field], bool) or not isinstance(row[field], int)
+                for field in integer_fields
+            ):
+                raise TypeError("event integer field is not an integer")
+        except (IndexError, KeyError, TypeError) as exc:
+            raise StorageError("persisted event row violates the contract") from exc
+        return cls._event_from_row(row)
 
     def _require_connection(self) -> sqlite3.Connection:
         if self._connection is None:

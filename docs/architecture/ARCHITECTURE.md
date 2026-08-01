@@ -54,11 +54,12 @@ loop.
 
 The V2 durable capability plan is documented in
 `docs/exec-plans/active/v2-capability-layer.md`. ChatGPT has reviewed and
-accepted the plan, but no V2 capability is implemented and V2.0 implementation
-is not authorized. Permanent-branch merge and implementation authorization
-remain separate user decisions. The plan divides future work into a
-deterministic context foundation, Memory Service, Skill Registry, and
-cross-session recovery.
+accepted the plan. The user subsequently authorized V2.0 implementation only;
+`task/v2-context-foundation` now contains a candidate pending ChatGPT review.
+No V2 runtime capability is accepted, merged into a permanent branch, or
+deployed. The plan divides work into a deterministic context foundation,
+Memory Service, Skill Registry, and cross-session recovery. V2.1 through V2.3
+remain unauthorized.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -74,9 +75,18 @@ transport, or Agent implementation. Accepted V1.0 contracts are:
 - `HarnessEvent`
 - `HealthReport`
 
-Future target contracts may include:
+Candidate V2.0 contracts are:
 
+- `ContextSourceKind`
+- `ContextContentType`
+- `ContextProvenance`
+- `ContextItem`
+- `ContextOmission`
 - `ContextPacket`
+- the storage-facing `ContextSnapshot`
+
+Future target contracts may still include:
+
 - `ToolInvocation`
 - `ToolResult`
 - `ArtifactReference`
@@ -105,16 +115,13 @@ place.
 
 ### `core/context.py`
 
-No Context Service exists in accepted V1.0. A future implementation may build
-deterministic bounded context packets from current task state, recent events,
-project snapshots, test results, artifacts, memories, and skills, but requires
-a separately reviewed execution plan and must not call a model to summarize
-context.
-
-The proposed V2.0 slice narrows that first implementation to a versioned
-`ContextPacket`, task/event inputs, explicit provenance, canonical ordering,
-and fixed byte/item limits. Memory and skill inputs would be integrated only
-after their own slices are reviewed and accepted.
+No Context Service exists in accepted V1.0. The V2.0 candidate adds a read-only,
+model-free `ContextService` that builds a versioned `ContextPacket` from one
+consistent task/event snapshot with explicit provenance, canonical ordering,
+fixed byte/item limits, exact omission records, and a canonical SHA-256 digest.
+It does not read project files, persist packets, append events, or construct
+memory, skill, artifact, checkpoint, or recovery context. The candidate is not
+an accepted runtime capability before ChatGPT review.
 
 ### `core/extensions.py`
 
@@ -174,6 +181,11 @@ Accepted V1.0 owns SQLite connections, migrations, transaction boundaries,
 health checks, and task/event repository implementations. Business modules
 depend on store interfaces, not raw SQL from other modules.
 
+The V2.0 candidate adds no schema migration. It adds one deferred read
+transaction that returns the task, task-specific event count/watermark, and the
+first 1,001 ordered task events as an immutable storage-facing contract. No raw
+SQLite connection escapes storage.
+
 ### `server.py`
 
 Accepted V1.0 exposes only the thin offline health entrypoint. A future MCP
@@ -196,17 +208,18 @@ rules.
 The accepted V1.0 runtime boundary above is authoritative. Additional
 capabilities require separately reviewed execution plans.
 
-### V2 (accepted plan; not implemented)
+### V2 (accepted plan; V2.0 candidate pending review)
 
 - V2.0: deterministic bounded `ContextPacket` foundation over task/event inputs
 - V2.1: project/task Memory Service with SQLite FTS5/CJK lexical search
 - V2.2: deterministic local/administrator `SKILL.md` registry and snapshots
 - V2.3: exact-reference cross-session context recovery
 
-The V2 plan has been reviewed and accepted, but V2.0 implementation remains
-unauthorized. Permanent-branch merge is a separate user decision. The plan adds
-no MCP transport, Coding Tools MCP client, Tool Broker, delegation, model call,
-or production deployment.
+The V2 plan has been reviewed and accepted. V2.0 implementation was authorized
+only as a task-branch candidate and remains pending ChatGPT review; it is not
+merged, accepted as a runtime capability, or deployed. V2.1 through V2.3 remain
+unauthorized. The candidate adds no MCP transport, Coding Tools MCP client,
+Tool Broker, delegation, model call, or production deployment.
 
 ### V3 (planned)
 
