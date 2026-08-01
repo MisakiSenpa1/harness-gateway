@@ -1,6 +1,6 @@
 # Harness Gateway Architecture
 
-## System topology
+## Target system topology (future)
 
 ```text
 ChatGPT Web / Mobile
@@ -25,40 +25,68 @@ Coding Tools MCP
 Workspace and operating-system execution
 ```
 
-ChatGPT owns reasoning, planning, tool selection, and final decisions. Harness
-Gateway owns deterministic state, routing, recovery, context assembly, quotas,
-and auditability. Coding Tools MCP owns workspace-safe coding execution.
+This diagram represents the planned complete Harness architecture. It does not
+represent the accepted V1.0 runtime, which has no MCP server or client.
+
+In the target architecture, ChatGPT will remain responsible for reasoning,
+planning, tool selection, and final decisions. Harness Gateway will own
+deterministic state, routing, recovery, context assembly, quotas, and
+auditability. Coding Tools MCP will remain responsible for workspace-safe
+coding execution.
+
+## Accepted V1.0 runtime boundary
+
+The accepted V1.0 runtime contains only:
+
+- contracts required by the task/event slice;
+- SQLite migrations;
+- task lifecycle and optimistic versions;
+- append-only events;
+- restart recovery; and
+- the offline health entrypoint.
+
+V1.0 has no MCP transport, Coding Tools MCP client, Tool Broker, Context
+Service, Memory Service, Skill Registry, delegation, or second Agent/model
+loop.
 
 ## Narrow waist
 
 The narrow waist is a small set of versioned contracts rather than a database,
-transport, or Agent implementation. Planned concepts are:
+transport, or Agent implementation. Accepted V1.0 contracts are:
 
 - `TaskRecord`
 - `TaskStatus`
 - `HarnessEvent`
+- `HealthReport`
+
+Future target contracts may include:
+
 - `ContextPacket`
 - `ToolInvocation`
 - `ToolResult`
 - `ArtifactReference`
 - `CheckpointReference`
 
-Storage, MCP transport, context strategies, and worker adapters depend on these
-contracts. The contracts do not depend on those implementations.
+Future storage additions, MCP transport, context strategies, and worker
+adapters will depend on the narrow-waist contracts. The contracts must not
+depend on those implementations.
 
-## Module responsibilities
+## Module responsibilities (accepted and planned)
 
 ### `core/tasks.py`
 
-Owns task creation, lookup, explicit lifecycle transitions, optimistic version
-checks, parent/child relationships, resume metadata, and terminal states. It
-does not plan tasks or execute tools.
+Accepted V1.0 owns task creation, lookup, explicit lifecycle transitions,
+optimistic version checks, parent references, and terminal states. It does not
+plan tasks or execute tools. Additional resume metadata requires a separately
+reviewed execution plan.
 
 ### `core/events.py`
 
-Owns append-only audit events such as task creation, state transitions, tool
-requests/results, artifacts, checkpoints, context builds, memory writes, skill
-loads, and explicit delegation. Historical events are never updated in place.
+Accepted V1.0 owns append-only task-creation and state-transition audit events,
+plus the validated generic append/query boundary. Future event types may cover
+tool requests/results, artifacts, checkpoints, context builds, memory writes,
+skill loads, or explicit delegation. Historical events are never updated in
+place.
 
 ### `core/context.py`
 
@@ -76,34 +104,38 @@ arbitrary dynamic Python plugin loading remains out of scope.
 
 ### `memory/`
 
-Uses Hermes-inspired explicit provenance and scoped persistence. Initial search
-uses SQLite FTS5 and deterministic filters. Embeddings and vector databases are
-not part of the initial path.
+No Memory Service exists in accepted V1.0. A future implementation may use
+Hermes-inspired explicit provenance, scoped persistence, SQLite FTS5, and
+deterministic filters. Embeddings and vector databases are not part of the
+accepted path.
 
 ### `skills/`
 
-Loads validated local or administrator-installed `SKILL.md` resources with
+No Skill Registry exists in accepted V1.0. A future implementation may load
+validated local or administrator-installed `SKILL.md` resources with
 provenance, versions, scopes, and permission declarations. Network download and
-automatic installation are disabled.
+automatic installation remain disabled.
 
 ### `tools/`
 
-`coding_tools_client.py` is a transport adapter to Coding Tools MCP.
-`broker.py` normalizes calls, attaches task/trace identifiers, records events,
-applies Harness quotas, and returns compatible results. It never executes a
-shell directly and never reimplements Coding Tools MCP tools.
+No Coding Tools MCP client or Tool Broker exists in accepted V1.0. In a future
+implementation, `coding_tools_client.py` may act as the transport adapter and
+`broker.py` may normalize calls, attach task/trace identifiers, record events,
+apply Harness quotas, and return compatible results. Neither may execute a
+shell directly or reimplement Coding Tools MCP tools.
 
 ### `delegation/`
 
-Reserved for V4. It is disabled by default, requires an explicit ChatGPT
-request, works only in isolated Git worktrees, cannot merge, and is excluded
+No delegation implementation exists in accepted V1.0. The target architecture
+reserves it for V4: disabled by default, explicitly requested by ChatGPT,
+restricted to isolated Git worktrees, prohibited from merging, and excluded
 from ChatGPT-only benchmarks.
 
 ### `storage/`
 
-Owns SQLite connections, migrations, transaction boundaries, health checks,
-and repository implementations. Business modules depend on store interfaces,
-not raw SQL from other modules.
+Accepted V1.0 owns SQLite connections, migrations, transaction boundaries,
+health checks, and task/event repository implementations. Business modules
+depend on store interfaces, not raw SQL from other modules.
 
 ### `server.py`
 
@@ -124,24 +156,23 @@ rules.
 - restart recovery
 - offline health entrypoint
 
-V1.0 does not include MCP transport, a Coding Tools MCP broker, deterministic
-context packets, memory, skills, artifacts, checkpoints, delegation, or another
-model loop. Those capabilities require separately reviewed execution plans.
+The accepted V1.0 runtime boundary above is authoritative. Additional
+capabilities require separately reviewed execution plans.
 
-### V2
+### V2 (planned)
 
 - project and task memory
 - skills registry and loader
 - cross-session recovery
 
-### V3
+### V3 (planned)
 
 - code index
 - symbols and relationships
 - impact analysis
 - bounded context compression
 
-### V4
+### V4 (planned)
 
 - optional restricted Hermes-compatible worker
 - explicit user/ChatGPT invocation only
