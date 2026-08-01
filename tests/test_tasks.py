@@ -77,6 +77,17 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual({"status": "created", "version": 0}, event.payload)
         self.assertEqual(task.created_at, event.occurred_at)
 
+    def test_task_id_requires_canonical_lowercase_uuid(self) -> None:
+        fixed_uuid = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+        with patch("harness_gateway.core.tasks.uuid4", return_value=fixed_uuid):
+            task = self.create_task()
+
+        self.assertEqual(task, self.tasks.get_task(str(fixed_uuid)))
+        with self.assertRaises(ValidationError):
+            self.tasks.get_task(str(fixed_uuid).upper())
+        with self.assertRaises(ValidationError):
+            self.tasks.get_task(fixed_uuid.hex)
+
     def test_path_and_text_validation_and_utf8_byte_limits(self) -> None:
         normalized = self.create_task(
             workspace_root=self.root / "workspace" / ".." / "normalized",
@@ -189,12 +200,18 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(1, len(self.events.query_events(task_id=task.task_id)))
 
     def test_parent_task_validation(self) -> None:
-        parent = self.create_task(title="Parent")
+        fixed_uuid = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+        with patch("harness_gateway.core.tasks.uuid4", return_value=fixed_uuid):
+            parent = self.create_task(title="Parent")
         child = self.create_task(
             title="Child", parent_task_id=parent.task_id, trace_id="trace-child"
         )
         self.assertEqual(parent.task_id, child.parent_task_id)
 
+        with self.assertRaises(ValidationError):
+            self.create_task(
+                parent_task_id=parent.task_id.upper(), title="Uppercase parent"
+            )
         with self.assertRaises(InvalidParentTaskError):
             self.create_task(parent_task_id=str(uuid4()), title="Orphan")
         with self.assertRaises(ValidationError):

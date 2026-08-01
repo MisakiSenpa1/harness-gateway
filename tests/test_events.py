@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from uuid import uuid4
+from unittest.mock import patch
+from uuid import UUID, uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -166,6 +167,36 @@ class EventLogTests(unittest.TestCase):
                 actor="test-suite",
                 trace_id="trace-missing",
                 parent_event_id=str(uuid4()),
+                payload={},
+            )
+
+    def test_parent_event_id_requires_canonical_lowercase_uuid(self) -> None:
+        fixed_uuid = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+        with patch("harness_gateway.core.events.uuid4", return_value=fixed_uuid):
+            first = self.events.append_event(
+                self.task_one.task_id,
+                "test.parent",
+                actor="test-suite",
+                trace_id="trace-parent-case",
+                payload={},
+            )
+        accepted = self.events.append_event(
+            self.task_one.task_id,
+            "test.child",
+            actor="test-suite",
+            trace_id="trace-parent-case",
+            parent_event_id=first.event_id,
+            payload={},
+        )
+        self.assertEqual(first.event_id, accepted.parent_event_id)
+
+        with self.assertRaises(ValidationError):
+            self.events.append_event(
+                self.task_one.task_id,
+                "test.uppercase-parent",
+                actor="test-suite",
+                trace_id="trace-parent-case",
+                parent_event_id=first.event_id.upper(),
                 payload={},
             )
 

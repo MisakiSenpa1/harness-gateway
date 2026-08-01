@@ -76,7 +76,7 @@ def validate_uuid(value: object, field: str) -> str:
     except (ValueError, AttributeError) as exc:
         raise ValidationError(field, "must be a valid UUID") from exc
     canonical = str(parsed)
-    if value.lower() != canonical:
+    if value != canonical:
         raise ValidationError(field, "must use canonical UUID text")
     return canonical
 
