@@ -6,7 +6,7 @@ Change origin: `codex-bootstrap`
 
 Review status: `accepted`
 
-Implementation authorized: `false` for any new slice
+Implementation authorized: `v2.1-only`
 
 V2.0 implementation status: `accepted` at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
 
@@ -14,7 +14,11 @@ V2.1 plan review status: `accepted`
 
 V2.1 accepted substantive candidate: `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`
 
-V2.1 through V2.3 implementation authorized: `false`
+V2.1 implementation review status: `pending-chatgpt-review`
+
+V2.1 implementation scope: `v2.1-only`
+
+V2.2 and V2.3 implementation authorized: `false`
 
 Experiment eligible: `false`
 
@@ -40,9 +44,10 @@ experiment reference. Those remain separate user decisions. No V2 capability
 was implemented at the original planning base; V2.0 was subsequently
 authorized, implemented, reviewed, and accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
 ChatGPT accepted the substantive V2.1 plan at
-`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. V2.1 remains unimplemented and
-unauthorized; permanent-branch merge and implementation authorization remain
-separate user decisions.
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The user subsequently authorized
+V2.1-only implementation. The current `task/v2-memory-service` candidate is
+pending ChatGPT review; permanent-branch merge, experiment creation, and
+deployment remain separate unauthorized decisions.
 
 ## Required reading
 
@@ -76,11 +81,10 @@ All V2 slices preserve these decisions:
     through `sqlite3`; this plan authorizes no package dependency.
 
 The user explicitly authorized V2.0 after ChatGPT accepted this plan and froze
-the V2.0 contract/storage checkpoint. ChatGPT subsequently accepted V2.0.
-V2.1 through V2.3 may not begin until ChatGPT has reviewed the relevant design
-and the user has explicitly authorized that later slice. The V2.1 plan-review
-condition is complete, but V2.1 implementation authorization has not been
-given.
+the V2.0 contract/storage checkpoint. ChatGPT subsequently accepted V2.0. The
+user later authorized V2.1-only implementation after ChatGPT accepted its
+design. V2.2 and V2.3 may not begin until ChatGPT has reviewed the relevant
+design and the user has explicitly authorized that later slice.
 
 ## Slice and branch discipline
 
@@ -89,14 +93,14 @@ The historical V2.0 branch record and future planning labels are:
 | Slice | Branch record or planning label | Required accepted input |
 | --- | --- | --- |
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
-| V2.1 | `task/v2-memory-service` | accepted V2.0 baseline plus the accepted V2.1 plan; separate user implementation authorization remains required |
+| V2.1 | active pending-review `task/v2-memory-service` candidate | exact base `176fb0df34d743370b39af41bca9e4bed99c4b19` plus accepted V2.1 plan |
 | V2.2 | `task/v2-skill-registry` | accepted V2.1 baseline |
 | V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
 
-Future branch names are planning labels, not branches to create as part of this
-documentation task. The deleted V2.0 name is a historical record only. Desktop
-Codex works only in the authorized task branch and its worktree. It never
-updates a permanent ref, changes worktree topology, merges, or force-pushes.
+V2.2 and V2.3 branch names remain future planning labels. The deleted V2.0 name
+is a historical record only. Desktop Codex works only in the authorized task
+branch and its worktree. It never updates a permanent ref, changes worktree
+topology, merges, or force-pushes.
 
 ## Module boundaries
 
@@ -183,8 +187,8 @@ version `1`, one current-version optimistic pointer, exact operation-task
 attribution, additive `0002_memory.sql`, fail-closed external-content FTS5, and
 an explicit schema-2 memory-context operation while preserving schema-1
 task/event builds. ChatGPT accepted that substantive plan at
-`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`; no V2.1 capability or migration
-is implemented or authorized.
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`; the separately authorized
+V2.1-only candidate implements this capability and migration pending review.
 
 The packet-version compatibility surface is explicit:
 
@@ -279,7 +283,7 @@ reference. The first 1,000 candidates still use exactly one nonoverlapping
 prohibited and tested. Exact candidate contracts and algorithms are documented
 in `docs/architecture/V2_CONTEXT.md`.
 
-The proposed schema-2 memory-aware operation constructs one complete packet
+The candidate schema-2 memory-aware operation constructs one complete packet
 directly from the raw immutable snapshot; it never finalizes schema 1 and then
 appends memory. It validates every examined event and selected memory, then
 selects the lexicographically maximal
@@ -422,7 +426,7 @@ modified.
 
 - **V2.0:** no migration. Context assembly reads V1 task/event repositories
   through new narrow repository queries and persists no packet.
-- **V2.1:** planned `0002_memory.sql` adds immutable memory identities,
+- **V2.1:** candidate `0002_memory.sql` adds immutable memory identities,
   append-only versioned revisions, deterministic scope/query indexes, and the
   FTS5 index. Initial creation is identity-first inside `BEGIN IMMEDIATE`: a
   deferred composite FK permits revision 1 to follow the identity INSERT;
@@ -655,7 +659,7 @@ V2 excludes:
 ## Review checkpoints
 
 1. **Plan review:** ChatGPT accepted this document. The user separately
-   authorized V2.0 implementation only.
+   authorized V2.0 and later V2.1-only implementation.
 2. **V2.0 contract checkpoint:** completed and frozen by the explicit V2.0 authorization.
    Fields, canonical serialization, ordering, limits, failure codes, read
    snapshot, and exact item/byte/candidate omission semantics are documented in
@@ -664,8 +668,8 @@ V2 excludes:
    and the permanent reviewed refs now point to `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
 4. **V2.1 plan and storage checkpoint:** completed; ChatGPT accepted the
    substantive plan in `docs/exec-plans/active/v2-memory-service.md` at
-   `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. Implementation remains
-   unauthorized. The accepted checkpoint covers its memory/revision/FTS schema,
+   `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. V2.1-only implementation is
+   authorized. The accepted checkpoint covers its memory/revision/FTS schema,
    CJK fixtures, update transaction, limits, migration rollback, single
    canonical provenance actor, preserved schema-1 constants/APIs,
    identity-first/deferred-FK/precommit/pointer-trigger enforcement split,
@@ -673,8 +677,8 @@ V2 excludes:
    boundary, no-repair behavior, and
    raw-snapshot schema-2 lexicographic prefix search, memory restart after
    required event backoff, and final-state omission reasons before coding.
-5. **V2.1 candidate review:** review migration, complete diff, restart tests,
-   and storage/security impact before advancing.
+5. **V2.1 candidate review:** pending ChatGPT review of the migration, complete
+   diff, restart tests, and storage/security impact before advancing.
 6. **V2.2 security checkpoint:** review discovery roots, restricted metadata
    grammar, SemVer, permission declarations, path containment, snapshot schema,
    and limits before coding. Freeze administrator roots as read-only inputs:
@@ -691,7 +695,7 @@ V2 excludes:
    for a frozen experiment ref. Production deployment remains a separate
    operator decision.
 
-## Planning-task verification and handoff
+## Historical planning-task verification and handoff
 
 This documentation-only planning task must run:
 
@@ -701,7 +705,7 @@ git status --short --branch
 git diff --name-status bootstrap/codex...HEAD
 ```
 
-The completed planning task recorded:
+Before later V2.1-only authorization, the completed planning task recorded:
 
 ```text
 change_origin: codex-bootstrap
@@ -710,14 +714,14 @@ experiment_eligible: false
 implementation_authorized: false
 ```
 
-## V2.0 accepted record and V2.1 planning state
+## V2.0 accepted record and V2.1 implementation candidate state
 
 The user explicitly authorized only V2.0 implementation from reviewed baseline
 `51baa86eeae4056835e0053cda34bcaae5d28ff8`. The historical implementation
 branch `task/v2-context-foundation` was reviewed and accepted at
 `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`, then deleted after the accepted
 fast-forward. The accepted commit remains reachable from `main`, `stable`, and
-`bootstrap/codex`. That acceptance does not authorize V2.1, V2.2, V2.3,
+`bootstrap/codex`. That acceptance did not itself authorize later slices,
 experiment creation, or production deployment.
 
 ```text
@@ -729,15 +733,18 @@ experiment_eligible: false
 
 The documentation-only V2.1 plan on `task/v2-memory-plan` was accepted by
 ChatGPT at substantive candidate
-`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. No V2.1 runtime, test, FTS table,
-migration, or dependency exists, and implementation is not authorized.
-Permanent-branch merge and implementation authorization remain separate user
-decisions. V2.2, V2.3, experiment creation, and deployment remain unauthorized.
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The user subsequently authorized
+V2.1-only implementation on `task/v2-memory-service` from exact base
+`176fb0df34d743370b39af41bca9e4bed99c4b19`. The implementation candidate is
+pending ChatGPT review. It has not been merged, deployed, or frozen as an
+experiment, and no dependency was added. V2.2 and V2.3 remain unauthorized.
 
 ```text
 change_origin: codex-bootstrap
-review_status: accepted
-implementation_authorized: false
-implementation_scope: planning-only
+plan_review_status: accepted
+accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4
+implementation_authorized: v2.1-only
+implementation_review_status: pending-chatgpt-review
+implementation_scope: v2.1-only
 experiment_eligible: false
 ```

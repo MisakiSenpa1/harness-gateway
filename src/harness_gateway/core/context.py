@@ -1,4 +1,4 @@
-"""Deterministic, bounded V2.0 task/event context assembly."""
+"""Deterministic bounded schema-1 and explicit schema-2 context assembly."""
 
 from __future__ import annotations
 
@@ -23,6 +23,9 @@ from .contracts import (
     ContextSnapshotFailure,
     ContextSourceKind,
     HarnessEvent,
+    MemoryContextBuildRequest,
+    MemoryContextRevision,
+    MemoryContextSnapshot,
     TaskRecord,
     TaskStatus,
     ValidationError,
@@ -54,6 +57,11 @@ _OMISSION_REASON_ORDER = {
 
 class _ContextRepository(Protocol):
     def read_context_snapshot(self, task_id: str) -> ContextSnapshot: ...
+
+    def read_memory_context_snapshot(
+        self,
+        request: MemoryContextBuildRequest,
+    ) -> MemoryContextSnapshot: ...
 
 
 def _raise_snapshot_error(
@@ -348,6 +356,8 @@ def _omission(
     reason: ContextOmissionReason,
     omitted_count: int,
     first_event: HarnessEvent,
+    *,
+    first_omitted_position: int | None = None,
 ) -> ContextOmission:
     return ContextOmission(
         source_kind=ContextSourceKind.EVENT,
@@ -355,6 +365,39 @@ def _omission(
         omitted_item_count=omitted_count,
         first_omitted_source_id=first_event.event_id,
         first_omitted_source_version=first_event.sequence,
+        first_omitted_position=first_omitted_position,
+    )
+
+
+def _memory_item(revision: MemoryContextRevision) -> ContextItem:
+    content = revision.canonical_json
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return ContextItem(
+        provenance=ContextProvenance(
+            source_kind=ContextSourceKind.MEMORY,
+            source_id=revision.memory_id,
+            source_version=revision.version,
+            source_locator=None,
+            content_sha256=digest,
+        ),
+        content_type=ContextContentType.CANONICAL_JSON,
+        content=content,
+    )
+
+
+def _memory_omission(
+    reason: ContextOmissionReason,
+    omitted_count: int,
+    first_revision: MemoryContextRevision,
+    first_omitted_position: int,
+) -> ContextOmission:
+    return ContextOmission(
+        source_kind=ContextSourceKind.MEMORY,
+        reason=reason,
+        omitted_item_count=omitted_count,
+        first_omitted_source_id=first_revision.memory_id,
+        first_omitted_source_version=first_revision.version,
+        first_omitted_position=first_omitted_position,
     )
 
 
@@ -450,6 +493,131 @@ class ContextService:
                     raise
                 included_event_count -= 1
                 byte_trimmed = True
+
+    def build_context_with_memory(
+        self,
+        request: MemoryContextBuildRequest,
+    ) -> ContextPacket:
+        """Return an explicit schema-2 packet from one repository snapshot."""
+
+        if not isinstance(request, MemoryContextBuildRequest):
+            raise ValidationError(
+                "request", "must be MemoryContextBuildRequest"
+            )
+        raw_snapshot = self._repository.read_memory_context_snapshot(request)
+        if not isinstance(raw_snapshot, MemoryContextSnapshot):
+            raise ValidationError(
+                "snapshot", "must be MemoryContextSnapshot"
+            )
+        if (
+            raw_snapshot.operation != request.operation
+            or raw_snapshot.selection != request.selection
+        ):
+            raise ValidationError(
+                "snapshot", "must match the requested operation and selection"
+            )
+
+        task_id = request.operation.operation_task_id
+        snapshot = _validate_snapshot(raw_snapshot.context, task_id)
+        task_item = _item(
+            ContextSourceKind.TASK,
+            task_id,
+            snapshot.task.version,
+            _task_value(snapshot.task, task_id),
+        )
+        examined_event_count = min(
+            snapshot.total_event_count,
+            MAX_CONTEXT_EVENT_CANDIDATES,
+        )
+        examined_events = snapshot.events[:examined_event_count]
+        event_items = tuple(
+            _item(
+                ContextSourceKind.EVENT,
+                event.event_id,
+                event.sequence,
+                _event_value(event, task_id),
+            )
+            for event in examined_events
+        )
+        memory_revisions = raw_snapshot.selected_revisions
+        memory_items = tuple(
+            _memory_item(revision) for revision in memory_revisions
+        )
+
+        initial_event_count = min(
+            examined_event_count,
+            MAX_CONTEXT_ITEMS - 1,
+        )
+        for included_event_count in range(initial_event_count, -1, -1):
+            maximum_memory_count = min(
+                len(memory_items),
+                MAX_CONTEXT_ITEMS - 1 - included_event_count,
+            )
+            for included_memory_count in range(
+                maximum_memory_count,
+                -1,
+                -1,
+            ):
+                omissions: list[ContextOmission] = []
+                if included_event_count < examined_event_count:
+                    event_reason = (
+                        ContextOmissionReason.ITEM_LIMIT
+                        if (
+                            included_event_count == initial_event_count
+                            and initial_event_count < examined_event_count
+                        )
+                        else ContextOmissionReason.BYTE_LIMIT
+                    )
+                    omissions.append(
+                        _omission(
+                            event_reason,
+                            examined_event_count - included_event_count,
+                            examined_events[included_event_count],
+                            first_omitted_position=included_event_count,
+                        )
+                    )
+                if snapshot.total_event_count > MAX_CONTEXT_EVENT_CANDIDATES:
+                    omissions.append(
+                        _omission(
+                            ContextOmissionReason.CANDIDATE_LIMIT,
+                            snapshot.total_event_count
+                            - MAX_CONTEXT_EVENT_CANDIDATES,
+                            snapshot.events[MAX_CONTEXT_EVENT_CANDIDATES],
+                            first_omitted_position=MAX_CONTEXT_EVENT_CANDIDATES,
+                        )
+                    )
+                if included_memory_count < len(memory_items):
+                    memory_reason = (
+                        ContextOmissionReason.ITEM_LIMIT
+                        if (
+                            included_memory_count == maximum_memory_count
+                            and maximum_memory_count < len(memory_items)
+                        )
+                        else ContextOmissionReason.BYTE_LIMIT
+                    )
+                    omissions.append(
+                        _memory_omission(
+                            memory_reason,
+                            len(memory_items) - included_memory_count,
+                            memory_revisions[included_memory_count],
+                            included_memory_count,
+                        )
+                    )
+                try:
+                    return ContextPacket.create_memory_context(
+                        task_id=task_id,
+                        task_version=snapshot.task.version,
+                        event_watermark=snapshot.event_watermark,
+                        items=(
+                            task_item,
+                            *event_items[:included_event_count],
+                            *memory_items[:included_memory_count],
+                        ),
+                        omissions=tuple(omissions),
+                    )
+                except ContextPacketTooLargeError:
+                    if included_event_count == 0 and included_memory_count == 0:
+                        raise
 
 
 __all__ = [

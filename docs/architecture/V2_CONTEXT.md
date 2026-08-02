@@ -18,8 +18,10 @@ Experiment eligible: `false`
 V2.0 is accepted on `main`, `stable`, and `bootstrap/codex`. It is not deployed.
 The accepted commit remains reachable from those permanent refs after deletion
 of the historical implementation branch.
-V2.1 Memory, V2.2 Skills, and V2.3 recovery remain unimplemented and
-unauthorized.
+An authorized V2.1-only implementation candidate exists on
+`task/v2-memory-service` and is pending ChatGPT review; it is not merged,
+deployed, or frozen as an experiment. V2.2 Skills and V2.3 recovery remain
+unimplemented and unauthorized.
 
 ## Scope
 
@@ -121,7 +123,7 @@ unrepresentable without changing the packet schema.
 constant for this task/event-only packet and never changes meaning to denote a
 later or "latest" packet schema. Existing `ContextPacket.create(...)` and
 `ContextService.build_context(task_id)` continue to emit schema 1 with the
-accepted canonical bytes and digests. A future memory-aware schema uses
+accepted canonical bytes and digests. The pending-review V2.1 candidate uses
 separate explicit constants and separately named factory/service operations;
 it does not dispatch these existing APIs to schema 2.
 

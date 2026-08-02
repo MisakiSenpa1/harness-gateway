@@ -38,7 +38,7 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 These accepted-baseline facts do not change the pending-review audit defaults
 for new `task/*` branch handoffs below.
 
-## Accepted V2.0 baseline and accepted V2.1 plan
+## Accepted V2.0 baseline, accepted V2.1 plan, and pending V2.1 candidate
 
 ChatGPT accepted the V2 capability-layer plan, and the user separately
 authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
@@ -55,20 +55,25 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - `CONTEXT_PACKET_SCHEMA_VERSION = 1` remains the accepted task/event packet
   compatibility constant. Existing `ContextPacket.create(...)` and
   `ContextService.build_context(task_id)` remain schema 1; the accepted V2.1
-  plan uses separate schema-2 constants and separately named factory/service
-  operations for any later authorized implementation.
+  implementation candidate uses separate schema-2 constants and separately
+  named factory/service operations.
 - `task/v2-memory-plan` is documentation-only. ChatGPT accepted its substantive
   V2.1 Memory Service plan at
   `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`.
-- V2.1 implementation is not authorized. `0002_memory.sql`, the Memory Service,
-  an FTS table, runtime code, V2.1 tests, and dependencies do not exist.
-- Permanent-branch merge and V2.1 implementation authorization remain separate
-  user decisions.
+- The user separately authorized V2.1-only implementation on
+  `task/v2-memory-service` from exact base
+  `176fb0df34d743370b39af41bca9e4bed99c4b19`. The candidate adds
+  `0002_memory.sql`, the five-operation Memory Service, external-content FTS5,
+  explicit schema-2 memory context, runtime code, and deterministic tests. It
+  is pending ChatGPT review.
+- Permanent refs remain at the accepted V2.0 baseline. Permanent-branch merge,
+  experiment creation, and deployment are not authorized and have not occurred.
 - V2.2 Skills and V2.3 recovery remain unauthorized.
-- No V2 capability is deployed, and no experiment reference has been created
-  or authorized.
-- Planning handoff facts remain `implementation_scope: planning-only` and
-  `experiment_eligible: false`.
+- Candidate handoff facts are `plan_review_status: accepted`,
+  `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
+  `implementation_authorized: v2.1-only`,
+  `implementation_review_status: pending-chatgpt-review`,
+  `implementation_scope: v2.1-only`, and `experiment_eligible: false`.
 
 ## Non-negotiable boundaries
 
@@ -156,4 +161,5 @@ Every new task-branch handoff reports:
 - remaining work
 - `change_origin: codex-bootstrap`
 - `review_status: pending-chatgpt-review`
+- `implementation_review_status: pending-chatgpt-review`
 - `experiment_eligible: false`

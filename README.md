@@ -87,20 +87,34 @@ separate memory/supported/latest schema constants plus separately named
 schema-2 factory and service operations; it does not repurpose the accepted
 constant or existing APIs.
 
-The accepted documentation-only V2.1 plan is at:
+## Accepted V2.1 plan and pending implementation candidate
+
+The accepted V2.1 plan is at:
 
 ```text
 docs/exec-plans/active/v2-memory-service.md
 ```
 
 ChatGPT accepted the substantive plan at
-`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. V2.1 implementation is not
-authorized, and no Memory Service, FTS table, `0002_memory.sql`, V2.1 runtime
-code, test, or dependency exists. Permanent-branch merge and V2.1
-implementation authorization remain separate user decisions. V2.2 Skills and
-V2.3 recovery also remain unauthorized; no experiment or deployment is
-authorized. The accepted runtime still has no MCP transport, Coding Tools MCP
-client, Tool Broker, production deployment, code/symbol indexing,
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The user subsequently authorized
+V2.1-only implementation. The pending-review candidate on
+`task/v2-memory-service`, based exactly on
+`176fb0df34d743370b39af41bca9e4bed99c4b19`, adds the five-operation Memory
+Service, additive `0002_memory.sql`, external-content FTS5 search, immutable
+revisions, and explicit schema-2 memory context while preserving schema-1
+bytes and APIs. No dependency was added.
+
+The candidate has not been merged, deployed, or frozen as an experiment.
+Permanent refs remain at the accepted V2.0 baseline. V2.2 Skills and V2.3
+recovery remain unauthorized. Candidate state is
+`plan_review_status: accepted`,
+`accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
+`implementation_authorized: v2.1-only`,
+`implementation_review_status: pending-chatgpt-review`,
+`implementation_scope: v2.1-only`, and `experiment_eligible: false`.
+
+The V2.1 candidate still has no MCP transport, Coding Tools MCP client, Tool
+Broker, production deployment, code/symbol indexing,
 embeddings/vector search, automatic context compression, delegation,
 additional model calls, Pi/Hermes Agent loops, network skill installation, or
 arbitrary plugin execution.

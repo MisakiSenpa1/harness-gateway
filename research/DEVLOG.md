@@ -221,3 +221,53 @@
 - Permanent-branch merge and V2.1 implementation authorization remain separate
   user decisions. V2.2, V2.3, experiment creation, and deployment remain
   unauthorized.
+
+## 2026-08-03
+
+- The user separately authorized V2.1-only Memory Service implementation.
+  Created `task/v2-memory-service` directly from exact accepted plan-closeout
+  base `176fb0df34d743370b39af41bca9e4bed99c4b19` without moving a permanent ref.
+- Implemented the accepted immutable Memory contracts, finite errors, canonical
+  tags/content/revision digests, fixed CJK/general tokenization, and the exact
+  five-operation `MemoryService` public surface.
+- Added additive `0002_memory.sql` with immutable identities, append-only
+  revisions/tags, deferred current-revision identity-first creation, guarded
+  pointer updates, a current search projection, and external-content FTS5.
+  `0001_core.sql` remains byte-identical to the exact base.
+- Added atomic create/update transactions with bounded `memory.created` and
+  `memory.updated` events, exact project/task isolation, optimistic conflicts,
+  historical revision lookup, no-change rejection, close/reopen persistence,
+  and defensive recomputation of every caller-prepared derived value.
+- Added quoted-AND literal FTS5 search with exact scope/tag filters, a 1,000-row
+  candidate ceiling, task/project and timestamp/ID ordering, mandatory rank-1
+  external-content integrity verification, finite fail-closed errors, and no
+  LIKE, scan, repair, network, embedding, vector, or empty-result fallback.
+- Added an explicit schema-2 memory context factory/service/parser while
+  preserving `CONTEXT_PACKET_SCHEMA_VERSION = 1`,
+  `ContextPacket.create(...)`, `ContextService.build_context(task_id)`, and the
+  accepted schema-1 canonical bytes. Exact selection supports historical
+  revisions; lexical selection validates every bounded current candidate.
+- Implemented one-transaction task/event/memory snapshots and lexicographically
+  maximal event/memory prefix fitting, including exact positions, final-state
+  omissions, memory restart after required event backoff, partial recovery, and
+  explicit failure when mandatory metadata cannot fit.
+- Closed independent review findings around private write derivation, update
+  transaction ordering, public exports, full-scan removal, direct schema-2
+  invariants, candidates beyond `result_limit`, and exception-chain retention
+  of malformed or surrogate-bearing memory content.
+- The five Memory-focused modules passed 82/82 deterministic tests. The complete
+  offline suite passed 150/150 in 21.458 seconds; schema-1 compatibility remains
+  covered by its accepted 49-test suite. No package dependency was added.
+- The candidate remains unmerged, undeployed, and not frozen as an experiment.
+  No MCP transport/client, Tool Broker, model call, delegation, V2.2, V2.3,
+  background worker, automatic repair, or copied Hermes source was added.
+
+```text
+change_origin: codex-bootstrap
+plan_review_status: accepted
+accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4
+implementation_authorized: v2.1-only
+implementation_review_status: pending-chatgpt-review
+implementation_scope: v2.1-only
+experiment_eligible: false
+```

@@ -1,40 +1,44 @@
 # Codex Plan: V2.1 Memory Service
 
-Status: accepted
+Status: implementation candidate
 
 Change origin: `codex-bootstrap`
 
-Review status: `accepted`
+Plan review status: `accepted`
 
-Implementation authorized: `false`
+Accepted plan candidate: `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`
 
-Implementation scope: `planning-only`
+Implementation authorized: `v2.1-only`
+
+Implementation review status: `pending-chatgpt-review`
+
+Implementation scope: `v2.1-only`
 
 Experiment eligible: `false`
 
-Required base: `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
+Implementation branch: `task/v2-memory-service`
 
-Accepted substantive candidate: `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`
+Required implementation base: `176fb0df34d743370b39af41bca9e4bed99c4b19`
 
 ## Purpose and authorization boundary
 
 Define and freeze the implementation design for the deterministic V2.1 Memory
-Service on top of the accepted V2.0 Context Foundation. This plan is the only
-deliverable of `task/v2-memory-plan`. It creates no runtime capability, test,
-SQL migration, dependency, service, or deployment.
+Service on top of the accepted V2.0 Context Foundation. This plan was the only
+deliverable of `task/v2-memory-plan`; the user subsequently authorized its
+V2.1-only implementation on `task/v2-memory-service`.
 
 The required base contains the accepted V1 Persistent Core and accepted V2.0
 task/event Context Foundation, schema version `1`, only `0001_core.sql`, and 68
 accepted deterministic offline tests. ChatGPT accepted the substantive V2.1
-plan at `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`; this closeout changes only
-review-state documentation. V2.1 remains unimplemented and is not authorized
-for implementation. User authorization of implementation, permanent-branch
-merge, experiment creation, and deployment are separate decisions. V2.2 Skills
-and V2.3 Recovery remain unauthorized.
+plan at `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The authorized implementation
+candidate adds only the contracts, migration, service, search, schema-2 context,
+tests, and documentation frozen here. It remains pending ChatGPT review.
+Permanent-branch merge, experiment creation, and deployment remain separate,
+unauthorized decisions. V2.2 Skills and V2.3 Recovery remain unauthorized.
 
 ## Required reading
 
-Before a later implementation begins, read:
+Before implementation began, the required reading was:
 
 1. `AGENTS.md`
 2. `README.md`
@@ -97,9 +101,9 @@ or deployment.
 | `storage/sqlite.py` | Own `0002` transactions, snapshots, FTS projection, integrity checks, and row-to-contract conversion | Public connections/rows or cross-module policy decisions |
 | `storage/migrations/0002_memory.sql` | Add memory identity, immutable revision/tag, current search projection, FTS, indexes, and triggers | Modification of `0001_core.sql` or unrelated schema |
 
-Names under `memory/` are implementation targets only after authorization. The
-public narrow waist is the contract family below. No SQLite connection, cursor,
-row, FTS expression, or filesystem path-discovery mechanism crosses it.
+The authorized candidate implements the named `memory/` modules. The public
+narrow waist is the contract family below. No SQLite connection, cursor, row,
+FTS expression, or filesystem path-discovery mechanism crosses it.
 
 ## Public contracts
 
@@ -385,11 +389,10 @@ regression raises a structured transaction error rather than fabricating time.
 Equal timestamps remain deterministic because version is exact and search has
 a memory-ID tie breaker.
 
-## Proposed additive migration `0002_memory.sql`
+## Additive migration `0002_memory.sql`
 
-This planning task does not create the SQL file. A later authorized
-implementation adds exactly one additive migration named `0002_memory.sql` and
-leaves applied `0001_core.sql` byte-for-byte unchanged.
+The authorized candidate adds exactly one additive migration named
+`0002_memory.sql` and leaves applied `0001_core.sql` byte-for-byte unchanged.
 
 ### Identity table: `memory_records`
 
@@ -1177,7 +1180,7 @@ the digest field participate in byte fitting:
 
 ## Structured failures
 
-The later implementation adds finite Memory errors under the existing
+The candidate adds finite Memory errors under the existing
 `HarnessGatewayError` hierarchy. Validation errors carry only field/code/limit;
 access and corruption errors may carry canonical IDs/versions but never memory
 text, query text, tags, project-root text, SQL, rows, secrets, or unbounded
@@ -1216,7 +1219,7 @@ not become “not found” or empty search results.
 
 ## Migration, restart, and rollback strategy
 
-A later implementation must prove:
+The candidate must prove:
 
 - fresh initialization from no database applies `0001` then `0002` exactly;
 - accepted schema `1` upgrades to schema `2` without changing V1 rows;
@@ -1273,7 +1276,7 @@ no public rebuild or destructive rollback command.
 - No failure may escape the configured workspace or alter Coding Tools MCP
   security policy.
 
-## Deterministic future test strategy
+## Deterministic candidate test strategy
 
 All implementation tests use standard-library `unittest`, temporary
 worktree-local databases, injected UUID/clock/failure factories, and no network.
@@ -1453,12 +1456,12 @@ are labeled local adaptations; they are not attributed to Hermes.
 No Hermes source, schema, tokenizer, Agent loop, tool layer, or provider is
 copied or vendored. Hermes remains absent from dependencies.
 
-## Future implementation checkpoints
+## Implementation checkpoints
 
-These checkpoints describe a possible later `task/v2-memory-service` branch
-only after the user explicitly authorizes V2.1 implementation. ChatGPT has
-accepted this plan, but plan acceptance does not provide that authorization.
-Each checkpoint must satisfy its acceptance criteria before work proceeds.
+These checkpoints govern the authorized `task/v2-memory-service` candidate.
+ChatGPT accepted the plan, the user separately authorized V2.1-only
+implementation, and each checkpoint must satisfy its acceptance criteria
+before candidate handoff.
 
 ### 1. Contract and normalization checkpoint
 
@@ -1518,7 +1521,7 @@ Each checkpoint must satisfy its acceptance criteria before work proceeds.
 - inspect the complete diff for scope/security/storage impact;
 - confirm no V2.2/V2.3, transport, tool, model, dependency, or deployment work;
 - create one scoped candidate commit and push only its authorized task branch;
-- hand off with `review_status: pending-chatgpt-review` and
+- hand off with `implementation_review_status: pending-chatgpt-review` and
   `experiment_eligible: false`; and
 - stop without merging, freezing an experiment, or beginning V2.2.
 
@@ -1556,7 +1559,7 @@ Plan acceptance alone does not satisfy any implementation criterion.
 - No V2.1 operation changes an existing task version or status.
 - FTS projection is derivative; identity/revisions/tags/events are authoritative,
   but V2.1 fails on drift rather than rebuilding automatically.
-- Rejecting an unmerged candidate means deleting only that future task branch.
+- Rejecting an unmerged candidate means deleting only the current task branch.
 - Applied migration rollback is restore-from-verified-backup, not reverse SQL;
   no deployment or durable-data migration is authorized by this plan.
 - V2.2 and V2.3 must consume public exact references and may not query V2.1
@@ -1599,35 +1602,38 @@ The identity-first trigger order, bounded create precommit query, schema
 constant compatibility, and complete schema-2 lexicographic prefix search are
 frozen design requirements. The rank-1 integrity gate, finite
 `fts_integrity_failed` mapping, owned-write assumption, and no-repair/no-fallback
-behavior are likewise frozen rather than unresolved choices. Future tests must
-prove them exactly and return the candidate to review on any mismatch.
+behavior are likewise frozen rather than unresolved choices. Candidate tests
+must prove them exactly and return the candidate to review on any mismatch.
 
 A failed risk check returns the design to ChatGPT review. It does not authorize
 a fallback, extra dependency, native tokenizer, schema shortcut, or silent
 behavior change.
 
-## Planning-task verification and handoff
+## Implementation-candidate verification and handoff
 
-This documentation-only branch must run:
+The implementation branch must run:
 
 ```powershell
 git diff --check
 git status --short --branch
-git diff --name-status bootstrap/codex...HEAD
-git diff --stat bootstrap/codex...HEAD
-git diff --name-only bootstrap/codex...HEAD -- src tests pyproject.toml
-git diff --name-only bootstrap/codex...HEAD -- src/harness_gateway/storage/migrations
+git diff --name-status 176fb0df34d743370b39af41bca9e4bed99c4b19...HEAD
+git diff --stat 176fb0df34d743370b39af41bca9e4bed99c4b19...HEAD
+git diff --exit-code 176fb0df34d743370b39af41bca9e4bed99c4b19 -- src/harness_gateway/storage/migrations/0001_core.sql
+python -m unittest discover -s tests -p 'test_*.py' -v
+python -m compileall -q src tests
 git fsck --full
 ```
 
-The last two commands must produce no output. No Python, test, migration,
-dependency, generated cache/database, copied Hermes source, permanent ref, or
-worktree topology may change.
+The old migration identity check, compileall, diff check, and fsck must pass.
+No dependency, generated cache/database, copied Hermes source, permanent ref,
+or worktree topology may change.
 
 ```text
 change_origin: codex-bootstrap
-review_status: accepted
-implementation_authorized: false
-implementation_scope: planning-only
+plan_review_status: accepted
+accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4
+implementation_authorized: v2.1-only
+implementation_review_status: pending-chatgpt-review
+implementation_scope: v2.1-only
 experiment_eligible: false
 ```

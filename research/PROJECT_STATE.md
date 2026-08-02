@@ -1,6 +1,6 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-02
+Last updated: 2026-08-03
 
 ## Mission
 
@@ -70,7 +70,7 @@ Completed:
   Skill Registry, delegation, or second model loop.
 - Coding Tools MCP remains the sole coding execution backend.
 
-## Accepted V2.0 and accepted V2.1 plan
+## Accepted V2.0, accepted V2.1 plan, and pending V2.1 candidate
 
 ChatGPT reviewed and accepted the substantive V2 durable capability-layer plan
 on `task/v2-capability-plan`, prepared from
@@ -121,13 +121,25 @@ uses Hermes revision
 `0a62610f10cc34d696b2239b2c69fa1ba0f1ca63` only as an evidence-based
 architectural reference.
 
-The substantive V2.1 plan is accepted, but V2.1 implementation is not
-authorized. `0002_memory.sql`, the Memory Service, an FTS table, runtime code,
-V2.1 tests, and dependencies do not exist. Permanent-branch merge and V2.1
-implementation authorization remain separate user decisions. V2.2 Skills and
-V2.3 recovery remain unauthorized, and no experiment or deployment is
-authorized.
+The user separately authorized V2.1-only implementation. The pending-review
+candidate is implemented on `task/v2-memory-service` from exact base
+`176fb0df34d743370b39af41bca9e4bed99c4b19`. It adds the five-operation Memory
+Service, immutable identities and append-only revisions, additive
+`0002_memory.sql`, external-content FTS5 with deterministic CJK/general token
+projection, bounded fail-closed search, atomic audit events, and explicit
+schema-2 memory context from one SQLite snapshot. Existing schema-1 context
+APIs and canonical bytes remain unchanged, and no dependency was added.
+
+This V2.1 implementation remains a candidate pending ChatGPT review. Permanent
+refs remain at the accepted V2.0 baseline; no merge, deployment, experiment,
+V2.2, or V2.3 work is authorized or has occurred. Candidate state is
+`plan_review_status: accepted`,
+`accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
+`implementation_authorized: v2.1-only`,
+`implementation_review_status: pending-chatgpt-review`,
+`implementation_scope: v2.1-only`, and `experiment_eligible: false`.
 
 ## Next action
 
-Await separate user decisions on permanent-branch merge and V2.1 implementation authorization.
+Await ChatGPT review of the V2.1-only implementation candidate. Do not merge,
+deploy, create an experiment reference, or begin V2.2/V2.3.

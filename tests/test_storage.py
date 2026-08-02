@@ -36,7 +36,7 @@ class SQLiteStorageTests(unittest.TestCase):
         storage.initialize()
 
         first_report = storage.health_report(__version__)
-        self.assertEqual(1, first_report.database_schema_version)
+        self.assertEqual(2, first_report.database_schema_version)
         self.assertTrue(first_report.database_reachable)
         self.assertIn(first_report.journal_mode, {"wal", "delete"})
         self.assertEqual(str(self.database_path.resolve()), storage.database_path)
@@ -49,14 +49,17 @@ class SQLiteStorageTests(unittest.TestCase):
 
         reopened = SQLiteStorage(self.database_path)
         reopened.initialize()
-        self.assertEqual(1, reopened.schema_version())
+        self.assertEqual(2, reopened.schema_version())
         reopened.close()
 
         with closing(sqlite3.connect(self.database_path)) as connection:
             applied = connection.execute(
                 "SELECT version, name, length(checksum) FROM schema_migrations"
             ).fetchall()
-        self.assertEqual([(1, "0001_core.sql", 64)], applied)
+        self.assertEqual(
+            [(1, "0001_core.sql", 64), (2, "0002_memory.sql", 64)],
+            applied,
+        )
 
     def test_applied_migration_modification_is_detected(self) -> None:
         migration_directory = self.root / "migrations"
