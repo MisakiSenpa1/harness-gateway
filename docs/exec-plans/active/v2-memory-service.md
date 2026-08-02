@@ -513,6 +513,25 @@ because that would index historical revisions or require a mutable view whose
 current-pointer transitions are harder to verify. V2.1 exposes no rebuild
 operation; corruption fails closed.
 
+The official external-content integrity command is mandatory for this table:
+
+```sql
+INSERT INTO memory_search_fts(
+    memory_search_fts,
+    rank
+) VALUES (
+    'integrity-check',
+    1
+);
+```
+
+`rank = 1` is required because `memory_search_fts` is an external-content FTS5
+table. This command compares the index against `memory_search_documents`, so it
+can detect missing index entries, stale indexed tokens, orphan index rows, and
+internal index corruption that a MATCH query returning zero rows cannot expose.
+A bounded no-result MATCH remains a separate capability smoke test only; it is
+never treated as an index/content integrity proof.
+
 ### Mutation-prevention and integrity triggers
 
 Migration `0002` defines:
@@ -610,7 +629,7 @@ root, old revisions, and old tags never change.
 | SQLite CHECK/FK/UNIQUE | column bounds/enums, identity/revision/tag uniqueness, task/event ownership references, immutable relation shape, and deferred initial current-revision FK at commit |
 | SQLite triggers | append-only revision/tag/event rows, immutable record identity, identity INSERT task/root/scope/provenance checks only, FTS synchronization, and later pointer-update increment/child/projection/digest checks |
 | explicit create precommit query | current revision existence, exact canonical tag set/order/count, exactly one current projection, and projected version/content/revision digest equality after all child inserts |
-| close/reopen reads | rehydrate every public contract, recompute tags/digests/tokens, verify pointer/revision/projection/FTS consistency, and fail closed on persisted corruption |
+| initialization and close/reopen verification | rehydrate public contracts, recompute tags/digests/tokens, verify pointer/revision/projection relations, run the external-content rank-1 integrity check, and fail closed before readiness on persisted corruption |
 
 No layer claims that an immediate identity INSERT trigger validates child rows
 that are intentionally inserted later in the same transaction.
@@ -642,32 +661,69 @@ transactional repository path as V1 task changes. Event schema remains version
 
 FTS5 is mandatory for an operational V2.1 store. Initialization performs a
 temporary-table FTS5 probe before applying `0002_memory.sql`. Fresh creation and
-schema-1 upgrade then execute the migration and migration-record insert in one
-rollback-capable transaction. Schema version becomes `2` only after all tables,
-indexes, triggers, FTS objects, and the migration checksum are committed.
+schema-1 upgrade then execute the migration DDL, migration-record insert, and
+rank-1 external-content integrity verification in one rollback-capable
+transaction. Schema version becomes `2` only after all tables, indexes,
+triggers, FTS objects, checksum state, and the integrity check succeed and
+commit.
 
-On repeated initialization and close/reopen, storage verifies:
+The rank-1 integrity command runs before V2.1 search capability becomes ready
+on every:
 
-- migration version/name/checksum;
-- the required ordinary and virtual tables;
-- the exact required trigger/index names;
-- that `memory_search_fts` can execute a bounded no-result MATCH query; and
-- that every search document examined by a query has a matching current
-  identity/revision and both projected digests.
+1. fresh or upgraded schema-2 initialization;
+2. repeated initialization of an existing schema-2 database;
+3. close/reopen verification; and
+4. migration verification checkpoint.
+
+Each path also verifies migration version/name/checksum, required ordinary and
+virtual tables, exact trigger/index names, and pointer/revision/projection
+digests. A bounded no-result MATCH against `memory_search_fts` remains a
+separate query-capability smoke test. Per-hit validation still verifies every
+returned search document against its current identity/revision and both
+projected digests, but neither MATCH execution nor per-hit validation replaces
+the rank-1 proof: a missing index entry can otherwise masquerade as an empty
+result.
 
 An SQLite build without FTS5 raises
-`MemoryCapabilityError(fts5_unavailable)`. Missing FTS objects raise
-`MemorySearchStateError(fts_state_missing)`. A document/current-pointer or
-digest mismatch raises `MemorySearchStateError(fts_state_inconsistent)`.
-Malformed/corrupt virtual-table errors raise
-`MemorySearchStateError(fts_corrupt)`. Migration DDL or transaction errors are
-wrapped as finite migration/storage failures.
+`MemoryCapabilityError(fts5_unavailable)`. Missing FTS objects detected before
+the command raise `MemorySearchStateError(fts_state_missing)`. A normal read
+that finds a document/current-pointer or digest mismatch raises
+`MemorySearchStateError(fts_state_inconsistent)`. Any SQLite failure raised by
+the rank-1 external-content command maps deterministically by call site to
+`MemorySearchStateError(fts_integrity_failed)`, including index/content
+inconsistency or internal virtual-table corruption. Ordinary MATCH/trigger
+operations that encounter malformed/corrupt FTS state continue to raise
+`MemorySearchStateError(fts_corrupt)`.
+
+The rank-1 error mapping never parses SQLite error text. Public errors contain
+only the finite reason and safe operation identity; raw SQLite text, SQL,
+memory text, and token text are excluded. The original SQLite exception may be
+chained for diagnostics. A failed check fails initialization/reopen, leaves the
+storage/search capability not ready, and returns no search result. For a fresh
+or upgraded database the surrounding transaction rolls back; for an existing
+schema-2 database verification performs no application-state mutation and does
+not rewrite schema or migration records.
 
 There is no fallback to `LIKE`, a full-table scan, in-memory search, a network
 service, embeddings, vectors, a different tokenizer, empty results, automatic
 rebuild, or silent search disablement. Search never catches a syntax/corruption
 error and pretends that no memory matched. A later reviewed maintenance plan may
 define rebuild behavior from `memory_search_documents`; V2.1 does not.
+
+### Runtime ownership and corruption-detection boundary
+
+While a V2.1 storage instance is open, every supported memory identity,
+revision, tag, current projection, FTS, pointer, and audit-event write occurs
+through the owned `SQLiteStorage` transaction path. Migration-owned projection
+triggers and the create/update transactions preserve projection/index
+consistency for those supported writes.
+
+Direct external modification of the database is unsupported. Persisted external
+damage is checked by the full integrity verification, including the mandatory
+rank-1 command, at the next initialization or close/reopen. V2.1 does not run a
+background worker, repair daemon, watcher, or continuous integrity scan while
+the instance is open, and ordinary per-hit validation is not claimed to prove
+that an absent MATCH hit is valid after unsupported live external mutation.
 
 ## Query normalization
 
@@ -1139,7 +1195,8 @@ caller input.
 | over 1,000 eligible candidates | `MemorySearchCandidateLimitError(limit=1000)` |
 | FTS object missing | `MemorySearchStateError(fts_state_missing)` |
 | pointer/projection mismatch | `MemorySearchStateError(fts_state_inconsistent)` |
-| malformed/corrupt FTS | `MemorySearchStateError(fts_corrupt)` |
+| rank-1 external-content integrity command failure | `MemorySearchStateError(fts_integrity_failed)`; initialization/reopen fails before readiness, no result is returned, and the original SQLite exception is diagnostic chaining only |
+| malformed/corrupt FTS during ordinary MATCH/trigger work | `MemorySearchStateError(fts_corrupt)` |
 | malformed revision/tag row | `MemoryCorruptionError(corrupt_revision)` |
 | recomputed digest mismatch | `MemoryCorruptionError(digest_mismatch)` |
 | closed storage | existing `StorageClosedError` |
@@ -1159,14 +1216,20 @@ A later implementation must prove:
 
 - fresh initialization from no database applies `0001` then `0002` exactly;
 - accepted schema `1` upgrades to schema `2` without changing V1 rows;
-- repeated initialization verifies checksums and changes nothing;
+- fresh, upgraded, repeated, and close/reopen initialization executes the
+  external-content rank-1 integrity check before reporting search readiness;
+- repeated initialization verifies checksums/integrity and changes nothing;
 - failure before or during any `0002` step rolls back every new object and does
   not insert migration version `2`;
+- failure of the migration-time rank-1 check participates in that same rollback;
 - FTS5-unavailable upgrade leaves the schema-1 database usable by the accepted
   V1/V2.0 code and reports the capability failure;
 - close/reopen preserves every identity, revision, tag, pointer, projection,
   event, and exact search result;
-- missing/corrupt projection or FTS state fails explicitly after restart; and
+- missing index entries, stale tokens, orphan index rows, or internally corrupt
+  FTS state fail explicitly after restart rather than becoming empty results;
+- established schema/migration records are not rewritten after an integrity
+  failure; and
 - existing task/event packets remain byte-identical through the upgraded store.
 
 The migration is forward-only and additive. It never rewrites an applied
@@ -1200,6 +1263,9 @@ no public rebuild or destructive rollback command.
 - Codex operates only on its authorized task branch/worktree. Permanent refs,
   worktree topology, system services, ownership, and permissions are operator
   responsibilities.
+- While open, supported memory/projection/FTS writes use only the owned storage
+  transaction path. Direct external database mutation is unsupported and is
+  checked on the next initialization/reopen, not by a background monitor.
 - No failure may escape the configured workspace or alter Coding Tools MCP
   security policy.
 
@@ -1260,7 +1326,23 @@ worktree-local databases, injected UUID/clock/failure factories, and no network.
 ### Search tests
 
 - FTS5 capability probe and structured unsupported-build failure;
-- fresh/reopened FTS objects and exact projection integrity;
+- a valid external-content index passes the mandatory rank-1 integrity check at
+  fresh, upgraded, repeated, and close/reopen verification;
+- a search document whose FTS index entry is removed fails initialization or
+  reopen instead of producing a valid empty search result;
+- stale indexed token content inconsistent with the current search document
+  fails the rank-1 check;
+- an orphan FTS index row fails the rank-1 check;
+- internally corrupted FTS state at the rank-1 call fails with
+  `MemorySearchStateError(fts_integrity_failed)`;
+- integrity failure mutates no identity, revision, tags, projection, migration,
+  event, schema-version, or checksum state;
+- no automatic rebuild occurs after any integrity failure;
+- no LIKE, full-scan, in-memory, network, embedding, vector, or empty-result
+  fallback occurs;
+- the bounded no-result MATCH smoke test remains separately exercised and is
+  never accepted as the external-content integrity proof;
+- corruption fixtures are bounded but retain real index/content comparison;
 - English, mixed-case Latin, numeric, punctuation, and NFKC behavior;
 - exact CJK golden streams for `记忆`, `长期记忆`, `ChatGPT记忆`, `テスト`,
   and `메모리`;
@@ -1329,7 +1411,7 @@ worktree-local databases, injected UUID/clock/failure factories, and no network.
 - fresh `0001 -> 0002`, accepted schema-1 upgrade, repeated initialize, and
   exact migration checksum;
 - failure rollback at FTS probe, every DDL group, FTS trigger, and migration
-  record;
+  record, including the precommit rank-1 integrity verification;
 - schema version remains `1` after failed upgrade and becomes `2` only after
   complete success;
 - no damage to V1 tasks/events/context when migration succeeds or rolls back;
@@ -1405,8 +1487,12 @@ Each checkpoint must satisfy its acceptance criteria before work proceeds.
 ### 4. FTS5 and CJK search checkpoint
 
 - implement external-content current projection and shared normalization;
+- run the mandatory rank-1 external-content integrity command at migration,
+  fresh/repeated initialization, and close/reopen readiness boundaries;
+- keep the bounded MATCH capability smoke test separate from integrity proof;
 - prove every golden token, AND query, filter, candidate bound, and stable order;
-- prove unsupported/missing/inconsistent/corrupt FTS fails closed;
+- prove missing index entries, stale tokens, orphan rows, and internal corruption
+  fail closed with `fts_integrity_failed` and no state mutation;
 - demonstrate no LIKE/full-scan/network/vector/model fallback; and
 - review projection consistency before context integration.
 
@@ -1442,7 +1528,9 @@ candidate proves all of the following and ChatGPT accepts it:
 - exact historical revisions and digests survive restart;
 - FTS5/CJK search is bounded, deterministic, injection-neutralized, and ordered
   independently of rank;
-- unsupported/corrupt search state produces structured errors without fallback;
+- unsupported/corrupt search state produces structured errors without fallback,
+  and external-content index/content equality passes the mandatory rank-1
+  integrity check before readiness;
 - schema-1 task/event context remains byte-compatible;
 - the accepted schema-1 constant/factory/service meaning remains unchanged;
 - schema-2 memory context uses explicit selection, exact positions/omissions,
@@ -1496,14 +1584,17 @@ Plan acceptance alone does not satisfy any implementation criterion.
 The design has no intentionally open architectural choice, but review must
 verify two environment-dependent implementation risks:
 
-1. the supported Python/SQLite environments actually expose FTS5 and the exact
-   external-content trigger protocol used by the migration;
+1. the supported Python/SQLite environments actually expose FTS5, the exact
+   external-content trigger protocol, and the rank-1 external-content integrity
+   command used by the migration/readiness checks;
 2. Python 3.11 Unicode NFKC/casefold behavior matches the golden corpus on every
    authoritative verification host.
 
 The identity-first trigger order, bounded create precommit query, schema
 constant compatibility, and complete schema-2 lexicographic prefix search are
-frozen design requirements rather than unresolved risks. Future tests must
+frozen design requirements. The rank-1 integrity gate, finite
+`fts_integrity_failed` mapping, owned-write assumption, and no-repair/no-fallback
+behavior are likewise frozen rather than unresolved choices. Future tests must
 prove them exactly and return the candidate to review on any mismatch.
 
 A failed risk check returns the design to ChatGPT review. It does not authorize
@@ -1521,6 +1612,7 @@ git diff --name-status bootstrap/codex...HEAD
 git diff --stat bootstrap/codex...HEAD
 git diff --name-only bootstrap/codex...HEAD -- src tests pyproject.toml
 git diff --name-only bootstrap/codex...HEAD -- src/harness_gateway/storage/migrations
+git fsck --full
 ```
 
 The last two commands must produce no output. No Python, test, migration,

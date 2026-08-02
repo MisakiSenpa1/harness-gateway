@@ -195,3 +195,20 @@
   required event backoff, partial memory recovery, and true item/byte reasons.
 - This final fitting correction remains documentation-only; V2.1 implementation
   is still unauthorized and pending ChatGPT review.
+- Closed the remaining FTS5 integrity gap by requiring the external-content
+  `integrity-check` command with `rank = 1` at migration, fresh/repeated
+  initialization, and close/reopen readiness boundaries.
+- Kept the bounded no-result MATCH as a separate capability smoke test; it no
+  longer serves as proof that every `memory_search_documents` row has a matching
+  FTS index entry.
+- Froze `MemorySearchStateError(fts_integrity_failed)` for any SQLite failure at
+  the rank-1 call site, with bounded public errors, diagnostic exception chaining,
+  failed readiness, no returned result, no mutation, and no rebuild or fallback.
+- Recorded the owned `SQLiteStorage` write assumption: direct external database
+  mutation is unsupported and persisted damage is detected at the next
+  initialization/reopen, with no continuous monitor or repair daemon.
+- Added future corruption coverage for valid, missing, stale, orphan, and
+  internally corrupt FTS states, state immutability on failure, and separation
+  of MATCH smoke testing from the external-content integrity proof.
+- This FTS integrity correction is documentation-only; V2.1 implementation
+  remains unauthorized and pending ChatGPT review.

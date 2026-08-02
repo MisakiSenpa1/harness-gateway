@@ -105,9 +105,12 @@ production deployment.
 plan in `docs/exec-plans/active/v2-memory-service.md`. It freezes explicit
 project/task scope, immutable creator provenance, optimistic append-only
 revisions, additive `0002_memory.sql`, fail-closed FTS5 with a standard-library
-CJK unigram/bigram projection, stable lexical ordering, identity-first atomic
+CJK unigram/bigram projection, stable lexical ordering, a mandatory external-
+content rank-1 integrity gate before search readiness, identity-first atomic
 creation with deferred/precommit integrity enforcement, and explicit schema-2
-memory context selection from a raw snapshot. The accepted schema-1 constant,
+memory context selection from a raw snapshot. Supported projection/FTS writes
+use the owned storage path; external mutation is detected on initialization/
+reopen without background repair or fallback. The accepted schema-1 constant,
 factory, service operation, canonical bytes, and digests remain unchanged; the
 complete schema-2 fitting loop selects the lexicographically maximal event/
 memory prefix pair, retries memory from the new maximum after required event

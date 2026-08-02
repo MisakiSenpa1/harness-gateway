@@ -333,6 +333,14 @@ The proposed V2.1 plan additionally freezes a 1,000-row eligible-candidate
 ceiling, exact tag normalization, AND token semantics, external-content current
 projection, and complete memory revision JSON for explicit schema-2 context.
 
+Before V2.1 search becomes ready, fresh/upgraded/repeated initialization and
+close/reopen verification run the external-content FTS5 `integrity-check` with
+`rank = 1`, comparing the index against its current projection table. A bounded
+no-result MATCH remains a separate capability smoke test, not an integrity
+proof. Any rank-1 SQLite failure maps by call site to finite
+`fts_integrity_failed`, returns no result, performs no repair or fallback, and
+does not rewrite established schema/migration state.
+
 ### Skill discovery and loading
 
 V2.2 reads only explicitly configured administrator roots and explicitly
@@ -415,7 +423,10 @@ modified.
   projection, version, and digests. Later updates insert revision/tags/
   projection before a pointer-UPDATE trigger checks the unit increment and
   matching child state. Identity, revision, pointer, FTS state, and audit event
-  change atomically. Historical revisions remain addressable for recovery.
+  change atomically. Historical revisions remain addressable for recovery. All
+  supported memory/projection/FTS writes use this owned storage path; external
+  database mutation is unsupported and persisted damage is checked on the next
+  initialization/reopen, without continuous background monitoring.
 - **V2.2:** planned `0003_skill_snapshots.sql` adds immutable, append-only
   validated skill snapshots and provenance/digest indexes. The filesystem
   remains the discovery source; snapshot persistence is an audit/recovery copy,
@@ -447,6 +458,7 @@ unstructured best-effort results. At minimum, each slice must distinguish:
 - optimistic memory-version conflict;
 - context item/packet limit failure and explicit bounded omission;
 - FTS5 unavailable or malformed lexical query;
+- external-content FTS index/content integrity failure;
 - skill metadata/version/permission conflict;
 - configured-root containment or permission denial;
 - persisted row, digest, FTS index, manifest, or reference corruption; and
@@ -456,6 +468,12 @@ Corrupt or missing required state stops the operation. Security and permission
 failures include the failed operation and safe configured-root/reference
 identity. No slice silently broadens a path, drops a filter, changes a query
 strategy, uses a newer record, or escapes the configured workspace.
+
+V2.1 maps rank-1 external-content check failures to the finite
+`MemorySearchStateError(fts_integrity_failed)` reason without exposing raw
+SQLite error, SQL, memory, or token text. The original exception may be chained
+for diagnostics. Readiness fails before any search result; no automatic rebuild,
+empty-result substitution, or alternate search path is permitted.
 
 ## Security and operating constraints
 
@@ -502,7 +520,9 @@ Tests must additionally prove:
 - **V2.1:** project/task isolation; provenance and creation-identity
   immutability; optimistic updates; atomic revision/index/event writes;
   deterministic Latin and CJK queries; FTS syntax neutralization; explicit
-  FTS5-unavailable behavior; lexicographically maximal event/memory context
+  FTS5-unavailable behavior; valid rank-1 integrity checks plus missing/stale/
+  orphan/corrupt index failures with no mutation/rebuild/fallback; a separate
+  bounded MATCH smoke test; lexicographically maximal event/memory context
   prefixes with memory retry after required event backoff; final-state omission
   reasons; and close/reopen persistence.
 - **V2.2:** configured-root discovery; deterministic ordering; restricted
@@ -551,6 +571,8 @@ Accepted only when:
 - bounded FTS5 Latin/CJK lexical search has explicit filters and stable tie
   ordering;
 - FTS5 absence and corrupt index/state fail explicitly with no fallback;
+- external-content index/content equality passes the rank-1 integrity gate
+  before search readiness;
 - there are no embeddings, vector database, reflection Agent, memory Agent, or
   additional model calls; and
 - migration and candidate review are accepted before V2.2 begins.
@@ -637,7 +659,9 @@ V2 excludes:
    Implementation remains unauthorized. Review its memory/revision/FTS schema,
    CJK fixtures, update transaction, limits, migration rollback, single
    canonical provenance actor, preserved schema-1 constants/APIs,
-   identity-first/deferred-FK/precommit/pointer-trigger enforcement split, and
+   identity-first/deferred-FK/precommit/pointer-trigger enforcement split,
+   rank-1 external-content readiness gate, finite integrity failure, owned-write
+   boundary, no-repair behavior, and
    raw-snapshot schema-2 lexicographic prefix search, memory restart after
    required event backoff, and final-state omission reasons before coding.
 5. **V2.1 candidate review:** review migration, complete diff, restart tests,

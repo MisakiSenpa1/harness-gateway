@@ -172,6 +172,14 @@ while memory newly made representable by required event backoff is recovered.
 Omission reasons describe the final pair, and unrepresentable mandatory
 metadata raises `ContextPacketTooLargeError`.
 
+The planned external-content FTS5 index becomes search-ready only after the
+official `integrity-check` control command with `rank = 1` compares the index
+against its current projection. The gate runs for migration, fresh/repeated
+initialization, and close/reopen verification. A bounded no-result MATCH is a
+separate capability smoke test, not integrity proof. Rank-1 failure maps to the
+finite `fts_integrity_failed` reason, returns no result, and triggers no rebuild,
+fallback, or schema/migration rewrite.
+
 ### `skills/`
 
 No Skill Registry exists in accepted V1.0. A future implementation may load
@@ -227,6 +235,12 @@ immutable task/root/scope/provenance facts. A bounded precommit query validates
 the completed child rows and digests. Later updates insert the new revision,
 tags, and projection before a guarded `current_version` pointer update verifies
 the unit increment and matching child/projection state.
+
+While a V2.1 instance is open, all supported memory/projection/FTS writes belong
+to those owned storage transactions and migration triggers. Direct external
+database mutation is unsupported; persisted damage is checked at the next
+initialization/reopen. The plan adds no continuous background integrity monitor
+or repair daemon.
 
 ### `server.py`
 
