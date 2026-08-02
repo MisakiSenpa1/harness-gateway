@@ -127,3 +127,9 @@
 - Added 10 focused packet/snapshot regression tests for impossible counts,
   exact boundaries, and valid gapped ranges. The focused suite now has 44 tests
   and the complete deterministic offline suite has 63 tests.
+- Bound a single-event final omission to the task-specific event watermark for
+  `item_limit`, `byte_limit`, and `candidate_limit`, while preserving valid
+  multi-event ranges with global sequence gaps.
+- Added five direct-construction endpoint tests and strengthened the existing
+  service-generated candidate assertion. The focused suite now has 49 tests and
+  the complete deterministic offline suite has 68 tests.

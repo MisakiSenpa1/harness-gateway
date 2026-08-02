@@ -850,6 +850,16 @@ def _validate_context_packet_components(
             "first omitted event sequence must follow all included events",
         )
 
+    final_omission = omissions[-1]
+    if (
+        final_omission.omitted_item_count == 1
+        and final_omission.first_omitted_source_version != validated_watermark
+    ):
+        raise ValidationError(
+            "omissions",
+            "a single final omitted event must equal the event watermark",
+        )
+
     candidate_omissions = tuple(
         omission
         for omission in omissions

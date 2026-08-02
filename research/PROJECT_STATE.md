@@ -92,7 +92,8 @@ enforces exact task/event content schemas and identities, unique event and
 omission references, complete watermark coverage, and nonoverlapping
 examined/candidate omission ranges. Omission counts and partial repository
 snapshots also enforce the necessary sequence-space lower bounds while allowing
-legitimate gaps from other tasks' global events.
+legitimate gaps from other tasks' global events. A single-event final omission
+must identify the task-specific watermark exactly.
 
 The candidate is pending ChatGPT review. No V2 runtime capability is accepted,
 merged into a permanent branch, frozen as an experiment, or deployed. V2.1
@@ -104,6 +105,6 @@ Pi/Hermes Agent loop, network skill installation, or plugin execution.
 
 ## Next action
 
-Review the V2.0 candidate, its 44 focused tests, and the complete 63-test offline
+Review the V2.0 candidate, its 49 focused tests, and the complete 68-test offline
 suite. Do not merge a permanent branch or begin V2.1 without separate user
 decisions after ChatGPT review.

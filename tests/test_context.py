@@ -553,7 +553,7 @@ class ContextContractTests(unittest.TestCase):
                     ),
                     _event_omission(
                         ContextOmissionReason.CANDIDATE_LIMIT,
-                        1,
+                        2,
                         candidate_id,
                         MAX_CONTEXT_EVENT_CANDIDATES,
                     ),
@@ -702,7 +702,7 @@ class ContextContractTests(unittest.TestCase):
         )
         candidate = _event_omission(
             ContextOmissionReason.CANDIDATE_LIMIT,
-            1,
+            2,
             "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
             12,
         )
@@ -755,6 +755,105 @@ class ContextContractTests(unittest.TestCase):
         )
         self.assertEqual(10, packet.items[-1].provenance.source_version)
         self.assertEqual(20, omission.first_omitted_source_version)
+        self.assertEqual(30, packet.event_watermark)
+
+    def test_direct_packet_rejects_single_final_item_before_watermark(self) -> None:
+        omission = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            20,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=30,
+                items=(self.item,),
+                omissions=(omission,),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_single_final_byte_before_watermark(self) -> None:
+        omission = _event_omission(
+            ContextOmissionReason.BYTE_LIMIT,
+            1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            20,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=30,
+                items=(self.item,),
+                omissions=(omission,),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_single_final_candidate_before_watermark(
+        self,
+    ) -> None:
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            10,
+            _event_content(self.event_id, self.task_id, 10),
+        )
+        examined = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            MAX_CONTEXT_EVENT_CANDIDATES - 1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            11,
+        )
+        candidate = _event_omission(
+            ContextOmissionReason.CANDIDATE_LIMIT,
+            1,
+            "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            MAX_CONTEXT_EVENT_CANDIDATES + 10,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=MAX_CONTEXT_EVENT_CANDIDATES + 20,
+                items=(self.item, event_item),
+                omissions=(examined, candidate),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_accepts_single_final_omission_at_watermark(self) -> None:
+        omission = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            30,
+        )
+        packet = _direct_context_packet(
+            task_id=self.task_id,
+            task_version=0,
+            event_watermark=30,
+            items=(self.item,),
+            omissions=(omission,),
+        )
+        self.assertEqual(30, packet.omissions[-1].first_omitted_source_version)
+        self.assertEqual(1, packet.omissions[-1].omitted_item_count)
+
+    def test_direct_packet_accepts_multiple_final_events_with_gaps(self) -> None:
+        omission = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            2,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            20,
+        )
+        packet = _direct_context_packet(
+            task_id=self.task_id,
+            task_version=0,
+            event_watermark=30,
+            items=(self.item,),
+            omissions=(omission,),
+        )
+        self.assertEqual(20, packet.omissions[-1].first_omitted_source_version)
         self.assertEqual(30, packet.event_watermark)
 
     def test_direct_packet_rejects_task_content_task_id_mismatch(self) -> None:
@@ -1440,6 +1539,11 @@ class ContextServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             snapshot.events[MAX_CONTEXT_EVENT_CANDIDATES].sequence,
+            candidate_omission.first_omitted_source_version,
+        )
+        self.assertEqual(1, candidate_omission.omitted_item_count)
+        self.assertEqual(
+            packet.event_watermark,
             candidate_omission.first_omitted_source_version,
         )
         self.assertEqual(

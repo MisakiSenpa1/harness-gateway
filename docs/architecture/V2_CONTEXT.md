@@ -95,6 +95,9 @@ omitted sequence must be strictly greater than the final included sequence.
 Omission first IDs are unique and cannot match an included event ID. Every
 omission must have enough integer sequence space through the watermark:
 `first_omitted_source_version + omitted_item_count - 1 <= event_watermark`.
+Because the final omission covers every remaining task event, a final omission
+with count `1` must start exactly at `event_watermark`. Counts of two or more
+may still span legitimate gaps in the global event sequence.
 
 `candidate_limit` cannot exist alone. It requires exactly one preceding
 `item_limit` or `byte_limit` omission. The candidate range must begin at a
@@ -327,7 +330,7 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.
-- The focused V2.0 suite contains 44 tests; the complete suite contains 63
+- The focused V2.0 suite contains 49 tests; the complete suite contains 68
   deterministic offline tests on this candidate.
 
 Run from the repository root:
