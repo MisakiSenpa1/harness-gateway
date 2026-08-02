@@ -109,8 +109,10 @@ CJK unigram/bigram projection, stable lexical ordering, identity-first atomic
 creation with deferred/precommit integrity enforcement, and explicit schema-2
 memory context selection from a raw snapshot. The accepted schema-1 constant,
 factory, service operation, canonical bytes, and digests remain unchanged; the
-complete schema-2 fitting loop backs off memory before events while preserving
-mandatory exact omissions. The plan uses Hermes revision
+complete schema-2 fitting loop selects the lexicographically maximal event/
+memory prefix pair, retries memory from the new maximum after required event
+backoff, and derives exact omission reasons from the returned pair. The plan
+uses Hermes revision
 `0a62610f10cc34d696b2239b2c69fa1ba0f1ca63` only as an evidence-based
 architectural reference.
 

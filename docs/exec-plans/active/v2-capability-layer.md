@@ -273,14 +273,25 @@ in `docs/architecture/V2_CONTEXT.md`.
 
 The proposed schema-2 memory-aware operation constructs one complete packet
 directly from the raw immutable snapshot; it never finalizes schema 1 and then
-appends memory. It validates every examined event and selected memory, starts
-with the maximum accepted event prefix, appends the largest ordered memory
-prefix, and includes all event omissions, the mandatory memory suffix omission,
-schema-2 positions, and the digest field in every exact byte calculation. If
-the complete packet is oversized, it removes memory items from the tail first,
-then event items from the tail, recomputing all omissions, positions, and the
-digest after each change. If the task plus mandatory omission metadata cannot
-fit, it raises `ContextPacketTooLargeError`; no source disappears silently.
+appends memory. It validates every examined event and selected memory, then
+selects the lexicographically maximal
+`(included_event_count, included_memory_count)` pair. For each event count,
+starting at the accepted maximum, it computes the largest memory prefix allowed
+by the remaining item slots and tests memory counts downward using complete
+real packet bytes. If no memory prefix, including zero, fits because mandatory
+metadata is still too large, it removes one event and restarts memory selection
+from the new maximum. It never removes an event merely to include memory, and
+never permanently discards memory before a later required event backoff.
+
+Every tested pair includes all event omissions, the exact memory suffix
+omission, schema-2 positions, unsigned canonical JSON, the digest, and final
+canonical JSON. Omission reasons are recomputed from the returned pair:
+when memory remains omitted, `item_limit` requires that the included prefix
+equal the final item-slot maximum and that maximum be below the selected count;
+`byte_limit` requires a smaller prefix forced by complete packet bytes. Any
+byte-driven event reduction is likewise `byte_limit`. If the task plus mandatory
+omission metadata cannot fit even at zero events, the operation raises
+`ContextPacketTooLargeError`; no source disappears silently.
 
 Schema-2 omission positions are fixed: an event item/byte omission starts at
 `included_event_count`, an event candidate omission starts at `1000`, and a
@@ -491,7 +502,9 @@ Tests must additionally prove:
 - **V2.1:** project/task isolation; provenance and creation-identity
   immutability; optimistic updates; atomic revision/index/event writes;
   deterministic Latin and CJK queries; FTS syntax neutralization; explicit
-  FTS5-unavailable behavior; and close/reopen persistence.
+  FTS5-unavailable behavior; lexicographically maximal event/memory context
+  prefixes with memory retry after required event backoff; final-state omission
+  reasons; and close/reopen persistence.
 - **V2.2:** configured-root discovery; deterministic ordering; restricted
   metadata and SemVer validation; file/count/depth bounds; duplicate/version
   conflicts; symlink/junction/path escape rejection; immutable snapshot
@@ -625,7 +638,8 @@ V2 excludes:
    CJK fixtures, update transaction, limits, migration rollback, single
    canonical provenance actor, preserved schema-1 constants/APIs,
    identity-first/deferred-FK/precommit/pointer-trigger enforcement split, and
-   raw-snapshot schema-2 fitting/backoff algorithm before coding.
+   raw-snapshot schema-2 lexicographic prefix search, memory restart after
+   required event backoff, and final-state omission reasons before coding.
 5. **V2.1 candidate review:** review migration, complete diff, restart tests,
    and storage/security impact before advancing.
 6. **V2.2 security checkpoint:** review discovery roots, restricted metadata

@@ -182,3 +182,16 @@
   creation remains preserved above as a development-log event.
 - These review corrections are documentation-only. V2.1 implementation remains
   unauthorized and the plan remains pending ChatGPT review.
+- Closed the remaining schema-2 fitting ambiguity by replacing the one-way
+  memory-tail/event-tail loop with a lexicographic prefix search over
+  `(included_event_count, included_memory_count)`, with event count as the
+  strict first priority.
+- For each event count, the plan now tests memory prefixes from the remaining
+  item-slot maximum down to zero using complete canonical packet bytes. If no
+  prefix fits and an event must be removed, memory selection restarts from the
+  new maximum so newly representable memories are not silently omitted.
+- Froze event and memory omission reasons against the final returned pair and
+  added worked/future-test cases for event priority, memory recovery after
+  required event backoff, partial memory recovery, and true item/byte reasons.
+- This final fitting correction remains documentation-only; V2.1 implementation
+  is still unauthorized and pending ChatGPT review.

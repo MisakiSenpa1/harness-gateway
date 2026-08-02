@@ -958,46 +958,86 @@ memory item_limit or byte_limit:
   first_omitted_position = included_memory_count
 ```
 
+The fitting objective is the lexicographically maximal pair:
+
+```text
+(included_event_count, included_memory_count)
+```
+
+Event count is the first coordinate and has strict priority. Memory count is
+maximized only among packets with the same event count. The algorithm never
+removes an event merely to include more memory, but if an event must be removed
+because no complete packet at the larger event count is byte-representable, it
+restarts memory-prefix selection for the newly available item/byte capacity.
+
+Let `examined_event_count` be the accepted V2.0 candidate count, at most 1,000,
+and let `selected_memory_count` be the fully validated explicit selection. Set:
+
+```text
+initial_event_count = min(
+    examined_event_count,
+    MAX_CONTEXT_ITEMS - 1,
+)
+
+maximum_memory_count(event_count) = min(
+    selected_memory_count,
+    MAX_CONTEXT_ITEMS - 1 - event_count,
+)
+```
+
 The complete deterministic algorithm is:
 
 1. validate the task, all event candidates examined under the accepted V2.0
-   1,000-candidate rule plus its required boundary row, and every explicitly
-   selected memory revision before packet fitting;
+   1,000-candidate rule, its required boundary row, and every explicitly
+   selected memory revision before fitting any prefix;
 2. freeze event order as global sequence ascending and memory order as task
    scope then project scope, revision timestamp descending, memory ID ascending;
-3. start with the maximum event prefix allowed by the accepted event candidate
-   and item rules, preserving the mandatory task item and reserving no hidden
-   source loss;
-4. append the largest ordered memory prefix for which the provisional item and
-   byte checks pass, never skipping a memory to include a later one;
-5. if the memory prefix is shorter than the selected memory list, create one
-   mandatory suffix omission whose exact count is
-   `selected_memory_count - included_memory_count` and whose first ID/version
-   is the first excluded ordered revision;
-6. recompute all accepted event omissions, the memory omission, every schema-2
-   position, canonical unsigned JSON, packet digest, and complete canonical
-   packet including its digest field;
-7. if the complete packet is over 262,144 UTF-8 bytes, remove the last included
-   memory item, recompute the mandatory memory suffix omission, and repeat the
-   complete calculation;
-8. once no memory item remains, if the packet is still oversized because of
-   required event/memory omission metadata or schema-2 positions, remove the
-   last included event item, recompute the accepted event examined-range
-   omission and candidate-limit omission, retain the complete memory suffix
-   omission, and repeat;
-9. continue the same memory-tail-first, then event-tail backoff until the exact
-   canonical packet fits both item and byte limits; and
-10. if the mandatory task item plus every required exact omission cannot fit,
-    raise `ContextPacketTooLargeError` without returning a partial packet.
+3. set `event_count = initial_event_count`;
+4. for that event count, compute `maximum_memory_count(event_count)` and test
+   `memory_count` from that maximum down through zero;
+5. for every tested pair, derive event and memory omission reasons from that
+   pair's final-state facts, create every exact omission and position, and
+   construct the complete real schema-2 packet candidate, including canonical
+   unsigned JSON, the packet digest, and final canonical JSON containing the
+   digest;
+6. return the first candidate that satisfies both the 256-item limit and the
+   262,144-byte complete-packet limit; descending memory search makes it the
+   largest memory prefix for the current event count;
+7. if no memory prefix, including zero, yields a representable complete packet
+   and `event_count > 0`, decrement `event_count` by one, recompute the event
+   omission, and restart the memory loop from the new
+   `maximum_memory_count(event_count)`;
+8. if no prefix fits at `event_count == 0`, raise
+   `ContextPacketTooLargeError` because the mandatory task plus every exact
+   omission is unrepresentable; and
+9. otherwise continue until a packet fits.
 
-Every iteration computes a real schema-2 packet candidate including the
-64-character digest field; no estimate based on schema 1, omitted metadata, or
-an empty digest is authoritative. Removing an event for bytes makes the final
-examined-range reason `byte_limit`. `item_limit` is used only when the final
-prefix first excludes an event or memory because the 256-item cap and the
-complete packet then fits. `item_limit` and `byte_limit` never describe
-overlapping ranges. The separate event `candidate_limit` remains mandatory when
-the task has more than 1,000 events.
+No memory prefix discarded while testing a larger event count stays discarded
+after event backoff. Each outer-loop iteration begins from the maximum memory
+prefix permitted by the remaining item slots. Every inner-loop iteration
+calculates real packet bytes; no estimate based on schema 1, omitted metadata,
+an empty digest, or a prior failed pair is authoritative. The separate event
+`candidate_limit` remains mandatory when the task has more than 1,000 events.
+
+### Final omission-reason rules
+
+Reasons describe the returned pair, never an earlier failed candidate.
+
+For the event examined range:
+
+- there is no examined-range omission when
+  `event_count == examined_event_count`;
+- use `item_limit` only when
+  `event_count == initial_event_count < examined_event_count`, meaning the
+  packet-item cap selected the final event prefix and no byte-driven event
+  reduction occurred; and
+- use `byte_limit` whenever `event_count < initial_event_count`, because every
+  memory prefix, including zero, failed complete-byte representation at each
+  larger event count.
+
+The accepted separate `candidate_limit` reason and all V2.0 count, watermark,
+endpoint, sequence-space, single-final-event, and global-gap rules remain
+unchanged.
 
 For memory, the invariant is always:
 
@@ -1005,27 +1045,39 @@ For memory, the invariant is always:
 omitted_item_count = selected_memory_count - included_memory_count
 ```
 
-Only one memory omission is allowed. It follows all event omissions, has reason
-`item_limit` or `byte_limit`, and its first ID/version/position must identify
-the exact first excluded revision. More than 1,000 eligible lexical candidates
-is a structured search failure before context assembly, not a memory
-`candidate_limit` omission.
+Only one memory omission is allowed. It follows all event omissions, and its
+first ID/version/position must identify the exact first excluded revision. When
+`included_memory_count < selected_memory_count`, derive its reason against the
+returned event count:
+
+- use `item_limit` only when `included_memory_count` equals
+  `maximum_memory_count(event_count)` and that maximum is below
+  `selected_memory_count` because the final event prefix leaves insufficient
+  item slots; and
+- use `byte_limit` when `included_memory_count` is below
+  `maximum_memory_count(event_count)` because the next larger memory prefix
+  fails the complete canonical packet byte limit.
+
+If all selected memories are included, there is no memory omission. A prior
+`item_limit` decision is never retained after event backoff opens an item slot;
+the new maximum is searched again and the reason is recomputed from the final
+pair. More than 1,000 eligible lexical candidates remains a structured search
+failure before context assembly, not a memory `candidate_limit` omission.
 
 The case behavior is frozen:
 
 - if zero selected memory items fit, the memory omission starts at position 0
   and covers every selected memory;
 - event and memory omissions may coexist and are both mandatory;
-- if adding the memory omission or schema-2 position fields makes the packet
-  oversized after all memory content is removed, event content is removed from
-  the end and its omission is recomputed until metadata fits;
+- if no memory prefix at one event count can represent all mandatory metadata,
+  one event is removed and memory selection restarts from the new maximum;
 - exact or lexical selection returning one memory either includes that exact
   revision or emits one count-1 omission at position 0;
 - lexical selection returning zero memories emits neither a memory item nor a
   memory omission, but still uses the same complete schema-2 event-fitting
   calculation;
-- adding position metadata can change the byte boundary and therefore triggers
-  the same backoff/recompute loop; and
+- adding omission/position metadata can change byte fitting and therefore
+  triggers the same nested prefix search and full recomputation; and
 - unrepresentable mandatory metadata raises `ContextPacketTooLargeError`.
 
 Task content has first priority, event content second, and memory content third.
@@ -1034,6 +1086,34 @@ validated event or selected memory may disappear without its exact accepted
 event omission or memory suffix omission. All accepted V2.0 watermark,
 endpoint, single-final-event, sequence-space, examined-range count,
 candidate-limit count, and global-sequence-gap invariants remain unchanged.
+
+### Worked prefix examples
+
+These examples describe complete-packet results after all omission metadata and
+the digest field participate in byte fitting:
+
+1. **Event priority:** with 255 examined events and one selected memory,
+   `maximum_memory_count(255) == 0`. If the complete 255-event/zero-memory
+   packet fits, return `(255, 0)`. Keep all events and emit one count-1 memory
+   `item_limit` omission; do not remove an event solely to include memory.
+2. **Memory retry after required event backoff:** with 255 examined events and
+   one selected memory, suppose the 255-event/zero-memory packet is oversized
+   because its mandatory memory omission cannot fit. Decrement to 254 events,
+   recompute `maximum_memory_count(254) == 1`, and test memory again. If that
+   complete packet fits, return `(254, 1)`, emit the exact event `byte_limit`
+   omission, and emit no memory omission.
+3. **Partial memory recovery:** with 255 examined events and three ordered
+   memories, suppose no packet fits at 255 or 254 events, while the complete
+   `(253, 2)` packet fits. Return the first two ordered memories and one exact
+   count-1 suffix omission for the third at position 2. In this example the
+   memory reason is `item_limit` because
+   `maximum_memory_count(253) == 2`; the event reason is `byte_limit`.
+4. **Final reason accuracy:** if a final event prefix leaves two memory slots
+   for three selections and both fit, the third is truly `item_limit`. If it
+   leaves at least three slots but only the first two fit complete canonical
+   bytes, the third is `byte_limit`. An initially item-limited memory that fits
+   after required event backoff is included, and any examined-event omission
+   after that backoff is `byte_limit`.
 
 ## Structured failures
 
@@ -1219,10 +1299,22 @@ worktree-local databases, injected UUID/clock/failure factories, and no network.
 - deterministic item-limit and byte-limit memory suffix omissions, including
   zero included memory items and a one-memory exact/lexical selection;
 - event and memory omissions coexist without overlap or silent loss;
-- adding a memory omission can force removal of one or more final event items,
-  with exact recomputed event omission count/reason/endpoint/position;
-- schema-2 position metadata can cross the byte boundary and trigger the same
-  memory-tail-first/event-tail backoff loop;
+- the returned `(included_event_count, included_memory_count)` is the
+  lexicographically maximal representable pair, with no event removed solely
+  to include memory;
+- 255 fitting events plus one selected memory returns `(255, 0)` with a true
+  memory `item_limit` when the zero-memory packet is representable;
+- when the mandatory memory omission makes that packet unrepresentable,
+  required event backoff restarts memory selection and can return `(254, 1)`
+  with an event `byte_limit` and no memory omission;
+- after required event backoff, partial recovery of two of three ordered
+  memories returns those first two and one exact suffix omission for the third;
+- final memory `item_limit` and `byte_limit` reasons follow the returned pair's
+  `maximum_memory_count`, an initially item-limited memory is retried after
+  event backoff, and every byte-driven event reduction reports `byte_limit`;
+- every tested prefix includes event/memory omissions, schema-2 positions,
+  unsigned canonical JSON, digest, and complete canonical JSON, including
+  cases where that metadata crosses the byte boundary;
 - lexical zero-result selection emits no memory omission but still runs the
   complete schema-2 fitting calculation;
 - mandatory task plus omission metadata that cannot fit raises
@@ -1323,8 +1415,9 @@ Each checkpoint must satisfy its acceptance criteria before work proceeds.
 - preserve all accepted schema-1 outputs and tests;
 - add only the explicit tagged memory-aware operation and schema-2 validator;
 - prove one-snapshot consistency, complete memory JSON, stable order, and the
-  complete raw-snapshot fitting/backoff algorithm through direct construction
-  and service tests; and
+  complete raw-snapshot lexicographic prefix search, including memory restart
+  after required event backoff and final-state omission reasons, through direct
+  construction and service tests; and
 - review packet bytes/digests and version compatibility before final candidate.
 
 ### 6. Complete candidate review
@@ -1353,7 +1446,8 @@ candidate proves all of the following and ChatGPT accepts it:
 - schema-1 task/event context remains byte-compatible;
 - the accepted schema-1 constant/factory/service meaning remains unchanged;
 - schema-2 memory context uses explicit selection, exact positions/omissions,
-  and mandatory-metadata backoff;
+  lexicographically maximal event/memory prefixes, memory retry after required
+  event backoff, and final-state omission reasons;
 - `0002_memory.sql` is additive and all schema-1 upgrade paths pass;
 - all accepted and new deterministic offline tests pass; and
 - no prohibited capability or dependency is present.
@@ -1408,9 +1502,9 @@ verify two environment-dependent implementation risks:
    authoritative verification host.
 
 The identity-first trigger order, bounded create precommit query, schema
-constant compatibility, and complete schema-2 fitting loop are frozen design
-requirements rather than unresolved risks. Future tests must prove them exactly
-and return the candidate to review on any mismatch.
+constant compatibility, and complete schema-2 lexicographic prefix search are
+frozen design requirements rather than unresolved risks. Future tests must
+prove them exactly and return the candidate to review on any mismatch.
 
 A failed risk check returns the design to ChatGPT review. It does not authorize
 a fallback, extra dependency, native tokenizer, schema shortcut, or silent

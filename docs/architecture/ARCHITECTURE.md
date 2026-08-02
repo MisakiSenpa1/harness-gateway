@@ -162,11 +162,15 @@ automatic writes, and model calls.
 
 The planned schema-2 builder operates directly on one raw immutable snapshot;
 it does not append memory to an already finalized schema-1 packet. It validates
-all examined events and selected memories, gives event content priority over
-memory content, includes every omission/position/digest field in exact packet
-size calculations, then backs off memory items from the tail before backing off
-event items. Every iteration recomputes exact omissions and the packet digest;
-unrepresentable mandatory metadata raises `ContextPacketTooLargeError`.
+all examined events and selected memories, then chooses the lexicographically
+maximal `(included_event_count, included_memory_count)` pair. For each event
+prefix it tests memory prefixes from the item-slot maximum down to zero using
+all omission/position/digest fields and complete canonical bytes. Only when no
+memory prefix fits may it remove one event; after doing so it restarts memory
+selection from the new maximum. Event content therefore keeps strict priority,
+while memory newly made representable by required event backoff is recovered.
+Omission reasons describe the final pair, and unrepresentable mandatory
+metadata raises `ContextPacketTooLargeError`.
 
 ### `skills/`
 
