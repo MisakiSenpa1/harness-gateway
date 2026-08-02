@@ -77,19 +77,19 @@ and the user has explicitly authorized that later slice.
 
 ## Slice and branch discipline
 
-The expected future implementation branches are:
+The historical V2.0 branch record and future planning labels are:
 
-| Slice | Future task branch | Required accepted input |
+| Slice | Branch record or planning label | Required accepted input |
 | --- | --- | --- |
-| V2.0 | `task/v2-context-foundation` | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732` |
+| V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
 | V2.1 | `task/v2-memory-service` | accepted V2.0 baseline plus reviewed/authorized V2.1 plan; neither condition currently authorizes implementation |
 | V2.2 | `task/v2-skill-registry` | accepted V2.1 baseline |
 | V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
 
-Branch names are planning labels, not branches to create as part of this
-documentation task. Desktop Codex works only in the authorized task branch and
-its worktree. It never updates a permanent ref, changes worktree topology,
-merges, or force-pushes.
+Future branch names are planning labels, not branches to create as part of this
+documentation task. The deleted V2.0 name is a historical record only. Desktop
+Codex works only in the authorized task branch and its worktree. It never
+updates a permanent ref, changes worktree topology, merges, or force-pushes.
 
 ## Module boundaries
 
@@ -178,6 +178,22 @@ an explicit schema-2 memory-context operation while preserving schema-1
 task/event builds. That plan is pending ChatGPT review; no V2.1 capability or
 migration is implemented or authorized.
 
+The packet-version compatibility surface is explicit:
+
+```text
+CONTEXT_PACKET_SCHEMA_VERSION = 1
+MEMORY_CONTEXT_PACKET_SCHEMA_VERSION = 2
+SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS = (1, 2)
+LATEST_CONTEXT_PACKET_SCHEMA_VERSION = 2
+```
+
+The accepted `ContextPacket.create(...)` and
+`ContextService.build_context(task_id)` always remain schema 1 with unchanged
+canonical bytes and digests. Only a separately named memory-aware factory and
+`build_context_with_memory(...)` may create schema 2. A version-routed parser
+accepts exactly versions 1 and 2 and rejects every unknown version; the latest
+constant never redirects either existing API.
+
 ### V2.2 skill contracts
 
 - `SkillScope`: `repository` or `administrator`.
@@ -254,6 +270,24 @@ reference. The first 1,000 candidates still use exactly one nonoverlapping
 `item_limit` or `byte_limit` omission when required. Silent truncation is
 prohibited and tested. Exact candidate contracts and algorithms are documented
 in `docs/architecture/V2_CONTEXT.md`.
+
+The proposed schema-2 memory-aware operation constructs one complete packet
+directly from the raw immutable snapshot; it never finalizes schema 1 and then
+appends memory. It validates every examined event and selected memory, starts
+with the maximum accepted event prefix, appends the largest ordered memory
+prefix, and includes all event omissions, the mandatory memory suffix omission,
+schema-2 positions, and the digest field in every exact byte calculation. If
+the complete packet is oversized, it removes memory items from the tail first,
+then event items from the tail, recomputing all omissions, positions, and the
+digest after each change. If the task plus mandatory omission metadata cannot
+fit, it raises `ContextPacketTooLargeError`; no source disappears silently.
+
+Schema-2 omission positions are fixed: an event item/byte omission starts at
+`included_event_count`, an event candidate omission starts at `1000`, and a
+memory item/byte omission starts at `included_memory_count`. The memory omitted
+count is exactly `selected_memory_count - included_memory_count`; all accepted
+V2.0 event watermark, count, endpoint, and sequence-gap invariants remain in
+force.
 
 ### Memory filtering and search
 
@@ -363,9 +397,14 @@ modified.
   through new narrow repository queries and persists no packet.
 - **V2.1:** planned `0002_memory.sql` adds immutable memory identities,
   append-only versioned revisions, deterministic scope/query indexes, and the
-  FTS5 index. Identity, new revision, current-version pointer, FTS state, and
-  audit event change atomically. Historical revisions remain addressable for
-  recovery.
+  FTS5 index. Initial creation is identity-first inside `BEGIN IMMEDIATE`: a
+  deferred composite FK permits revision 1 to follow the identity INSERT;
+  identity INSERT triggers check only immutable identity facts; and a bounded
+  precommit query checks the completed revision, canonical tags, unique current
+  projection, version, and digests. Later updates insert revision/tags/
+  projection before a pointer-UPDATE trigger checks the unit increment and
+  matching child state. Identity, revision, pointer, FTS state, and audit event
+  change atomically. Historical revisions remain addressable for recovery.
 - **V2.2:** planned `0003_skill_snapshots.sql` adds immutable, append-only
   validated skill snapshots and provenance/digest indexes. The filesystem
   remains the discovery source; snapshot persistence is an audit/recovery copy,
@@ -584,7 +623,9 @@ V2 excludes:
    `docs/exec-plans/active/v2-memory-service.md`, pending ChatGPT review.
    Implementation remains unauthorized. Review its memory/revision/FTS schema,
    CJK fixtures, update transaction, limits, migration rollback, single
-   canonical provenance actor, and schema-2 context integration before coding.
+   canonical provenance actor, preserved schema-1 constants/APIs,
+   identity-first/deferred-FK/precommit/pointer-trigger enforcement split, and
+   raw-snapshot schema-2 fitting/backoff algorithm before coding.
 5. **V2.1 candidate review:** review migration, complete diff, restart tests,
    and storage/security impact before advancing.
 6. **V2.2 security checkpoint:** review discovery roots, restricted metadata
@@ -625,11 +666,12 @@ implementation_authorized: false
 ## V2.0 accepted record and V2.1 planning state
 
 The user explicitly authorized only V2.0 implementation from reviewed baseline
-`51baa86eeae4056835e0053cda34bcaae5d28ff8`. The
-`task/v2-context-foundation` implementation was reviewed and accepted at
-`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; `main`, `stable`, and
-`bootstrap/codex` now carry it. That acceptance does not authorize V2.1,
-V2.2, V2.3, experiment creation, or production deployment.
+`51baa86eeae4056835e0053cda34bcaae5d28ff8`. The historical implementation
+branch `task/v2-context-foundation` was reviewed and accepted at
+`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`, then deleted after the accepted
+fast-forward. The accepted commit remains reachable from `main`, `stable`, and
+`bootstrap/codex`. That acceptance does not authorize V2.1, V2.2, V2.3,
+experiment creation, or production deployment.
 
 ```text
 change_origin: codex-bootstrap

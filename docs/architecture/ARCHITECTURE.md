@@ -59,7 +59,10 @@ accepted the plan. The user subsequently authorized V2.0, and ChatGPT accepted
 the deterministic Context Foundation at
 `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`, and
 `bootstrap/codex` carry that baseline. It has 68 passing deterministic offline
-tests, schema version `1`, and only `0001_core.sql`.
+tests, schema version `1`, and only `0001_core.sql`. The historical
+`task/v2-context-foundation` implementation branch was deleted after the
+accepted fast-forward; the accepted commit remains reachable from those three
+permanent refs.
 
 The documentation-only V2.1 Memory Service plan is proposed in
 `docs/exec-plans/active/v2-memory-service.md` and remains pending ChatGPT
@@ -129,6 +132,14 @@ canonical SHA-256 digest. It does not read project files, persist packets,
 append events, or construct memory, skill, artifact, checkpoint, or recovery
 context.
 
+The accepted `CONTEXT_PACKET_SCHEMA_VERSION = 1` constant and existing
+`ContextPacket.create(...)` and `ContextService.build_context(task_id)` paths
+remain permanently associated with task/event-only schema-1 packets. Proposed
+V2.1 would add explicit `MEMORY_CONTEXT_PACKET_SCHEMA_VERSION = 2`, supported-
+and latest-version constants, a separately named memory factory, and
+`build_context_with_memory(...)`; no accepted schema-1 constant, canonical
+byte, digest, or API silently advances to schema 2.
+
 ### `core/extensions.py`
 
 No extension implementation exists in accepted V1.0. Any future internal
@@ -148,6 +159,14 @@ stable filtering/order, atomic audit events, and explicit schema-2 memory
 context selection. The plan is pending ChatGPT review and implementation is not
 authorized. It excludes reflection, memory Agents, embeddings, vectors,
 automatic writes, and model calls.
+
+The planned schema-2 builder operates directly on one raw immutable snapshot;
+it does not append memory to an already finalized schema-1 packet. It validates
+all examined events and selected memories, gives event content priority over
+memory content, includes every omission/position/digest field in exact packet
+size calculations, then backs off memory items from the tail before backing off
+event items. Every iteration recomputes exact omissions and the packet digest;
+unrepresentable mandatory metadata raises `ContextPacketTooLargeError`.
 
 ### `skills/`
 
@@ -195,6 +214,15 @@ that returns the task, task-specific event count/watermark, and the first 1,001
 ordered task events as an immutable storage-facing contract. No raw SQLite
 connection escapes storage. Proposed V2.1 would add only the reviewed additive
 `0002_memory.sql` after separate implementation authorization.
+
+The proposed V2.1 create transaction is identity-first: insert the memory
+identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
+foreign key, then insert revision 1, canonical tags, the current search
+projection/FTS row, and the audit event. Identity INSERT triggers validate only
+immutable task/root/scope/provenance facts. A bounded precommit query validates
+the completed child rows and digests. Later updates insert the new revision,
+tags, and projection before a guarded `current_version` pointer update verifies
+the unit increment and matching child/projection state.
 
 ### `server.py`
 

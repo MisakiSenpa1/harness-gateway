@@ -134,10 +134,12 @@
   service-generated candidate assertion. The focused suite now has 49 tests and
   the complete deterministic offline suite has 68 tests.
 - ChatGPT accepted the completed V2.0 Context Foundation at
-  `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`,
-  `bootstrap/codex`, and `task/v2-context-foundation` now point to that
-  accepted baseline. V2.0 remains undeployed, schema version stays `1`,
-  `0001_core.sql` remains the only migration, and no dependency was added.
+  `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`, and
+  `bootstrap/codex` now point to that accepted baseline. The historical
+  `task/v2-context-foundation` branch was deleted after the accepted
+  fast-forward; the commit remains reachable from those permanent refs. V2.0
+  remains undeployed, schema version stays `1`, `0001_core.sql` remains the
+  only migration, and no dependency was added.
 - Started the documentation-only V2.1 Memory Service planning task from the
   accepted V2.0 baseline on `task/v2-memory-plan`. V2.1 implementation remains
   unauthorized.
@@ -162,3 +164,21 @@
   `implementation_authorized: false`, `implementation_scope: planning-only`,
   and `experiment_eligible: false`. No runtime, test, migration, dependency,
   service, experiment ref, or permanent branch was changed by planning.
+- Resolved the first V2.1 review correction by preserving
+  `CONTEXT_PACKET_SCHEMA_VERSION = 1` and the existing schema-1 factory/service
+  semantics, while assigning memory-aware packets explicit schema-2,
+  supported-version, latest-version, factory, and service paths.
+- Resolved the create/trigger ordering contradiction with an identity-first
+  `BEGIN IMMEDIATE` transaction, a deferred current-revision foreign key,
+  identity-only INSERT triggers, a bounded precommit child/projection integrity
+  query, and a later pointer-UPDATE trigger after new child rows exist.
+- Froze complete schema-2 fitting from the raw immutable snapshot: validate all
+  selected sources, include the event prefix before memory, treat exact omission
+  metadata and positions as mandatory packet bytes, back off memory tails before
+  event tails, recompute all omissions/digests each time, and fail when required
+  metadata cannot be represented.
+- Corrected current-state documentation so every remaining
+  `task/v2-context-foundation` reference is explicitly historical; branch
+  creation remains preserved above as a development-log event.
+- These review corrections are documentation-only. V2.1 implementation remains
+  unauthorized and the plan remains pending ChatGPT review.

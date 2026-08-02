@@ -77,6 +77,16 @@ V2.0 is accepted on `main`, `stable`, and `bootstrap/codex`; its 49 focused
 tests and the complete 68-test deterministic offline suite passed. It keeps
 schema version `1`, adds no migration or dependency, and is not deployed.
 
+The historical `task/v2-context-foundation` implementation branch was deleted
+after the accepted fast-forward; its accepted commit remains reachable from
+all three permanent refs above. `CONTEXT_PACKET_SCHEMA_VERSION = 1` remains the
+public compatibility constant for task/event-only packets. Existing
+`ContextPacket.create(...)` and `ContextService.build_context(task_id)` remain
+schema 1 with unchanged canonical bytes and digests. The V2.1 plan proposes
+separate memory/supported/latest schema constants plus separately named
+schema-2 factory and service operations; it does not repurpose the accepted
+constant or existing APIs.
+
 The proposed documentation-only V2.1 plan is at:
 
 ```text

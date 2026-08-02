@@ -85,13 +85,14 @@ on `task/v2-capability-plan`, prepared from
 
 The user explicitly authorized V2.0 implementation, and ChatGPT accepted the
 completed Context Foundation at
-`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`,
-`bootstrap/codex`, and `task/v2-context-foundation` point to that accepted
-baseline. It contains immutable context contracts, canonical task/event
-serialization, one consistent read-only SQLite snapshot, deterministic
-item/byte/candidate omissions, canonical packet digests, and exact public
-constructor invariants. Its 49 focused tests and the complete 68-test
-deterministic offline suite passed.
+`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`, and
+`bootstrap/codex` point to that accepted baseline. The historical implementation
+branch `task/v2-context-foundation` was deleted after the accepted fast-forward;
+the commit remains reachable from those permanent refs. It contains immutable
+context contracts, canonical task/event serialization, one consistent
+read-only SQLite snapshot, deterministic item/byte/candidate omissions,
+canonical packet digests, and exact public constructor invariants. Its 49
+focused tests and the complete 68-test deterministic offline suite passed.
 
 Accepted V2.0 remains model-free and read-only. The database schema is version
 `1`, `0001_core.sql` is the only migration, and there is no new dependency,
@@ -104,9 +105,12 @@ production deployment.
 plan in `docs/exec-plans/active/v2-memory-service.md`. It freezes explicit
 project/task scope, immutable creator provenance, optimistic append-only
 revisions, additive `0002_memory.sql`, fail-closed FTS5 with a standard-library
-CJK unigram/bigram projection, stable lexical ordering, atomic audit events,
-and explicit schema-2 memory context selection while preserving schema-1
-task/event builds. The plan uses Hermes revision
+CJK unigram/bigram projection, stable lexical ordering, identity-first atomic
+creation with deferred/precommit integrity enforcement, and explicit schema-2
+memory context selection from a raw snapshot. The accepted schema-1 constant,
+factory, service operation, canonical bytes, and digests remain unchanged; the
+complete schema-2 fitting loop backs off memory before events while preserving
+mandatory exact omissions. The plan uses Hermes revision
 `0a62610f10cc34d696b2239b2c69fa1ba0f1ca63` only as an evidence-based
 architectural reference.
 

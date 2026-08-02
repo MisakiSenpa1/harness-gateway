@@ -519,18 +519,30 @@ Migration `0002` defines:
 
 - `memory_records_prevent_delete`;
 - `memory_records_protect_identity`, rejecting changes to every field except
-  `current_version` and requiring that value to increase by exactly one;
+  `current_version`;
 - `memory_revisions_prevent_update` and
   `memory_revisions_prevent_delete`;
 - `memory_revision_tags_prevent_update` and
   `memory_revision_tags_prevent_delete`;
 - a revision-insert guard permitting version `1` only for a new identity and
   otherwise requiring `records.current_version + 1`;
-- identity-insert guards that verify origin/scope tasks have exactly the stored
-  project root and that the optional origin event belongs to origin task;
-- current-pointer guards requiring the target revision and one matching search
-  document projection to exist; and
+- identity INSERT guards that validate only immutable task/root/scope/
+  provenance fields: origin and scope tasks have exactly the stored project
+  root, the optional origin event belongs to origin task, and all bounded
+  identity fields are canonical;
+- one `BEFORE UPDATE OF current_version` guard requiring
+  `NEW.current_version == OLD.current_version + 1`, the exact new revision to
+  exist, exactly one matching search projection to exist, and the projection's
+  version/content/revision digests to match that revision; and
 - the three FTS synchronization triggers.
+
+Identity INSERT triggers do not query `memory_revisions`,
+`memory_revision_tags`, or `memory_search_documents`. SQLite triggers are
+immediate, so requiring child rows during the identity-first INSERT would make
+initial creation impossible. Child existence on create is instead guaranteed
+by the deferred composite foreign key plus the explicit bounded precommit query
+below. Pointer-update triggers are valid because update inserts the new
+revision/tags and replaces the search projection before moving the pointer.
 
 There is no hard-delete API. Foreign keys use `ON UPDATE RESTRICT ON DELETE
 RESTRICT`. Constraints and triggers supplement, rather than replace, contract
@@ -538,23 +550,34 @@ validation and corruption checks.
 
 ## Atomic create transaction
 
-Creation uses one `BEGIN IMMEDIATE` repository transaction:
+Pure request validation and derivation of canonical tags/digests/tokens occur
+before acquiring the write lock. Persisted facts are revalidated by this exact
+identity-first transaction:
 
-1. validate the complete request and derive canonical tags/digests/tokens;
-2. reload the operation task and verify the exact project boundary;
-3. verify scope task rules and optional origin event ownership;
-4. generate one memory UUID and one creation/revision timestamp;
-5. insert immutable `memory_records` identity with `current_version = 1`;
-6. insert immutable revision `1`;
-7. insert normalized tag rows in canonical ordinal order;
-8. insert the current search document, causing its FTS row to be populated;
-9. validate the deferred current pointer and projection integrity; and
-10. append one bounded `memory.created` Harness Event using the operation task.
+1. execute `BEGIN IMMEDIATE`;
+2. reload the operation task, then insert immutable `memory_records` with
+   `current_version = 1`; identity INSERT checks cover only immutable
+   task/root/scope/provenance facts and optional origin-event ownership;
+3. rely on the declared `(memory_id, current_version)` composite FK to
+   `(memory_id, version)` being `DEFERRABLE INITIALLY DEFERRED`; no INSERT
+   trigger requires the not-yet-created revision;
+4. insert immutable revision `1`;
+5. insert all normalized tag rows in canonical ordinal order;
+6. insert exactly one current search document for revision `1`;
+7. allow the projection INSERT trigger to populate the synchronized FTS row;
+8. append one bounded `memory.created` Harness Event using the operation task;
+9. execute one explicit bounded precommit integrity query;
+10. require that query to prove the current revision exists, exactly the
+    canonical tag count and ordered values exist, exactly one search projection
+    exists, and projected version/content/revision digests match revision `1`;
+    and
+11. commit, at which point SQLite also checks the deferred foreign key.
 
-The transaction commits only after all foreign keys, triggers, projection
-checks, audit payload bounds, and migration-owned invariants pass. Failure at
-any point leaves no identity, revision, tags, search document, FTS row, pointer,
-or event.
+The integrity query is bounded by one identity, one revision, at most 32 tags,
+and one projection; it never scans unrelated memories. A zero/multiple row,
+missing tag, tag-order mismatch, version mismatch, or digest mismatch raises a
+structured transaction/corruption failure and rolls back. Failure at any point
+leaves no identity, revision, tags, search document, FTS row, pointer, or event.
 
 ## Atomic update transaction
 
@@ -568,7 +591,9 @@ Update uses one `BEGIN IMMEDIATE` repository transaction:
 6. append revision `expected_version + 1`;
 7. insert that revision's immutable tags;
 8. replace the current search document, atomically updating its FTS row;
-9. compare-and-swap `memory_records.current_version` from expected to new;
+9. compare-and-swap `memory_records.current_version` from expected to new; the
+   `BEFORE UPDATE OF current_version` trigger verifies increment, exact new
+   revision, exactly one projection, and matching projected version/digests;
 10. append one bounded `memory.updated` Harness Event; and
 11. re-read pointer/projection digests before commit.
 
@@ -576,6 +601,19 @@ The compare-and-swap must affect exactly one row. Any conflict, clock
 regression, invalid field, FTS error, trigger failure, injected test failure, or
 event failure rolls back all steps. Identity, provenance, creation time, scope,
 root, old revisions, and old tags never change.
+
+### Enforcement responsibility
+
+| Layer | Frozen responsibility |
+| --- | --- |
+| public service validation | types, canonical UUIDs/timestamps/paths, operation scope, text/collection limits, tag normalization, digests/tokens, expected version, no-change rejection, and bounded audit payload |
+| SQLite CHECK/FK/UNIQUE | column bounds/enums, identity/revision/tag uniqueness, task/event ownership references, immutable relation shape, and deferred initial current-revision FK at commit |
+| SQLite triggers | append-only revision/tag/event rows, immutable record identity, identity INSERT task/root/scope/provenance checks only, FTS synchronization, and later pointer-update increment/child/projection/digest checks |
+| explicit create precommit query | current revision existence, exact canonical tag set/order/count, exactly one current projection, and projected version/content/revision digest equality after all child inserts |
+| close/reopen reads | rehydrate every public contract, recompute tags/digests/tokens, verify pointer/revision/projection/FTS consistency, and fail closed on persisted corruption |
+
+No layer claims that an immediate identity INSERT trigger validates child rows
+that are intentionally inserted later in the same transaction.
 
 ## Audit events
 
@@ -865,65 +903,137 @@ memory identity appears at most once per packet.
 ### Packet schema decision
 
 Adding memory item validation and memory omission metadata is a public wire
-change. Therefore the current packet schema advances from `1` to `2` for the
-memory-aware operation. `CONTEXT_PACKET_SCHEMA_VERSION` becomes `2`, while an
-explicit `TASK_EVENT_CONTEXT_PACKET_SCHEMA_VERSION = 1` constant, schema-1
-factory/reader, and version-routed validator preserve accepted packets.
+change, but it does not change the meaning of an accepted public constant. The
+frozen constants are:
 
-The existing `ContextPacket.create`/task-event factory and
-`build_context(task_id)` continue to emit schema 1. A new explicit schema-2
-factory is the only memory-aware constructor. The reader accepts only versions
-1 and 2 and applies the corresponding exact validator; it never interprets a
-schema-1 packet as memory-aware or silently upgrades its digest. Unknown
-versions fail.
+```text
+CONTEXT_PACKET_SCHEMA_VERSION = 1
+MEMORY_CONTEXT_PACKET_SCHEMA_VERSION = 2
+SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS = (1, 2)
+LATEST_CONTEXT_PACKET_SCHEMA_VERSION = 2
+```
+
+`CONTEXT_PACKET_SCHEMA_VERSION` remains the compatibility constant for the
+accepted task/event-only packet. Existing `ContextPacket.create(...)` and
+`ContextService.build_context(task_id)` continue to emit schema 1 with
+byte-identical canonical JSON and digests. They do not dispatch to the latest
+schema and never inspect memory.
+
+A separately named `ContextPacket.create_memory_context(...)` factory is the
+only schema-2 constructor, and
+`ContextService.build_context_with_memory(MemoryContextBuildRequest)` is its
+only V2.1 service path. A version-routed parser/validator accepts exactly the
+ordered supported versions `(1, 2)`, applies the complete schema-specific
+validator, and rejects booleans, nonintegers, zero/negative values, and every
+unknown version. `LATEST_CONTEXT_PACKET_SCHEMA_VERSION` is informational for
+new explicit callers; it never changes either existing factory's output.
+
+No accepted public constant silently changes from `1` to `2`, no schema-1
+packet is interpreted as memory-aware, and no schema-1 digest is upgraded or
+rewritten.
 
 Schema 2 retains the top-level task ID, task version, event watermark, items,
 omissions, and packet SHA-256 fields. Its item and omission wire values are
 version-specific; schema-1 canonical bytes are not rewritten.
 
-### Deterministic memory omissions
+### Complete schema-2 fitting and omission algorithm
 
-Schema 2 introduces a version-specific omission value that adds
-`first_omitted_position`, the zero-based position within that source kind's
-candidate order. Existing fields remain source kind, finite reason, exact count,
-first omitted source ID, and first omitted source version.
+Schema 2 is constructed directly from the raw immutable memory-aware snapshot.
+The implementation must not finalize a schema-1 packet and append memory to it.
+Task/event validation and accepted V2.0 omission arithmetic are reused as pure
+version-specific helpers, while schema-2 position fields and memory candidates
+participate in every complete-size calculation.
 
-Event omissions retain all accepted V2.0 endpoint/count rules; their positions
-describe the event-candidate order. Memory candidates are the explicit selected
-revisions after stable ordering and are at most 100. Memory assembly walks them
-once after task/events:
-
-1. validate every selected revision before packet limiting;
-2. test total item count first;
-3. test exact final canonical packet byte size second;
-4. include the item if both pass; otherwise stop; and
-5. emit one memory suffix omission covering every remaining selected revision.
-
-The memory omission reason is `item_limit` when the 256-item cap fails first,
-otherwise `byte_limit`. `candidate_limit` is not a memory omission: more than
-1,000 eligible search candidates is a structured search failure before context
-assembly. There is no skipping a large item to include a later small item.
-
-For a memory suffix omission:
+Schema 2 adds `first_omitted_position`, the zero-based position within the
+source kind's candidate order, to each omission value. Positions are frozen as:
 
 ```text
-first_omitted_position == included_memory_item_count
-omitted_item_count == selected_memory_count - included_memory_item_count
-first ID/version == the exact first excluded ordered revision
+event item_limit or byte_limit:
+  first_omitted_position = included_event_count
+
+event candidate_limit:
+  first_omitted_position = 1000
+
+memory item_limit or byte_limit:
+  first_omitted_position = included_memory_count
 ```
 
-Only one memory omission is allowed. It follows every event omission. Its first
-identity must not be included, count must be positive, version must be positive,
-and reason must be item or byte limit. Direct schema-2 construction enforces
-position/count structure and ordering; the service additionally verifies the
-first reference and exact count against the immutable snapshot. No selected
-memory disappears silently.
+The complete deterministic algorithm is:
 
-The task and events have priority over memory under both packet limits. A
-schema-2 event omission can coexist with one memory omission. The existing
-maximum of four omission records remains sufficient, but schema-2 validation
-still rejects more than four. Packet byte calculations include all omission
-metadata and the final packet digest field.
+1. validate the task, all event candidates examined under the accepted V2.0
+   1,000-candidate rule plus its required boundary row, and every explicitly
+   selected memory revision before packet fitting;
+2. freeze event order as global sequence ascending and memory order as task
+   scope then project scope, revision timestamp descending, memory ID ascending;
+3. start with the maximum event prefix allowed by the accepted event candidate
+   and item rules, preserving the mandatory task item and reserving no hidden
+   source loss;
+4. append the largest ordered memory prefix for which the provisional item and
+   byte checks pass, never skipping a memory to include a later one;
+5. if the memory prefix is shorter than the selected memory list, create one
+   mandatory suffix omission whose exact count is
+   `selected_memory_count - included_memory_count` and whose first ID/version
+   is the first excluded ordered revision;
+6. recompute all accepted event omissions, the memory omission, every schema-2
+   position, canonical unsigned JSON, packet digest, and complete canonical
+   packet including its digest field;
+7. if the complete packet is over 262,144 UTF-8 bytes, remove the last included
+   memory item, recompute the mandatory memory suffix omission, and repeat the
+   complete calculation;
+8. once no memory item remains, if the packet is still oversized because of
+   required event/memory omission metadata or schema-2 positions, remove the
+   last included event item, recompute the accepted event examined-range
+   omission and candidate-limit omission, retain the complete memory suffix
+   omission, and repeat;
+9. continue the same memory-tail-first, then event-tail backoff until the exact
+   canonical packet fits both item and byte limits; and
+10. if the mandatory task item plus every required exact omission cannot fit,
+    raise `ContextPacketTooLargeError` without returning a partial packet.
+
+Every iteration computes a real schema-2 packet candidate including the
+64-character digest field; no estimate based on schema 1, omitted metadata, or
+an empty digest is authoritative. Removing an event for bytes makes the final
+examined-range reason `byte_limit`. `item_limit` is used only when the final
+prefix first excludes an event or memory because the 256-item cap and the
+complete packet then fits. `item_limit` and `byte_limit` never describe
+overlapping ranges. The separate event `candidate_limit` remains mandatory when
+the task has more than 1,000 events.
+
+For memory, the invariant is always:
+
+```text
+omitted_item_count = selected_memory_count - included_memory_count
+```
+
+Only one memory omission is allowed. It follows all event omissions, has reason
+`item_limit` or `byte_limit`, and its first ID/version/position must identify
+the exact first excluded revision. More than 1,000 eligible lexical candidates
+is a structured search failure before context assembly, not a memory
+`candidate_limit` omission.
+
+The case behavior is frozen:
+
+- if zero selected memory items fit, the memory omission starts at position 0
+  and covers every selected memory;
+- event and memory omissions may coexist and are both mandatory;
+- if adding the memory omission or schema-2 position fields makes the packet
+  oversized after all memory content is removed, event content is removed from
+  the end and its omission is recomputed until metadata fits;
+- exact or lexical selection returning one memory either includes that exact
+  revision or emits one count-1 omission at position 0;
+- lexical selection returning zero memories emits neither a memory item nor a
+  memory omission, but still uses the same complete schema-2 event-fitting
+  calculation;
+- adding position metadata can change the byte boundary and therefore triggers
+  the same backoff/recompute loop; and
+- unrepresentable mandatory metadata raises `ContextPacketTooLargeError`.
+
+Task content has first priority, event content second, and memory content third.
+Omission metadata is not optional content: it is mandatory integrity data. No
+validated event or selected memory may disappear without its exact accepted
+event omission or memory suffix omission. All accepted V2.0 watermark,
+endpoint, single-final-event, sequence-space, examined-range count,
+candidate-limit count, and global-sequence-gap invariants remain unchanged.
 
 ## Structured failures
 
@@ -1048,7 +1158,15 @@ worktree-local databases, injected UUID/clock/failure factories, and no network.
 ### Atomic storage and audit tests
 
 - create atomically persists identity/revision/tags/projection/FTS/pointer/event;
+- identity-first create succeeds while immediate identity INSERT triggers do
+  not require not-yet-inserted child rows;
+- the deferred current-revision FK and bounded precommit query reject each
+  missing/multiple/mismatched revision, tag, projection, version, and digest
+  case before commit;
 - update atomically persists one revision/tag set/projection/FTS/pointer/event;
+- pointer UPDATE rejects non-unit increments, missing revisions, missing or
+  duplicate projections, and projected version/digest mismatch after the new
+  child rows are inserted;
 - failure injection after every listed step leaves all tables/events unchanged;
 - optimistic conflict and no-change update leave all state unchanged;
 - pointer increments exactly once and revision versions have no gaps;
@@ -1080,8 +1198,13 @@ worktree-local databases, injected UUID/clock/failure factories, and no network.
 
 ### Context integration tests
 
+- `CONTEXT_PACKET_SCHEMA_VERSION` remains exactly `1`, and the memory,
+  supported-version, and latest-version constants are exactly `2`, `(1, 2)`,
+  and `2` respectively;
 - every existing schema-1 V2.0 test and accepted packet golden byte remains
   unchanged;
+- existing `ContextPacket.create(...)` remains schema 1, the separately named
+  memory factory is schema 2, and the routed parser rejects unknown versions;
 - no memory lookup occurs in `build_context(task_id)`;
 - exact and lexical tagged selections are mutually exclusive and explicit;
 - historical exact references verify revision digest and scope;
@@ -1091,9 +1214,21 @@ worktree-local databases, injected UUID/clock/failure factories, and no network.
 - direct schema-2 constructor rejects malformed key sets, scope, ID/version,
   tag order, digests, order, duplicates, omission position/count, and unknown
   packet versions;
+- schema 2 is fit directly from the raw snapshot rather than by extending a
+  finalized schema-1 packet;
 - deterministic item-limit and byte-limit memory suffix omissions, including
-  zero included memory items;
+  zero included memory items and a one-memory exact/lexical selection;
 - event and memory omissions coexist without overlap or silent loss;
+- adding a memory omission can force removal of one or more final event items,
+  with exact recomputed event omission count/reason/endpoint/position;
+- schema-2 position metadata can cross the byte boundary and trigger the same
+  memory-tail-first/event-tail backoff loop;
+- lexical zero-result selection emits no memory omission but still runs the
+  complete schema-2 fitting calculation;
+- mandatory task plus omission metadata that cannot fit raises
+  `ContextPacketTooLargeError`;
+- event item/byte positions equal included event count, candidate-limit
+  position equals 1,000, and memory position/count equal the frozen formulas;
 - repeated build from the same snapshot is byte-identical; and
 - close/reopen returns the same packet and packet digest.
 
@@ -1151,6 +1286,8 @@ Each checkpoint must satisfy its acceptance criteria before work proceeds.
 - add only the frozen memory values, requests/results, finite failures, limits,
   tags, canonical digest functions, and shared tokenization functions;
 - freeze initial version `1` and every canonical serialization byte;
+- preserve `CONTEXT_PACKET_SCHEMA_VERSION = 1` and add only the explicit
+  schema-2/supported/latest constants and separately named factory/parser path;
 - pass contract/tag/digest/query/CJK golden tests; and
 - review the schema-1/schema-2 compatibility surface before storage work.
 
@@ -1159,6 +1296,9 @@ Each checkpoint must satisfy its acceptance criteria before work proceeds.
 - add only `0002_memory.sql` and private repository/snapshot boundaries;
 - prove fresh/upgrade/repeated/rollback/checksum/FTS-unavailable behavior;
 - prove every trigger/FK/index and immutable-row guard directly;
+- prove identity INSERT checks only immutable identity facts, create's bounded
+  precommit query checks later child rows, and pointer UPDATE checks the
+  already-inserted new revision/projection;
 - expose no connection or row; and
 - review the complete DDL and failure injection results before service writes.
 
@@ -1182,8 +1322,9 @@ Each checkpoint must satisfy its acceptance criteria before work proceeds.
 
 - preserve all accepted schema-1 outputs and tests;
 - add only the explicit tagged memory-aware operation and schema-2 validator;
-- prove one-snapshot consistency, complete memory JSON, stable order, and exact
-  suffix omissions through direct construction and service tests; and
+- prove one-snapshot consistency, complete memory JSON, stable order, and the
+  complete raw-snapshot fitting/backoff algorithm through direct construction
+  and service tests; and
 - review packet bytes/digests and version compatibility before final candidate.
 
 ### 6. Complete candidate review
@@ -1210,7 +1351,9 @@ candidate proves all of the following and ChatGPT accepts it:
   independently of rank;
 - unsupported/corrupt search state produces structured errors without fallback;
 - schema-1 task/event context remains byte-compatible;
-- schema-2 memory context uses explicit selection and exact omissions;
+- the accepted schema-1 constant/factory/service meaning remains unchanged;
+- schema-2 memory context uses explicit selection, exact positions/omissions,
+  and mandatory-metadata backoff;
 - `0002_memory.sql` is additive and all schema-1 upgrade paths pass;
 - all accepted and new deterministic offline tests pass; and
 - no prohibited capability or dependency is present.
@@ -1257,16 +1400,17 @@ Plan acceptance alone does not satisfy any implementation criterion.
 ## Review risks to verify before authorization
 
 The design has no intentionally open architectural choice, but review must
-verify four implementation risks:
+verify two environment-dependent implementation risks:
 
 1. the supported Python/SQLite environments actually expose FTS5 and the exact
    external-content trigger protocol used by the migration;
 2. Python 3.11 Unicode NFKC/casefold behavior matches the golden corpus on every
-   authoritative verification host;
-3. the deferred cyclic identity/current-revision foreign key and trigger order
-   are proven by rollback injection, not assumed; and
-4. schema-2 omission metadata is sufficient for direct-construction endpoint
-   validation without weakening accepted schema-1 invariants.
+   authoritative verification host.
+
+The identity-first trigger order, bounded create precommit query, schema
+constant compatibility, and complete schema-2 fitting loop are frozen design
+requirements rather than unresolved risks. Future tests must prove them exactly
+and return the candidate to review on any mismatch.
 
 A failed risk check returns the design to ChatGPT review. It does not authorize
 a fallback, extra dependency, native tokenizer, schema shortcut, or silent

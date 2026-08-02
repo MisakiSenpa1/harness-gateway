@@ -47,8 +47,16 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - V2.0 provides immutable task/event context contracts, deterministic bounded
   assembly, a read-only consistent SQLite snapshot, and exact item/byte/
   candidate omission semantics.
+- The historical implementation branch `task/v2-context-foundation` was
+  deleted after the accepted fast-forward. The accepted commit remains
+  reachable from `main`, `stable`, and `bootstrap/codex`.
 - The accepted database schema remains version `1`; `0001_core.sql` is still
   the only migration, and all 68 deterministic offline tests passed.
+- `CONTEXT_PACKET_SCHEMA_VERSION = 1` remains the accepted task/event packet
+  compatibility constant. Existing `ContextPacket.create(...)` and
+  `ContextService.build_context(task_id)` remain schema 1; the proposed V2.1
+  path uses separate schema-2 constants and separately named factory/service
+  operations.
 - `task/v2-memory-plan` is documentation-only. It proposes the V2.1 Memory
   Service plan and remains pending ChatGPT review.
 - V2.1 implementation is not authorized. No memory runtime, FTS table,

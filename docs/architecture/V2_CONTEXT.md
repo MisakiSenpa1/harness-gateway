@@ -6,7 +6,8 @@ Review status: `accepted`
 
 Accepted commit: `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
 
-Implementation branch: `task/v2-context-foundation`
+Historical implementation branch: `task/v2-context-foundation` (deleted after
+accepted fast-forward merge)
 
 Required base: `51baa86eeae4056835e0053cda34bcaae5d28ff8`
 
@@ -15,6 +16,8 @@ Implementation scope: `v2.0-only`
 Experiment eligible: `false`
 
 V2.0 is accepted on `main`, `stable`, and `bootstrap/codex`. It is not deployed.
+The accepted commit remains reachable from those permanent refs after deletion
+of the historical implementation branch.
 V2.1 Memory, V2.2 Skills, and V2.3 recovery remain unimplemented and
 unauthorized.
 
@@ -113,6 +116,14 @@ counts, silent gaps, or overlapping coverage of the first 1,000 candidates
 unrepresentable without changing the packet schema.
 
 ### `ContextPacket`
+
+`CONTEXT_PACKET_SCHEMA_VERSION = 1` is the accepted public compatibility
+constant for this task/event-only packet and never changes meaning to denote a
+later or "latest" packet schema. Existing `ContextPacket.create(...)` and
+`ContextService.build_context(task_id)` continue to emit schema 1 with the
+accepted canonical bytes and digests. A future memory-aware schema uses
+separate explicit constants and separately named factory/service operations;
+it does not dispatch these existing APIs to schema 2.
 
 | Field | Rule |
 | --- | --- |
@@ -330,6 +341,8 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
 
 ## Compatibility and verification
 
+- `CONTEXT_PACKET_SCHEMA_VERSION` remains exactly `1` for accepted task/event
+  packets; it is not an alias for a latest schema version.
 - Database schema version remains `1`.
 - `0001_core.sql` is unchanged and remains the only SQL migration.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
