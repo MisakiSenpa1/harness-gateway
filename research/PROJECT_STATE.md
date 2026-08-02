@@ -87,7 +87,10 @@ The user explicitly authorized V2.0 implementation only. The
 `task/v2-context-foundation` branch now contains a candidate with immutable
 context contracts, canonical task/event serialization, a consistent read-only
 SQLite snapshot, deterministic item/byte/candidate omissions, canonical packet
-digests, and V2.0 tests/documentation.
+digests, and V2.0 tests/documentation. The public packet constructor also
+enforces exact task/event content schemas and identities, unique event and
+omission references, complete watermark coverage, and nonoverlapping
+examined/candidate omission ranges.
 
 The candidate is pending ChatGPT review. No V2 runtime capability is accepted,
 merged into a permanent branch, frozen as an experiment, or deployed. V2.1
@@ -99,6 +102,6 @@ Pi/Hermes Agent loop, network skill installation, or plugin execution.
 
 ## Next action
 
-Review the V2.0 candidate, its 15 focused tests, and the complete 34-test offline
+Review the V2.0 candidate, its 34 focused tests, and the complete 53-test offline
 suite. Do not merge a permanent branch or begin V2.1 without separate user
 decisions after ChatGPT review.

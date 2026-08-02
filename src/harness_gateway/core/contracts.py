@@ -560,6 +560,48 @@ _OMISSION_REASON_ORDER = {
     ContextOmissionReason.CANDIDATE_LIMIT: 2,
 }
 
+_TASK_CONTEXT_CONTENT_KEYS = frozenset(
+    {
+        "created_at",
+        "objective",
+        "parent_task_id",
+        "status",
+        "task_id",
+        "title",
+        "updated_at",
+        "version",
+        "workspace_root",
+    }
+)
+
+_EVENT_CONTEXT_CONTENT_KEYS = frozenset(
+    {
+        "actor",
+        "event_id",
+        "event_type",
+        "occurred_at",
+        "parent_event_id",
+        "payload",
+        "schema_version",
+        "sequence",
+        "task_id",
+        "trace_id",
+    }
+)
+
+
+def _validate_context_item_object(
+    item: ContextItem,
+    field: str,
+    expected_keys: frozenset[str],
+) -> dict[str, JsonValue]:
+    content = item.content_value
+    if not isinstance(content, dict):
+        raise ValidationError(field, "must be a canonical JSON object")
+    if frozenset(content) != expected_keys:
+        raise ValidationError(field, "must contain exactly the documented fields")
+    return content
+
 
 def _context_provenance_value(provenance: ContextProvenance) -> dict[str, object]:
     return {
@@ -657,18 +699,75 @@ def _validate_context_packet_components(
         raise ValidationError(
             "items", "first item must match the packet task identity and version"
         )
+    task_content = _validate_context_item_object(
+        first,
+        "items[0].content",
+        _TASK_CONTEXT_CONTENT_KEYS,
+    )
+    if (
+        task_content["task_id"] != canonical_task_id
+        or task_content["task_id"] != first.provenance.source_id
+    ):
+        raise ValidationError(
+            "items[0].content.task_id",
+            "must match the packet and task provenance identity",
+        )
+    content_task_version = _validate_context_integer(
+        task_content["version"],
+        "items[0].content.version",
+        minimum=0,
+    )
+    if (
+        content_task_version != validated_task_version
+        or content_task_version != first.provenance.source_version
+    ):
+        raise ValidationError(
+            "items[0].content.version",
+            "must match the packet and task provenance version",
+        )
     previous_event_sequence = 0
-    for item in items[1:]:
+    included_event_source_ids: set[str] = set()
+    for index, item in enumerate(items[1:], start=1):
         provenance = item.provenance
         if provenance.source_kind is not ContextSourceKind.EVENT:
             raise ValidationError(
                 "items", "V2.0 permits only event items after the task item"
             )
+        if provenance.source_id in included_event_source_ids:
+            raise ValidationError(
+                "items", "event provenance source IDs must be unique"
+            )
+        included_event_source_ids.add(provenance.source_id)
         if provenance.source_version <= previous_event_sequence:
             raise ValidationError("items", "event items must use ascending sequences")
         if provenance.source_version > validated_watermark:
             raise ValidationError(
                 "items", "event item sequence must not exceed the event watermark"
+            )
+        event_content = _validate_context_item_object(
+            item,
+            f"items[{index}].content",
+            _EVENT_CONTEXT_CONTENT_KEYS,
+        )
+        if event_content["event_id"] != provenance.source_id:
+            raise ValidationError(
+                f"items[{index}].content.event_id",
+                "must match the event provenance identity",
+            )
+        content_event_sequence = _validate_context_integer(
+            event_content["sequence"],
+            f"items[{index}].content.sequence",
+            minimum=1,
+        )
+        if content_event_sequence != provenance.source_version:
+            raise ValidationError(
+                f"items[{index}].content.sequence",
+                "must match the event provenance sequence",
+            )
+        if event_content["task_id"] != canonical_task_id:
+            raise ValidationError(
+                f"items[{index}].content.task_id",
+                "must match the packet task identity",
             )
         previous_event_sequence = provenance.source_version
     if not isinstance(omissions, tuple):
@@ -681,6 +780,7 @@ def _validate_context_packet_components(
         raise ValidationError(
             "omissions", "must contain only ContextOmission values"
         )
+    omission_source_ids: set[str] = set()
     for omission in omissions:
         if omission.source_kind is not ContextSourceKind.EVENT:
             raise ValidationError(
@@ -691,6 +791,16 @@ def _validate_context_packet_components(
                 "omissions",
                 "first omitted event sequence must not exceed the event watermark",
             )
+        if omission.first_omitted_source_id in included_event_source_ids:
+            raise ValidationError(
+                "omissions",
+                "first omitted event identity must not match an included event",
+            )
+        if omission.first_omitted_source_id in omission_source_ids:
+            raise ValidationError(
+                "omissions", "first omitted event identities must be unique"
+            )
+        omission_source_ids.add(omission.first_omitted_source_id)
     expected_order = tuple(
         sorted(
             omissions,
@@ -713,6 +823,66 @@ def _validate_context_packet_components(
     ):
         raise ValidationError(
             "omissions", "item_limit and byte_limit must not overlap"
+        )
+    included_event_count = len(items) - 1
+    last_included_sequence = previous_event_sequence
+    if not omissions:
+        if validated_watermark != last_included_sequence:
+            raise ValidationError(
+                "event_watermark",
+                "must equal the final included event sequence when nothing is omitted",
+            )
+        return
+
+    if omissions[0].first_omitted_source_version <= last_included_sequence:
+        raise ValidationError(
+            "omissions",
+            "first omitted event sequence must follow all included events",
+        )
+
+    candidate_omissions = tuple(
+        omission
+        for omission in omissions
+        if omission.reason is ContextOmissionReason.CANDIDATE_LIMIT
+    )
+    if not candidate_omissions:
+        return
+
+    examined_range_omissions = tuple(
+        omission
+        for omission in omissions
+        if omission.reason
+        in {
+            ContextOmissionReason.ITEM_LIMIT,
+            ContextOmissionReason.BYTE_LIMIT,
+        }
+    )
+    if len(examined_range_omissions) != 1:
+        raise ValidationError(
+            "omissions",
+            "candidate_limit requires exactly one item_limit or byte_limit omission",
+        )
+    examined_range = examined_range_omissions[0]
+    candidate_range = candidate_omissions[0]
+    if omissions.index(examined_range) >= omissions.index(candidate_range):
+        raise ValidationError(
+            "omissions", "the examined-range omission must precede candidate_limit"
+        )
+    if (
+        candidate_range.first_omitted_source_version
+        <= examined_range.first_omitted_source_version
+    ):
+        raise ValidationError(
+            "omissions",
+            "candidate_limit must begin after the examined-range omission",
+        )
+    expected_examined_omission_count = (
+        MAX_CONTEXT_EVENT_CANDIDATES - included_event_count
+    )
+    if examined_range.omitted_item_count != expected_examined_omission_count:
+        raise ValidationError(
+            "omissions",
+            "examined-range omission count must cover all non-included candidates",
         )
 
 

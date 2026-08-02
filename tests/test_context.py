@@ -52,6 +52,126 @@ from harness_gateway.core.events import MAX_PAYLOAD_BYTES
 from harness_gateway.storage import SQLiteStorage
 
 
+def _context_item(
+    source_kind: ContextSourceKind,
+    source_id: str,
+    source_version: int,
+    content_value: object,
+) -> ContextItem:
+    content = canonicalize_context_json(content_value)
+    return ContextItem(
+        provenance=ContextProvenance(
+            source_kind=source_kind,
+            source_id=source_id,
+            source_version=source_version,
+            source_locator=None,
+            content_sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        ),
+        content_type=ContextContentType.CANONICAL_JSON,
+        content=content,
+    )
+
+
+def _task_content(task_id: str, version: int) -> dict[str, object]:
+    return {
+        "created_at": "2026-08-02T00:00:00Z",
+        "objective": "Build deterministic context.",
+        "parent_task_id": None,
+        "status": "created",
+        "task_id": task_id,
+        "title": "Context fixture",
+        "updated_at": "2026-08-02T00:00:00Z",
+        "version": version,
+        "workspace_root": "C:/workspace",
+    }
+
+
+def _event_content(
+    event_id: str,
+    task_id: str,
+    sequence: int,
+) -> dict[str, object]:
+    return {
+        "actor": "test-suite",
+        "event_id": event_id,
+        "event_type": "context.fixture",
+        "occurred_at": "2026-08-02T00:00:01Z",
+        "parent_event_id": None,
+        "payload": {"sequence": sequence},
+        "schema_version": 1,
+        "sequence": sequence,
+        "task_id": task_id,
+        "trace_id": "trace-context-contract",
+    }
+
+
+def _event_omission(
+    reason: ContextOmissionReason,
+    omitted_item_count: int,
+    source_id: str,
+    source_version: int,
+) -> ContextOmission:
+    return ContextOmission(
+        source_kind=ContextSourceKind.EVENT,
+        reason=reason,
+        omitted_item_count=omitted_item_count,
+        first_omitted_source_id=source_id,
+        first_omitted_source_version=source_version,
+    )
+
+
+def _direct_context_packet(
+    *,
+    task_id: str,
+    task_version: int,
+    event_watermark: int,
+    items: tuple[ContextItem, ...],
+    omissions: tuple[ContextOmission, ...],
+) -> ContextPacket:
+    unsigned_value = {
+        "event_watermark": event_watermark,
+        "items": [
+            {
+                "content": item.content,
+                "content_type": item.content_type.value,
+                "provenance": {
+                    "content_sha256": item.provenance.content_sha256,
+                    "source_id": item.provenance.source_id,
+                    "source_kind": item.provenance.source_kind.value,
+                    "source_locator": item.provenance.source_locator,
+                    "source_version": item.provenance.source_version,
+                },
+            }
+            for item in items
+        ],
+        "omissions": [
+            {
+                "first_omitted_source_id": omission.first_omitted_source_id,
+                "first_omitted_source_version": (
+                    omission.first_omitted_source_version
+                ),
+                "omitted_item_count": omission.omitted_item_count,
+                "reason": omission.reason.value,
+                "source_kind": omission.source_kind.value,
+            }
+            for omission in omissions
+        ],
+        "packet_schema_version": CONTEXT_PACKET_SCHEMA_VERSION,
+        "task_id": task_id,
+        "task_version": task_version,
+    }
+    unsigned_json = canonicalize_context_json(unsigned_value)
+    return ContextPacket(
+        packet_schema_version=CONTEXT_PACKET_SCHEMA_VERSION,
+        task_id=task_id,
+        task_version=task_version,
+        event_watermark=event_watermark,
+        items=items,
+        omissions=omissions,
+        packet_sha256=hashlib.sha256(unsigned_json.encode("utf-8")).hexdigest(),
+    )
+
+
 class _StaticRepository:
     def __init__(self, snapshot: object) -> None:
         self.snapshot = snapshot
@@ -101,25 +221,21 @@ class _AppendAfterSnapshotRepository:
 class ContextContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.task_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        self.event_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
         self.unicode_text = "\u4f60\u597d"
-        self.content = canonicalize_context_json(
-            {"unicode": self.unicode_text, "a": 1}
+        self.task_content = _task_content(self.task_id, 0)
+        self.task_content["title"] = f"Context {self.unicode_text}"
+        self.item = _context_item(
+            ContextSourceKind.TASK,
+            self.task_id,
+            0,
+            self.task_content,
         )
+        self.content = self.item.content
         self.content_digest = hashlib.sha256(
             self.content.encode("utf-8")
         ).hexdigest()
-        self.provenance = ContextProvenance(
-            source_kind=ContextSourceKind.TASK,
-            source_id=self.task_id,
-            source_version=0,
-            source_locator=None,
-            content_sha256=self.content_digest,
-        )
-        self.item = ContextItem(
-            provenance=self.provenance,
-            content_type=ContextContentType.CANONICAL_JSON,
-            content=self.content,
-        )
+        self.provenance = self.item.provenance
 
     def test_canonical_serialization_digest_and_unicode_are_stable(self) -> None:
         packet = ContextPacket.create(
@@ -138,7 +254,7 @@ class ContextContractTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            canonicalize_context_json({"a": 1, "unicode": self.unicode_text}),
+            canonicalize_context_json(self.task_content),
             self.content,
         )
         self.assertEqual(packet, repeated)
@@ -181,9 +297,12 @@ class ContextContractTests(unittest.TestCase):
         )
         decoded = self.item.content_value
         self.assertIsInstance(decoded, dict)
-        decoded["a"] = 99  # type: ignore[index]
+        decoded["title"] = "changed"  # type: ignore[index]
 
-        self.assertEqual(1, self.item.content_value["a"])  # type: ignore[index]
+        self.assertEqual(
+            f"Context {self.unicode_text}",
+            self.item.content_value["title"],  # type: ignore[index]
+        )
         self.assertEqual(self.content_digest, self.item.provenance.content_sha256)
         self.assertIsInstance(packet.items, tuple)
         self.assertIsInstance(packet.omissions, tuple)
@@ -193,6 +312,425 @@ class ContextContractTests(unittest.TestCase):
             self.item.content = "{}"  # type: ignore[misc]
         with self.assertRaises(FrozenInstanceError):
             self.provenance.source_version = 1  # type: ignore[misc]
+
+    def test_direct_packet_accepts_complete_task_and_event_content(self) -> None:
+        task_version = 3
+        event_sequence = 7
+        task_item = _context_item(
+            ContextSourceKind.TASK,
+            self.task_id,
+            task_version,
+            _task_content(self.task_id, task_version),
+        )
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            event_sequence,
+            _event_content(self.event_id, self.task_id, event_sequence),
+        )
+
+        packet = _direct_context_packet(
+            task_id=self.task_id,
+            task_version=task_version,
+            event_watermark=event_sequence,
+            items=(task_item, event_item),
+            omissions=(),
+        )
+
+        self.assertEqual(self.task_id, packet.task_id)
+        self.assertEqual(task_version, packet.task_version)
+        self.assertEqual(event_sequence, packet.event_watermark)
+        self.assertEqual((task_item, event_item), packet.items)
+
+    def test_direct_packet_rejects_task_only_nonzero_watermark(self) -> None:
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=999,
+                items=(self.item,),
+                omissions=(),
+            )
+        self.assertEqual("event_watermark", raised.exception.field)
+
+    def test_direct_packet_rejects_uncovered_watermark_after_event(self) -> None:
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            1,
+            _event_content(self.event_id, self.task_id, 1),
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=2,
+                items=(self.item, event_item),
+                omissions=(),
+            )
+        self.assertEqual("event_watermark", raised.exception.field)
+
+    def test_direct_packet_rejects_omission_equal_to_last_event(self) -> None:
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            2,
+            _event_content(self.event_id, self.task_id, 2),
+        )
+        omission = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            2,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=3,
+                items=(self.item, event_item),
+                omissions=(omission,),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_omission_before_last_event(self) -> None:
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            2,
+            _event_content(self.event_id, self.task_id, 2),
+        )
+        omission = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            1,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=3,
+                items=(self.item, event_item),
+                omissions=(omission,),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_omission_identity_matching_event(self) -> None:
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            1,
+            _event_content(self.event_id, self.task_id, 1),
+        )
+        omission = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            1,
+            self.event_id,
+            2,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=2,
+                items=(self.item, event_item),
+                omissions=(omission,),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_duplicate_event_provenance_ids(self) -> None:
+        first_event = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            1,
+            _event_content(self.event_id, self.task_id, 1),
+        )
+        second_event = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            2,
+            _event_content(self.event_id, self.task_id, 2),
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=2,
+                items=(self.item, first_event, second_event),
+                omissions=(),
+            )
+        self.assertEqual("items", raised.exception.field)
+
+    def test_direct_packet_rejects_duplicate_omission_source_ids(self) -> None:
+        source_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        examined = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            MAX_CONTEXT_EVENT_CANDIDATES,
+            source_id,
+            1,
+        )
+        candidate = _event_omission(
+            ContextOmissionReason.CANDIDATE_LIMIT,
+            1,
+            source_id,
+            MAX_CONTEXT_EVENT_CANDIDATES + 1,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=MAX_CONTEXT_EVENT_CANDIDATES + 1,
+                items=(self.item,),
+                omissions=(examined, candidate),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_candidate_only_omission(self) -> None:
+        candidate = _event_omission(
+            ContextOmissionReason.CANDIDATE_LIMIT,
+            1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            MAX_CONTEXT_EVENT_CANDIDATES + 1,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=MAX_CONTEXT_EVENT_CANDIDATES + 1,
+                items=(self.item,),
+                omissions=(candidate,),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_candidate_before_or_overlapping_range(
+        self,
+    ) -> None:
+        examined_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        candidate_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+        cases = (
+            (
+                "before",
+                (
+                    _event_omission(
+                        ContextOmissionReason.CANDIDATE_LIMIT,
+                        1,
+                        candidate_id,
+                        900,
+                    ),
+                    _event_omission(
+                        ContextOmissionReason.ITEM_LIMIT,
+                        MAX_CONTEXT_EVENT_CANDIDATES,
+                        examined_id,
+                        MAX_CONTEXT_EVENT_CANDIDATES,
+                    ),
+                ),
+            ),
+            (
+                "overlap",
+                (
+                    _event_omission(
+                        ContextOmissionReason.ITEM_LIMIT,
+                        MAX_CONTEXT_EVENT_CANDIDATES,
+                        examined_id,
+                        MAX_CONTEXT_EVENT_CANDIDATES,
+                    ),
+                    _event_omission(
+                        ContextOmissionReason.CANDIDATE_LIMIT,
+                        1,
+                        candidate_id,
+                        MAX_CONTEXT_EVENT_CANDIDATES,
+                    ),
+                ),
+            ),
+        )
+        for label, omissions in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(ValidationError) as raised:
+                    _direct_context_packet(
+                        task_id=self.task_id,
+                        task_version=0,
+                        event_watermark=MAX_CONTEXT_EVENT_CANDIDATES,
+                        items=(self.item,),
+                        omissions=omissions,
+                    )
+                self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_wrong_examined_range_count(self) -> None:
+        examined = _event_omission(
+            ContextOmissionReason.ITEM_LIMIT,
+            MAX_CONTEXT_EVENT_CANDIDATES - 1,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            1,
+        )
+        candidate = _event_omission(
+            ContextOmissionReason.CANDIDATE_LIMIT,
+            1,
+            "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            MAX_CONTEXT_EVENT_CANDIDATES + 1,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=MAX_CONTEXT_EVENT_CANDIDATES + 1,
+                items=(self.item,),
+                omissions=(examined, candidate),
+            )
+        self.assertEqual("omissions", raised.exception.field)
+
+    def test_direct_packet_rejects_task_content_task_id_mismatch(self) -> None:
+        content = _task_content(
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            0,
+        )
+        task_item = _context_item(
+            ContextSourceKind.TASK,
+            self.task_id,
+            0,
+            content,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=0,
+                items=(task_item,),
+                omissions=(),
+            )
+        self.assertEqual("items[0].content.task_id", raised.exception.field)
+
+    def test_direct_packet_rejects_task_content_version_mismatch(self) -> None:
+        task_item = _context_item(
+            ContextSourceKind.TASK,
+            self.task_id,
+            0,
+            _task_content(self.task_id, 1),
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=0,
+                items=(task_item,),
+                omissions=(),
+            )
+        self.assertEqual("items[0].content.version", raised.exception.field)
+
+    def test_direct_packet_rejects_invalid_task_content_schema(self) -> None:
+        missing = _task_content(self.task_id, 0)
+        missing.pop("title")
+        additional = _task_content(self.task_id, 0)
+        additional["unexpected"] = True
+        for label, content in (
+            ("missing", missing),
+            ("additional", additional),
+            ("not-object", []),
+        ):
+            with self.subTest(label=label):
+                task_item = _context_item(
+                    ContextSourceKind.TASK,
+                    self.task_id,
+                    0,
+                    content,
+                )
+                with self.assertRaises(ValidationError) as raised:
+                    _direct_context_packet(
+                        task_id=self.task_id,
+                        task_version=0,
+                        event_watermark=0,
+                        items=(task_item,),
+                        omissions=(),
+                    )
+                self.assertEqual("items[0].content", raised.exception.field)
+
+    def test_direct_packet_rejects_event_content_event_id_mismatch(self) -> None:
+        content = _event_content(
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            self.task_id,
+            1,
+        )
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            1,
+            content,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=1,
+                items=(self.item, event_item),
+                omissions=(),
+            )
+        self.assertEqual("items[1].content.event_id", raised.exception.field)
+
+    def test_direct_packet_rejects_event_content_task_id_mismatch(self) -> None:
+        content = _event_content(
+            self.event_id,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            1,
+        )
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            1,
+            content,
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=1,
+                items=(self.item, event_item),
+                omissions=(),
+            )
+        self.assertEqual("items[1].content.task_id", raised.exception.field)
+
+    def test_direct_packet_rejects_event_content_sequence_mismatch(self) -> None:
+        event_item = _context_item(
+            ContextSourceKind.EVENT,
+            self.event_id,
+            1,
+            _event_content(self.event_id, self.task_id, 2),
+        )
+        with self.assertRaises(ValidationError) as raised:
+            _direct_context_packet(
+                task_id=self.task_id,
+                task_version=0,
+                event_watermark=1,
+                items=(self.item, event_item),
+                omissions=(),
+            )
+        self.assertEqual("items[1].content.sequence", raised.exception.field)
+
+    def test_direct_packet_rejects_invalid_event_content_schema(self) -> None:
+        missing = _event_content(self.event_id, self.task_id, 1)
+        missing.pop("actor")
+        additional = _event_content(self.event_id, self.task_id, 1)
+        additional["unexpected"] = True
+        for label, content in (
+            ("missing", missing),
+            ("additional", additional),
+            ("not-object", []),
+        ):
+            with self.subTest(label=label):
+                event_item = _context_item(
+                    ContextSourceKind.EVENT,
+                    self.event_id,
+                    1,
+                    content,
+                )
+                with self.assertRaises(ValidationError) as raised:
+                    _direct_context_packet(
+                        task_id=self.task_id,
+                        task_version=0,
+                        event_watermark=1,
+                        items=(self.item, event_item),
+                        omissions=(),
+                    )
+                self.assertEqual("items[1].content", raised.exception.field)
 
     def test_direct_construction_rejects_noncanonical_or_invalid_values(self) -> None:
         invalid_provenance = (
@@ -611,6 +1149,61 @@ class ContextServiceTests(unittest.TestCase):
             included_events
             + item_omission.omitted_item_count
             + candidate_omission.omitted_item_count,
+        )
+
+    def test_byte_and_candidate_limits_are_exact_and_nonoverlapping(self) -> None:
+        task = self.create_task()
+        self.append_events(
+            task.task_id,
+            MAX_CONTEXT_EVENT_CANDIDATES,
+            payload_size=2000,
+        )
+        snapshot = self.storage.read_context_snapshot(task.task_id)
+
+        packet = self.context.build_context(task.task_id)
+
+        self.assertEqual(
+            [
+                ContextOmissionReason.BYTE_LIMIT,
+                ContextOmissionReason.CANDIDATE_LIMIT,
+            ],
+            [omission.reason for omission in packet.omissions],
+        )
+        included_event_count = len(packet.items) - 1
+        byte_omission, candidate_omission = packet.omissions
+        self.assertEqual(
+            MAX_CONTEXT_EVENT_CANDIDATES - included_event_count,
+            byte_omission.omitted_item_count,
+        )
+        self.assertEqual(
+            snapshot.events[included_event_count].event_id,
+            byte_omission.first_omitted_source_id,
+        )
+        self.assertEqual(
+            snapshot.events[included_event_count].sequence,
+            byte_omission.first_omitted_source_version,
+        )
+        self.assertEqual(
+            snapshot.total_event_count - MAX_CONTEXT_EVENT_CANDIDATES,
+            candidate_omission.omitted_item_count,
+        )
+        self.assertEqual(
+            snapshot.events[MAX_CONTEXT_EVENT_CANDIDATES].event_id,
+            candidate_omission.first_omitted_source_id,
+        )
+        self.assertEqual(
+            snapshot.events[MAX_CONTEXT_EVENT_CANDIDATES].sequence,
+            candidate_omission.first_omitted_source_version,
+        )
+        self.assertEqual(
+            snapshot.total_event_count,
+            included_event_count
+            + byte_omission.omitted_item_count
+            + candidate_omission.omitted_item_count,
+        )
+        self.assertLessEqual(
+            len(packet.canonical_json.encode("utf-8")),
+            MAX_CONTEXT_PACKET_BYTES,
         )
 
     def test_invalid_missing_closed_and_inconsistent_snapshots_fail_explicitly(self) -> None:

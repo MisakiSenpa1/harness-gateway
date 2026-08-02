@@ -108,3 +108,12 @@
 - V2.0 remains a candidate pending ChatGPT review. V2.1 through V2.3 remain
   unauthorized, `experiment_eligible` remains `false`, and permanent-branch
   merge remains a separate user decision.
+- Closed the merge-blocking public-constructor gap found during V2.0 review:
+  packet validation now binds the complete canonical task/event content schemas
+  to packet/provenance identity and version fields, requires unique event and
+  omission references, and rejects uncovered watermarks or overlapping
+  examined/candidate omission ranges.
+- Added 19 focused regression tests, including all 16 requested contradictory
+  packet cases, duplicate omission IDs, a complete direct-construction positive
+  packet, and the byte-plus-candidate service path. The focused suite now has
+  34 tests and the complete deterministic offline suite has 53 tests.

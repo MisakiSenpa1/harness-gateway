@@ -71,7 +71,9 @@ source-relative POSIX text. V2.0 does not populate them.
 
 The content digest is validated during direct construction. `content_value`
 returns a newly decoded value; mutating it cannot change the stored content or
-packet digest.
+packet digest. `ContextPacket` additionally decodes task/event item content and
+rejects a non-object, a missing documented field, an additional field, or an
+identity/version value that contradicts packet provenance.
 
 ### `ContextOmission`
 
@@ -86,6 +88,18 @@ packet digest.
 Omissions are ordered by first omitted sequence ascending, then by the fixed
 reason order `item_limit`, `byte_limit`, `candidate_limit`. `item_limit` and
 `byte_limit` cannot coexist because they describe the same examined range.
+
+When no omission exists, `event_watermark` must equal the final included event
+sequence, or zero when no event is included. When omissions exist, the first
+omitted sequence must be strictly greater than the final included sequence.
+Omission first IDs are unique and cannot match an included event ID.
+
+`candidate_limit` cannot exist alone. It requires exactly one preceding
+`item_limit` or `byte_limit` omission. The candidate range must begin at a
+strictly later sequence with a different first ID, and the examined-range count
+must equal `1000 - included_event_count`. These invariants make silent or
+overlapping coverage of the first 1,000 candidates unrepresentable without
+changing the packet schema.
 
 ### `ContextPacket`
 
@@ -159,7 +173,10 @@ The task item content is a canonical JSON object containing every V1
 ```
 
 The task item is always first. Its provenance ID is `task_id`, and its source
-version is `TaskRecord.version`.
+version is `TaskRecord.version`. Public packet construction requires the
+content to be an object with exactly the nine documented keys. The content
+`task_id` must equal both the packet task ID and task provenance ID; content
+`version` must equal both the packet task version and provenance version.
 
 ## Canonical event content schema
 
@@ -183,7 +200,11 @@ V1 `HarnessEvent` field:
 
 The persisted `payload_json` field is represented as its decoded canonical JSON
 object under `payload`; it is not double-encoded or derived from Python `repr`.
-Event provenance uses `event_id` and the database event `sequence`.
+Event provenance uses `event_id` and the database event `sequence`. Public
+packet construction requires each event content value to be an object with
+exactly the ten documented keys. Content `event_id` and `sequence` must equal
+their provenance values, content `task_id` must equal the packet task ID, and
+event provenance IDs must be unique within the packet.
 
 ## Canonical packet schema
 
@@ -296,7 +317,7 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.
-- The focused V2.0 suite contains 15 tests; the complete suite contains 34
+- The focused V2.0 suite contains 34 tests; the complete suite contains 53
   deterministic offline tests on this candidate.
 
 Run from the repository root:
