@@ -1,6 +1,10 @@
 # V2.0 Deterministic Context Foundation
 
-Status: candidate pending ChatGPT review
+Status: accepted
+
+Review status: `accepted`
+
+Accepted commit: `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
 
 Implementation branch: `task/v2-context-foundation`
 
@@ -10,8 +14,9 @@ Implementation scope: `v2.0-only`
 
 Experiment eligible: `false`
 
-V2.0 is not merged, accepted as a runtime capability, or deployed. V2.1
-Memory, V2.2 Skills, and V2.3 recovery remain unauthorized.
+V2.0 is accepted on `main`, `stable`, and `bootstrap/codex`. It is not deployed.
+V2.1 Memory, V2.2 Skills, and V2.3 recovery remain unimplemented and
+unauthorized.
 
 ## Scope
 
@@ -330,8 +335,8 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.
-- The focused V2.0 suite contains 49 tests; the complete suite contains 68
-  deterministic offline tests on this candidate.
+- The focused V2.0 suite contains 49 tests; the accepted complete suite contains
+  68 deterministic offline tests.
 
 Run from the repository root:
 

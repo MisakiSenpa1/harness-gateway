@@ -56,9 +56,9 @@ Completed:
 - ChatGPT code review accepted the V1.0 implementation
 - authoritative Tokyo VPS verification passed with all 19 offline tests
 - `task/v1-core-skeleton` retained at the accepted implementation commit
-- `main`, `stable`, and `bootstrap/codex` carrying the accepted implementation
-  plus reviewed documentation through
-  `51baa86eeae4056835e0053cda34bcaae5d28ff8`
+- `main`, `stable`, and `bootstrap/codex` carrying the accepted V1 runtime and
+  accepted V2.0 Context Foundation through
+  `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
 - `experiment/v1` frozen at the accepted commit
 - V1.0 execution plan closed with `review_status: accepted` and
   `experiment_eligible: true`
@@ -70,7 +70,7 @@ Completed:
   Skill Registry, delegation, or second model loop.
 - Coding Tools MCP remains the sole coding execution backend.
 
-## Current V2.0 candidate phase
+## Accepted V2.0 and current V2.1 planning phase
 
 ChatGPT reviewed and accepted the substantive V2 durable capability-layer plan
 on `task/v2-capability-plan`, prepared from
@@ -83,28 +83,41 @@ on `task/v2-capability-plan`, prepared from
    administrator-installed `SKILL.md` resources; and
 4. V2.3 exact-reference cross-session context recovery after process restart.
 
-The user explicitly authorized V2.0 implementation only. The
-`task/v2-context-foundation` branch now contains a candidate with immutable
-context contracts, canonical task/event serialization, a consistent read-only
-SQLite snapshot, deterministic item/byte/candidate omissions, canonical packet
-digests, and V2.0 tests/documentation. The public packet constructor also
-enforces exact task/event content schemas and identities, unique event and
-omission references, complete watermark coverage, and nonoverlapping
-examined/candidate omission ranges. Omission counts and partial repository
-snapshots also enforce the necessary sequence-space lower bounds while allowing
-legitimate gaps from other tasks' global events. A single-event final omission
-must identify the task-specific watermark exactly.
+The user explicitly authorized V2.0 implementation, and ChatGPT accepted the
+completed Context Foundation at
+`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`,
+`bootstrap/codex`, and `task/v2-context-foundation` point to that accepted
+baseline. It contains immutable context contracts, canonical task/event
+serialization, one consistent read-only SQLite snapshot, deterministic
+item/byte/candidate omissions, canonical packet digests, and exact public
+constructor invariants. Its 49 focused tests and the complete 68-test
+deterministic offline suite passed.
 
-The candidate is pending ChatGPT review. No V2 runtime capability is accepted,
-merged into a permanent branch, frozen as an experiment, or deployed. V2.1
-Memory, V2.2 Skills, and V2.3 recovery remain unauthorized. The database schema
-remains version 1 with only `0001_core.sql`, and the candidate adds no dependency,
-MCP transport, Coding Tools MCP client, Tool Broker, model call, code/symbol
-indexing, embedding/vector search, automatic context compression, delegation,
-Pi/Hermes Agent loop, network skill installation, or plugin execution.
+Accepted V2.0 remains model-free and read-only. The database schema is version
+`1`, `0001_core.sql` is the only migration, and there is no new dependency,
+MCP transport/client, Tool Broker, model call, memory, FTS, skills, recovery,
+code/symbol index, embedding/vector search, automatic context compression,
+delegation, Pi/Hermes Agent loop, network installation, plugin execution, or
+production deployment.
+
+`task/v2-memory-plan` now proposes the documentation-only V2.1 Memory Service
+plan in `docs/exec-plans/active/v2-memory-service.md`. It freezes explicit
+project/task scope, immutable creator provenance, optimistic append-only
+revisions, additive `0002_memory.sql`, fail-closed FTS5 with a standard-library
+CJK unigram/bigram projection, stable lexical ordering, atomic audit events,
+and explicit schema-2 memory context selection while preserving schema-1
+task/event builds. The plan uses Hermes revision
+`0a62610f10cc34d696b2239b2c69fa1ba0f1ca63` only as an evidence-based
+architectural reference.
+
+The V2.1 plan is pending ChatGPT review. V2.1 implementation is not authorized;
+no runtime, test, migration, FTS table, or dependency has been added. V2.2
+Skills and V2.3 recovery remain unauthorized. Permanent-branch merge,
+implementation authorization, experiment eligibility, and deployment remain
+separate user decisions.
 
 ## Next action
 
-Review the V2.0 candidate, its 49 focused tests, and the complete 68-test offline
-suite. Do not merge a permanent branch or begin V2.1 without separate user
-decisions after ChatGPT review.
+Review the V2.1 Memory Service plan. Do not begin V2.1 implementation or merge a
+permanent branch unless ChatGPT accepts the plan and the user then makes those
+separate decisions explicitly.

@@ -34,10 +34,10 @@ restart recovery, and an offline health command. All 19 deterministic offline
 tests and the authoritative Tokyo VPS verification passed.
 
 `task/v1-core-skeleton` remains at the accepted implementation commit and
-`experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` carry
-that implementation plus reviewed documentation through
-`51baa86eeae4056835e0053cda34bcaae5d28ff8`. The implementation and its limits
-are documented in:
+`experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` now
+carry the accepted V1 runtime and accepted V2.0 Context Foundation through
+`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. The V1 implementation and its
+limits are documented in:
 
 ```text
 docs/architecture/V1_CORE.md
@@ -46,9 +46,9 @@ docs/architecture/V1_CORE.md
 The verified upstream Coding Tools MCP V0 comparison baseline lives in the
 separate `adaptive-coding-mcp` repository at `experiment/v0`.
 
-V1.0 has not been deployed as a production service. It does not yet include an
-MCP transport, Tool Broker, Context Service, Memory Service, Skill Registry,
-delegation, or a second model loop.
+V1.0 has not been deployed as a production service. The current accepted
+runtime has no MCP transport, Coding Tools MCP client, Tool Broker, Memory
+Service, Skill Registry, delegation, or second model loop.
 
 ## Accepted V2 capability plan
 
@@ -65,21 +65,31 @@ CJK-compatible lexical search, V2.2 deterministic local/administrator
 `SKILL.md` validation and snapshots, and V2.3 exact-reference cross-session
 recovery.
 
-The user subsequently authorized V2.0 implementation only. The
-`task/v2-context-foundation` branch now contains a deterministic task/event
-Context Foundation candidate documented in:
+The user subsequently authorized V2.0 implementation, and ChatGPT accepted the
+deterministic task/event Context Foundation at
+`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. It is documented in:
 
 ```text
 docs/architecture/V2_CONTEXT.md
 ```
 
-The candidate is pending ChatGPT review. No V2 runtime capability is accepted,
-merged into a permanent branch, frozen as an experiment, or deployed. V2.1
-Memory, V2.2 Skills, and V2.3 recovery remain unauthorized. The candidate adds
-no MCP transport, Coding Tools MCP client, Tool Broker, production deployment,
-code/symbol indexing, embeddings/vector search, automatic context compression,
-delegation, additional model calls, Pi/Hermes Agent loops, network skill
-installation, or arbitrary plugin execution.
+V2.0 is accepted on `main`, `stable`, and `bootstrap/codex`; its 49 focused
+tests and the complete 68-test deterministic offline suite passed. It keeps
+schema version `1`, adds no migration or dependency, and is not deployed.
+
+The proposed documentation-only V2.1 plan is at:
+
+```text
+docs/exec-plans/active/v2-memory-service.md
+```
+
+That plan is pending ChatGPT review. V2.1 implementation is not authorized and
+no Memory Service, FTS table, `0002_memory.sql`, or runtime dependency exists.
+V2.2 Skills and V2.3 recovery also remain unauthorized. The accepted runtime
+still has no MCP transport, Coding Tools MCP client, Tool Broker, production
+deployment, code/symbol indexing, embeddings/vector search, automatic context
+compression, delegation, additional model calls, Pi/Hermes Agent loops,
+network skill installation, or arbitrary plugin execution.
 
 ## Planned module boundary
 

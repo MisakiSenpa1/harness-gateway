@@ -25,9 +25,9 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 - `task/v1-core-skeleton` remains at the accepted implementation commit.
 - `experiment/v1` is frozen at the accepted implementation commit and must not
   be moved.
-- `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime plus
-  reviewed documentation through
-  `51baa86eeae4056835e0053cda34bcaae5d28ff8`.
+- `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime plus the
+  accepted V2.0 Context Foundation through
+  `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
 - All 19 deterministic offline tests and the authoritative Tokyo VPS
   verification passed.
 - The dedicated `harnessgit` Ed25519 workflow is the stable Git receive path.
@@ -38,21 +38,25 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 These accepted-baseline facts do not change the pending-review audit defaults
 for new `task/*` branch handoffs below.
 
-## Authorized V2.0 candidate
+## Accepted V2.0 baseline and proposed V2.1 plan
 
-ChatGPT accepted the V2 capability-layer plan at the reviewed documentation
-baseline `51baa86eeae4056835e0053cda34bcaae5d28ff8`. The user then explicitly
-authorized only the V2.0 deterministic Context Foundation implementation.
+ChatGPT accepted the V2 capability-layer plan, and the user separately
+authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
+`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
 
-- `task/v2-context-foundation` is a candidate implementation branch pending
-  ChatGPT review.
-- V2.0 may add immutable context contracts, deterministic task/event assembly,
-  a read-only consistent SQLite snapshot interface, tests, and documentation.
-- V2.1 Memory, V2.2 Skills, and V2.3 recovery remain unauthorized.
-- No V2 runtime capability is accepted, merged, frozen as an experiment, or
-  deployed by candidate implementation alone.
-- `implementation_scope: v2.0-only` and `experiment_eligible: false` remain
-  mandatory handoff facts.
+- V2.0 provides immutable task/event context contracts, deterministic bounded
+  assembly, a read-only consistent SQLite snapshot, and exact item/byte/
+  candidate omission semantics.
+- The accepted database schema remains version `1`; `0001_core.sql` is still
+  the only migration, and all 68 deterministic offline tests passed.
+- `task/v2-memory-plan` is documentation-only. It proposes the V2.1 Memory
+  Service plan and remains pending ChatGPT review.
+- V2.1 implementation is not authorized. No memory runtime, FTS table,
+  migration, or dependency exists.
+- V2.2 Skills and V2.3 recovery remain unauthorized.
+- No V2 capability is deployed, and no experiment reference has been created.
+- Planning handoff facts remain `implementation_scope: planning-only` and
+  `experiment_eligible: false`.
 
 ## Non-negotiable boundaries
 

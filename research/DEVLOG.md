@@ -133,3 +133,32 @@
 - Added five direct-construction endpoint tests and strengthened the existing
   service-generated candidate assertion. The focused suite now has 49 tests and
   the complete deterministic offline suite has 68 tests.
+- ChatGPT accepted the completed V2.0 Context Foundation at
+  `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`,
+  `bootstrap/codex`, and `task/v2-context-foundation` now point to that
+  accepted baseline. V2.0 remains undeployed, schema version stays `1`,
+  `0001_core.sql` remains the only migration, and no dependency was added.
+- Started the documentation-only V2.1 Memory Service planning task from the
+  accepted V2.0 baseline on `task/v2-memory-plan`. V2.1 implementation remains
+  unauthorized.
+- Inspected the official Hermes repository at fixed revision
+  `0a62610f10cc34d696b2239b2c69fa1ba0f1ca63`, including its bounded curated
+  memory tool, memory manager, SQLite state/schema/search, session search, and
+  memory/session-storage documentation. Adopted or adapted only explicit
+  bounds, durable SQLite, atomic/fail-closed writes, snapshot consistency, and
+  FTS synchronization patterns.
+- Explicitly rejected Hermes Agent/provider loops, automatic extraction and
+  prompt injection, LLM summarization/reflection, external semantic/vector
+  services, tool injection, delegation, LIKE fallback, and automatic FTS
+  repair. No Hermes source or dependency was copied.
+- Proposed exact V2.1 public contracts, project/task isolation, immutable
+  creator provenance, initial revision version `1`, optimistic append-only
+  updates, canonical tag/content/revision digests, additive
+  `0002_memory.sql`, external-content FTS5, standard-library CJK unigram/
+  bigram lexical search, atomic audit events, structured failures, migration/
+  rollback tests, and explicit schema-2 memory context selection while
+  preserving schema-1 task/event builds.
+- The plan remains `review_status: pending-chatgpt-review`,
+  `implementation_authorized: false`, `implementation_scope: planning-only`,
+  and `experiment_eligible: false`. No runtime, test, migration, dependency,
+  service, experiment ref, or permanent branch was changed by planning.
