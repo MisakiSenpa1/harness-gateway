@@ -87,19 +87,23 @@ separate memory/supported/latest schema constants plus separately named
 schema-2 factory and service operations; it does not repurpose the accepted
 constant or existing APIs.
 
-The proposed documentation-only V2.1 plan is at:
+The accepted documentation-only V2.1 plan is at:
 
 ```text
 docs/exec-plans/active/v2-memory-service.md
 ```
 
-That plan is pending ChatGPT review. V2.1 implementation is not authorized and
-no Memory Service, FTS table, `0002_memory.sql`, or runtime dependency exists.
-V2.2 Skills and V2.3 recovery also remain unauthorized. The accepted runtime
-still has no MCP transport, Coding Tools MCP client, Tool Broker, production
-deployment, code/symbol indexing, embeddings/vector search, automatic context
-compression, delegation, additional model calls, Pi/Hermes Agent loops,
-network skill installation, or arbitrary plugin execution.
+ChatGPT accepted the substantive plan at
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. V2.1 implementation is not
+authorized, and no Memory Service, FTS table, `0002_memory.sql`, V2.1 runtime
+code, test, or dependency exists. Permanent-branch merge and V2.1
+implementation authorization remain separate user decisions. V2.2 Skills and
+V2.3 recovery also remain unauthorized; no experiment or deployment is
+authorized. The accepted runtime still has no MCP transport, Coding Tools MCP
+client, Tool Broker, production deployment, code/symbol indexing,
+embeddings/vector search, automatic context compression, delegation,
+additional model calls, Pi/Hermes Agent loops, network skill installation, or
+arbitrary plugin execution.
 
 ## Planned module boundary
 

@@ -51,7 +51,7 @@ V1.0 has no MCP transport, Coding Tools MCP client, Tool Broker, Context
 Service, Memory Service, Skill Registry, delegation, or second Agent/model
 loop.
 
-## Accepted V2.0 runtime and proposed V2.1 boundary
+## Accepted V2.0 runtime and accepted V2.1 plan boundary
 
 The V2 durable capability plan is documented in
 `docs/exec-plans/active/v2-capability-layer.md`. ChatGPT has reviewed and
@@ -64,11 +64,15 @@ tests, schema version `1`, and only `0001_core.sql`. The historical
 accepted fast-forward; the accepted commit remains reachable from those three
 permanent refs.
 
-The documentation-only V2.1 Memory Service plan is proposed in
-`docs/exec-plans/active/v2-memory-service.md` and remains pending ChatGPT
-review. V2.1 implementation is not authorized; no Memory Service, FTS table,
-or `0002_memory.sql` exists. V2.2 Skills and V2.3 recovery also remain
-unauthorized. No V2 capability is deployed or frozen as an experiment.
+The documentation-only V2.1 Memory Service plan in
+`docs/exec-plans/active/v2-memory-service.md` was accepted by ChatGPT at the
+substantive candidate `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. V2.1
+implementation is not authorized; `0002_memory.sql`, the Memory Service, an FTS
+table, runtime code, V2.1 tests, and dependencies do not exist. Permanent-branch
+merge and V2.1 implementation authorization remain separate user decisions.
+V2.2 Skills and V2.3 recovery also remain unauthorized. No V2 capability is
+deployed or frozen as an experiment, and no experiment or deployment is
+authorized.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -153,10 +157,11 @@ Hermes-inspired explicit provenance, scoped persistence, SQLite FTS5, and
 deterministic filters. Embeddings and vector databases are not part of the
 accepted path.
 
-The proposed V2.1 plan freezes project/task-scoped immutable identities,
+The accepted V2.1 plan freezes project/task-scoped immutable identities,
 optimistic append-only revisions, bounded FTS5/CJK-compatible lexical search,
 stable filtering/order, atomic audit events, and explicit schema-2 memory
-context selection. The plan is pending ChatGPT review and implementation is not
+context selection. ChatGPT accepted the substantive plan at
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`, but implementation is not
 authorized. It excludes reflection, memory Agents, embeddings, vectors,
 automatic writes, and model calls.
 
@@ -224,10 +229,10 @@ depend on store interfaces, not raw SQL from other modules.
 Accepted V2.0 adds no schema migration. It adds one deferred read transaction
 that returns the task, task-specific event count/watermark, and the first 1,001
 ordered task events as an immutable storage-facing contract. No raw SQLite
-connection escapes storage. Proposed V2.1 would add only the reviewed additive
-`0002_memory.sql` after separate implementation authorization.
+connection escapes storage. The accepted V2.1 plan would add only the reviewed
+additive `0002_memory.sql` after separate implementation authorization.
 
-The proposed V2.1 create transaction is identity-first: insert the memory
+The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
 foreign key, then insert revision 1, canonical tags, the current search
 projection/FTS row, and the audit event. Identity INSERT triggers validate only
@@ -264,7 +269,7 @@ rules.
 The accepted V1.0 runtime boundary above is authoritative. Additional
 capabilities require separately reviewed execution plans.
 
-### V2 (accepted plan and V2.0 runtime; V2.1 plan proposed)
+### V2 (accepted capability plan and V2.0 runtime; V2.1 plan accepted)
 
 - V2.0: deterministic bounded `ContextPacket` foundation over task/event inputs
 - V2.1: project/task Memory Service with SQLite FTS5/CJK lexical search
@@ -272,10 +277,12 @@ capabilities require separately reviewed execution plans.
 - V2.3: exact-reference cross-session context recovery
 
 The V2 plan and V2.0 implementation have been reviewed and accepted. V2.0 is on
-the permanent reviewed baseline but is not deployed. The V2.1 plan is pending
-ChatGPT review, and V2.1 implementation is not authorized. V2.2 and V2.3 remain
-unauthorized. The accepted runtime adds no MCP transport, Coding Tools MCP
-client, Tool Broker, delegation, model call, or production deployment.
+the permanent reviewed baseline but is not deployed. ChatGPT accepted the V2.1
+plan at substantive candidate `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
+but V2.1 implementation and permanent-branch merge remain separate,
+unauthorized user decisions. V2.2 and V2.3 remain unauthorized. The accepted
+runtime adds no MCP transport, Coding Tools MCP client, Tool Broker, delegation,
+model call, or production deployment.
 
 ### V3 (planned)
 

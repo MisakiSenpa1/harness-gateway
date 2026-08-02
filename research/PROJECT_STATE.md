@@ -70,7 +70,7 @@ Completed:
   Skill Registry, delegation, or second model loop.
 - Coding Tools MCP remains the sole coding execution backend.
 
-## Accepted V2.0 and current V2.1 planning phase
+## Accepted V2.0 and accepted V2.1 plan
 
 ChatGPT reviewed and accepted the substantive V2 durable capability-layer plan
 on `task/v2-capability-plan`, prepared from
@@ -101,8 +101,10 @@ code/symbol index, embedding/vector search, automatic context compression,
 delegation, Pi/Hermes Agent loop, network installation, plugin execution, or
 production deployment.
 
-`task/v2-memory-plan` now proposes the documentation-only V2.1 Memory Service
-plan in `docs/exec-plans/active/v2-memory-service.md`. It freezes explicit
+ChatGPT accepted the documentation-only V2.1 Memory Service plan on
+`task/v2-memory-plan`; the accepted substantive candidate is
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The plan in
+`docs/exec-plans/active/v2-memory-service.md` freezes explicit
 project/task scope, immutable creator provenance, optimistic append-only
 revisions, additive `0002_memory.sql`, fail-closed FTS5 with a standard-library
 CJK unigram/bigram projection, stable lexical ordering, a mandatory external-
@@ -119,14 +121,13 @@ uses Hermes revision
 `0a62610f10cc34d696b2239b2c69fa1ba0f1ca63` only as an evidence-based
 architectural reference.
 
-The V2.1 plan is pending ChatGPT review. V2.1 implementation is not authorized;
-no runtime, test, migration, FTS table, or dependency has been added. V2.2
-Skills and V2.3 recovery remain unauthorized. Permanent-branch merge,
-implementation authorization, experiment eligibility, and deployment remain
-separate user decisions.
+The substantive V2.1 plan is accepted, but V2.1 implementation is not
+authorized. `0002_memory.sql`, the Memory Service, an FTS table, runtime code,
+V2.1 tests, and dependencies do not exist. Permanent-branch merge and V2.1
+implementation authorization remain separate user decisions. V2.2 Skills and
+V2.3 recovery remain unauthorized, and no experiment or deployment is
+authorized.
 
 ## Next action
 
-Review the V2.1 Memory Service plan. Do not begin V2.1 implementation or merge a
-permanent branch unless ChatGPT accepts the plan and the user then makes those
-separate decisions explicitly.
+Await separate user decisions on permanent-branch merge and V2.1 implementation authorization.

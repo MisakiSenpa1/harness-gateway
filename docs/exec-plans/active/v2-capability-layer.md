@@ -10,7 +10,9 @@ Implementation authorized: `false` for any new slice
 
 V2.0 implementation status: `accepted` at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
 
-V2.1 plan review status: `pending-chatgpt-review`
+V2.1 plan review status: `accepted`
+
+V2.1 accepted substantive candidate: `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`
 
 V2.1 through V2.3 implementation authorized: `false`
 
@@ -37,7 +39,10 @@ implementation, permanent-branch merge, deployment, or creation of an
 experiment reference. Those remain separate user decisions. No V2 capability
 was implemented at the original planning base; V2.0 was subsequently
 authorized, implemented, reviewed, and accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
-V2.1 remains unimplemented and unauthorized.
+ChatGPT accepted the substantive V2.1 plan at
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. V2.1 remains unimplemented and
+unauthorized; permanent-branch merge and implementation authorization remain
+separate user decisions.
 
 ## Required reading
 
@@ -73,7 +78,9 @@ All V2 slices preserve these decisions:
 The user explicitly authorized V2.0 after ChatGPT accepted this plan and froze
 the V2.0 contract/storage checkpoint. ChatGPT subsequently accepted V2.0.
 V2.1 through V2.3 may not begin until ChatGPT has reviewed the relevant design
-and the user has explicitly authorized that later slice.
+and the user has explicitly authorized that later slice. The V2.1 plan-review
+condition is complete, but V2.1 implementation authorization has not been
+given.
 
 ## Slice and branch discipline
 
@@ -82,7 +89,7 @@ The historical V2.0 branch record and future planning labels are:
 | Slice | Branch record or planning label | Required accepted input |
 | --- | --- | --- |
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
-| V2.1 | `task/v2-memory-service` | accepted V2.0 baseline plus reviewed/authorized V2.1 plan; neither condition currently authorizes implementation |
+| V2.1 | `task/v2-memory-service` | accepted V2.0 baseline plus the accepted V2.1 plan; separate user implementation authorization remains required |
 | V2.2 | `task/v2-skill-registry` | accepted V2.1 baseline |
 | V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
 
@@ -175,8 +182,9 @@ The concrete V2.1 proposal is
 version `1`, one current-version optimistic pointer, exact operation-task
 attribution, additive `0002_memory.sql`, fail-closed external-content FTS5, and
 an explicit schema-2 memory-context operation while preserving schema-1
-task/event builds. That plan is pending ChatGPT review; no V2.1 capability or
-migration is implemented or authorized.
+task/event builds. ChatGPT accepted that substantive plan at
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`; no V2.1 capability or migration
+is implemented or authorized.
 
 The packet-version compatibility surface is explicit:
 
@@ -329,7 +337,7 @@ parameterized. If FTS5 is unavailable, initialization/search raises a
 structured capability error; there is no silent `LIKE`, full-scan, vector, or
 network fallback.
 
-The proposed V2.1 plan additionally freezes a 1,000-row eligible-candidate
+The accepted V2.1 plan additionally freezes a 1,000-row eligible-candidate
 ceiling, exact tag normalization, AND token semantics, external-content current
 projection, and complete memory revision JSON for explicit schema-2 context.
 
@@ -654,9 +662,10 @@ V2 excludes:
    `docs/architecture/V2_CONTEXT.md` and covered by accepted tests.
 3. **V2.0 candidate review:** completed; ChatGPT accepted the implementation,
    and the permanent reviewed refs now point to `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
-4. **V2.1 plan and storage checkpoint:** the concrete proposal is
-   `docs/exec-plans/active/v2-memory-service.md`, pending ChatGPT review.
-   Implementation remains unauthorized. Review its memory/revision/FTS schema,
+4. **V2.1 plan and storage checkpoint:** completed; ChatGPT accepted the
+   substantive plan in `docs/exec-plans/active/v2-memory-service.md` at
+   `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. Implementation remains
+   unauthorized. The accepted checkpoint covers its memory/revision/FTS schema,
    CJK fixtures, update transaction, limits, migration rollback, single
    canonical provenance actor, preserved schema-1 constants/APIs,
    identity-first/deferred-FK/precommit/pointer-trigger enforcement split,
@@ -718,13 +727,16 @@ implementation_scope: v2.0-only
 experiment_eligible: false
 ```
 
-The documentation-only V2.1 plan is proposed on `task/v2-memory-plan` and is
-pending ChatGPT review. No V2.1 runtime, test, FTS table, migration, or
-dependency exists, and implementation is not authorized.
+The documentation-only V2.1 plan on `task/v2-memory-plan` was accepted by
+ChatGPT at substantive candidate
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. No V2.1 runtime, test, FTS table,
+migration, or dependency exists, and implementation is not authorized.
+Permanent-branch merge and implementation authorization remain separate user
+decisions. V2.2, V2.3, experiment creation, and deployment remain unauthorized.
 
 ```text
 change_origin: codex-bootstrap
-review_status: pending-chatgpt-review
+review_status: accepted
 implementation_authorized: false
 implementation_scope: planning-only
 experiment_eligible: false

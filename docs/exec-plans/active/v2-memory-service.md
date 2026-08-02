@@ -1,10 +1,10 @@
 # Codex Plan: V2.1 Memory Service
 
-Status: proposed
+Status: accepted
 
 Change origin: `codex-bootstrap`
 
-Review status: `pending-chatgpt-review`
+Review status: `accepted`
 
 Implementation authorized: `false`
 
@@ -13,6 +13,8 @@ Implementation scope: `planning-only`
 Experiment eligible: `false`
 
 Required base: `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
+
+Accepted substantive candidate: `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`
 
 ## Purpose and authorization boundary
 
@@ -23,10 +25,12 @@ SQL migration, dependency, service, or deployment.
 
 The required base contains the accepted V1 Persistent Core and accepted V2.0
 task/event Context Foundation, schema version `1`, only `0001_core.sql`, and 68
-accepted deterministic offline tests. V2.1 remains unimplemented and is not
-authorized for implementation. ChatGPT review of this plan, user authorization
-of implementation, permanent-branch merge, experiment creation, and deployment
-are separate decisions. V2.2 Skills and V2.3 Recovery remain unauthorized.
+accepted deterministic offline tests. ChatGPT accepted the substantive V2.1
+plan at `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`; this closeout changes only
+review-state documentation. V2.1 remains unimplemented and is not authorized
+for implementation. User authorization of implementation, permanent-branch
+merge, experiment creation, and deployment are separate decisions. V2.2 Skills
+and V2.3 Recovery remain unauthorized.
 
 ## Required reading
 
@@ -1452,7 +1456,8 @@ copied or vendored. Hermes remains absent from dependencies.
 ## Future implementation checkpoints
 
 These checkpoints describe a possible later `task/v2-memory-service` branch
-only after ChatGPT accepts this plan and the user explicitly authorizes V2.1.
+only after the user explicitly authorizes V2.1 implementation. ChatGPT has
+accepted this plan, but plan acceptance does not provide that authorization.
 Each checkpoint must satisfy its acceptance criteria before work proceeds.
 
 ### 1. Contract and normalization checkpoint
@@ -1621,7 +1626,7 @@ worktree topology may change.
 
 ```text
 change_origin: codex-bootstrap
-review_status: pending-chatgpt-review
+review_status: accepted
 implementation_authorized: false
 implementation_scope: planning-only
 experiment_eligible: false

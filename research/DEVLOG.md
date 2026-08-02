@@ -212,3 +212,12 @@
   of MATCH smoke testing from the external-content integrity proof.
 - This FTS integrity correction is documentation-only; V2.1 implementation
   remains unauthorized and pending ChatGPT review.
+- ChatGPT completed final review and accepted the substantive V2.1 Memory
+  Service plan at `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`.
+- Closed the plan review state as `accepted` through documentation only. V2.1
+  implementation remains unauthorized; `0002_memory.sql`, the Memory Service,
+  an FTS table, runtime code, V2.1 tests, dependencies, generated files, and
+  copied Hermes source remain absent.
+- Permanent-branch merge and V2.1 implementation authorization remain separate
+  user decisions. V2.2, V2.3, experiment creation, and deployment remain
+  unauthorized.
