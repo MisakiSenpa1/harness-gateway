@@ -269,6 +269,11 @@ def _validate_snapshot(
             requested_task_id,
             ContextSnapshotFailure.INCONSISTENT_WATERMARK,
         )
+    if total > watermark:
+        _raise_snapshot_error(
+            requested_task_id,
+            ContextSnapshotFailure.INCONSISTENT_TOTAL,
+        )
     expected_rows = min(total, MAX_CONTEXT_EVENT_CANDIDATES + 1)
     if len(snapshot.events) != expected_rows:
         _raise_snapshot_error(
@@ -303,6 +308,13 @@ def _validate_snapshot(
             requested_task_id,
             ContextSnapshotFailure.INCONSISTENT_WATERMARK,
         )
+    if len(snapshot.events) < total:
+        remaining_count = total - len(snapshot.events)
+        if previous_sequence + remaining_count > watermark:
+            _raise_snapshot_error(
+                requested_task_id,
+                ContextSnapshotFailure.INCONSISTENT_WATERMARK,
+            )
     if total > MAX_CONTEXT_EVENT_CANDIDATES:
         _event_value(
             snapshot.events[MAX_CONTEXT_EVENT_CANDIDATES],

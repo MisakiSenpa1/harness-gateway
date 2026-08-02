@@ -791,6 +791,16 @@ def _validate_context_packet_components(
                 "omissions",
                 "first omitted event sequence must not exceed the event watermark",
             )
+        last_required_sequence = (
+            omission.first_omitted_source_version
+            + omission.omitted_item_count
+            - 1
+        )
+        if last_required_sequence > validated_watermark:
+            raise ValidationError(
+                "omissions",
+                "omitted event count cannot fit through the event watermark",
+            )
         if omission.first_omitted_source_id in included_event_source_ids:
             raise ValidationError(
                 "omissions",
@@ -875,6 +885,15 @@ def _validate_context_packet_components(
         raise ValidationError(
             "omissions",
             "candidate_limit must begin after the examined-range omission",
+        )
+    minimum_candidate_sequence = (
+        examined_range.first_omitted_source_version
+        + examined_range.omitted_item_count
+    )
+    if candidate_range.first_omitted_source_version < minimum_candidate_sequence:
+        raise ValidationError(
+            "omissions",
+            "candidate_limit begins before the examined range can be represented",
         )
     expected_examined_omission_count = (
         MAX_CONTEXT_EVENT_CANDIDATES - included_event_count

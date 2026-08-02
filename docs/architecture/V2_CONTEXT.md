@@ -92,14 +92,17 @@ reason order `item_limit`, `byte_limit`, `candidate_limit`. `item_limit` and
 When no omission exists, `event_watermark` must equal the final included event
 sequence, or zero when no event is included. When omissions exist, the first
 omitted sequence must be strictly greater than the final included sequence.
-Omission first IDs are unique and cannot match an included event ID.
+Omission first IDs are unique and cannot match an included event ID. Every
+omission must have enough integer sequence space through the watermark:
+`first_omitted_source_version + omitted_item_count - 1 <= event_watermark`.
 
 `candidate_limit` cannot exist alone. It requires exactly one preceding
 `item_limit` or `byte_limit` omission. The candidate range must begin at a
-strictly later sequence with a different first ID, and the examined-range count
-must equal `1000 - included_event_count`. These invariants make silent or
-overlapping coverage of the first 1,000 candidates unrepresentable without
-changing the packet schema.
+strictly later sequence with a different first ID and at or after
+`examined_first_sequence + examined_omitted_count`. The examined-range count
+must equal `1000 - included_event_count`. These invariants make impossible
+counts, silent gaps, or overlapping coverage of the first 1,000 candidates
+unrepresentable without changing the packet schema.
 
 ### `ContextPacket`
 
@@ -252,6 +255,13 @@ There is no fallback to separate nontransactional reads and no raw connection
 escapes storage. The existing `BEGIN IMMEDIATE` write transaction remains
 unchanged for task/event mutations.
 
+Snapshot validation requires `total_event_count <= event_watermark` for a
+nonempty task history. When fewer rows are returned than the total count, the
+unreturned count must fit after the final returned sequence through the
+watermark: `last_returned_sequence + remaining_count <= event_watermark`.
+These are necessary lower bounds only; gaps created by global events for other
+tasks remain valid.
+
 ## Exact assembly and omission algorithm
 
 Let `N` be the exact task event count in the snapshot and
@@ -317,7 +327,7 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.
-- The focused V2.0 suite contains 34 tests; the complete suite contains 53
+- The focused V2.0 suite contains 44 tests; the complete suite contains 63
   deterministic offline tests on this candidate.
 
 Run from the repository root:

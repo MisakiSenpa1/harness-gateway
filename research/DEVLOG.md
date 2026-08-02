@@ -117,3 +117,13 @@
   packet cases, duplicate omission IDs, a complete direct-construction positive
   packet, and the byte-plus-candidate service path. The focused suite now has
   34 tests and the complete deterministic offline suite has 53 tests.
+- Added necessary sequence-space arithmetic to every omission range and to the
+  examined-to-candidate boundary, so impossible counts cannot be authenticated
+  by an otherwise valid packet digest.
+- Strengthened partial snapshot validation with `total_event_count <=
+  event_watermark` and an explicit lower bound for fitting all unreturned events
+  after the final returned sequence. Legitimate global-sequence gaps remain
+  accepted.
+- Added 10 focused packet/snapshot regression tests for impossible counts,
+  exact boundaries, and valid gapped ranges. The focused suite now has 44 tests
+  and the complete deterministic offline suite has 63 tests.
