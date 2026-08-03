@@ -430,3 +430,60 @@ experiment_eligible: false
 deployed: false
 v2_3_authorized: false
 ```
+
+## 2026-08-04 V2.2 implementation review follow-up
+
+- ChatGPT Web completed substantive review of exact implementation candidate
+  `7ad012f71e926307ab694f504fd28e3a74185fa2`. The result was
+  `changes_required`, with no P0 and two P1 findings; no merge, permanent-ref
+  movement, experiment, deployment, or V2.3 action followed.
+- Reproduced the trusted-mode Linux issue: both the capability probe and the
+  absolute traversal anchor opened `/` read-only and attempted directory
+  enumeration before reaching an allowed project root. Reworked Linux absolute
+  traversal to retain component-wise O_PATH/no-follow directory FDs, compare
+  pre/post stable identity and exact kernel-reported dentry spelling, and
+  upgrade only the proven final root to a readable directory FD. Discovery
+  below that root retains exact enumeration, mount-ID, link, alias, bounds, and
+  two-pass namespace checks.
+- Made schema-3 context/service roots host-native, mocked the isolated Windows
+  ctypes last-error primitive on non-Windows hosts, and moved native filesystem
+  fixtures under the checked-out workspace so trusted-mode allowlists can
+  exercise the real source traversal.
+- Reproduced the write-bound issue: normal refresh called the repository-wide
+  relational verifier under `BEGIN IMMEDIATE`, including integrity/FK pragmas
+  and full task/event/Skill history scans. Replaced that call with exact
+  reconstruction of only the current build: at most 32 roots, 256 entries, and
+  8,192 permission rows. Full repository corruption/readiness verification is
+  unchanged at initialization/reopen.
+- Added a regression with 24 unrelated task/event/build histories. It patches
+  the global verifier as a failure sentinel and traces every write-path SQL
+  statement, proving normal persistence executes neither integrity/FK pragmas
+  nor an unscoped historical table read.
+- The updated Skill-focused suite executes 82 tests: 81 pass and the existing
+  Windows directory-link privilege fixture skips. The full deterministic suite
+  executes 232 tests: 231 pass and the same fixture skips under both the default
+  CPython 3.14.6 and the minimum-version CPython 3.11.15 runtime. CPython 3.11
+  compileall, diff checks, dependency/migration identity, and the negative-
+  capability scan pass. `git fsck --full` reports only the same four existing
+  dangling blobs. The local Windows host has neither WSL nor Docker, so real
+  Linux trusted-mode evidence remains pending the exact-SHA Web re-review.
+- This linear candidate remains V2.2-only, unmerged, undeployed, not an
+  experiment, and pending ChatGPT Web implementation re-review.
+
+```text
+change_origin: codex-bootstrap
+required_base: 985b3e0f51d679f3de00734f15037f8f14a6cb5b
+reviewed_candidate_commit: 7ad012f71e926307ab694f504fd28e3a74185fa2
+reviewed_candidate_decision: changes_required
+branch: task/v2-skill-registry
+plan_review_status: accepted
+accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
+implementation_authorized: v2.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v2.2-only
+experiment_eligible: false
+deployed: false
+v2_3_authorized: false
+```

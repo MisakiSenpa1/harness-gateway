@@ -2088,16 +2088,11 @@ class SQLiteStorage:
                     ),
                 )
                 self._inject_skill_failure("skill.entries")
-                self._verify_skill_relational_state(transaction)
-                persisted, persisted_roots = self._load_skill_registry_build_state(
+                persisted = self._verify_skill_build_precommit_state(
                     transaction,
-                    build.build_id,
+                    build,
+                    root_manifest,
                 )
-                if persisted != build or persisted_roots != root_manifest:
-                    raise SkillRegistryError(
-                        SkillFailureCode.BUILD_CORRUPTION,
-                        "persisted skill build failed exact precommit verification",
-                    )
                 self._inject_skill_failure("skill.precommit")
                 return persisted
         except (SkillRegistryError, StorageError, ValidationError):
@@ -3892,6 +3887,25 @@ class SQLiteStorage:
                 SkillFailureCode.BUILD_CORRUPTION,
                 "persisted skill registry build is corrupt",
             ) from exc
+
+    def _verify_skill_build_precommit_state(
+        self,
+        connection: sqlite3.Connection,
+        expected_build: SkillRegistryBuild,
+        expected_roots: tuple[tuple[str, str, SkillScope], ...],
+    ) -> SkillRegistryBuild:
+        """Reconstruct and verify only the bounded build being committed."""
+
+        persisted, persisted_roots = self._load_skill_registry_build_state(
+            connection,
+            expected_build.build_id,
+        )
+        if persisted != expected_build or persisted_roots != expected_roots:
+            raise SkillRegistryError(
+                SkillFailureCode.BUILD_CORRUPTION,
+                "persisted skill build failed exact precommit verification",
+            )
+        return persisted
 
     @staticmethod
     def _find_skill_public_version_snapshot(

@@ -7,6 +7,7 @@ import errno
 import os
 import stat
 import sys
+import unicodedata
 from collections.abc import Iterator
 
 from harness_gateway.core.contracts import SkillFailureCode
@@ -93,6 +94,16 @@ class LinuxSecureFilesystemAdapter:
         return os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_DIRECTORY
 
     @staticmethod
+    def _path_flags() -> int:
+        required = ("O_PATH", "O_CLOEXEC", "O_NOFOLLOW", "O_DIRECTORY")
+        if any(not hasattr(os, name) for name in required):
+            raise _FilesystemFailure(
+                SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
+                "required Linux path-only flags are unavailable",
+            )
+        return os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_DIRECTORY
+
+    @staticmethod
     def _file_flags() -> int:
         required = ("O_CLOEXEC", "O_NOFOLLOW")
         if any(not hasattr(os, name) for name in required):
@@ -158,6 +169,7 @@ class LinuxSecureFilesystemAdapter:
                 SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
                 "Linux secure filesystem capability is unavailable",
             )
+        path_flags = self._path_flags()
         self._directory_flags()
         self._file_flags()
         if os.open not in os.supports_dir_fd:
@@ -167,17 +179,20 @@ class LinuxSecureFilesystemAdapter:
             )
         handle: int | None = None
         try:
-            handle = os.open("/", self._directory_flags())
+            handle = os.open("/", path_flags)
             self._mount_id(handle)
-            with os.scandir(handle) as iterator:
-                next(iterator, None)
             os.fstat(handle)
+            if self._fd_path(handle) != "/":
+                raise _FilesystemFailure(
+                    SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
+                    "Linux path-only anchor identity is ambiguous",
+                )
         except _FilesystemFailure:
             raise
         except (OSError, TypeError) as exc:
             raise _FilesystemFailure(
                 SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
-                "Linux directory-FD enumeration probe failed",
+                "Linux path-only directory-FD probe failed",
                 exc,
             ) from exc
         finally:
@@ -194,9 +209,134 @@ class LinuxSecureFilesystemAdapter:
                 "Linux secure traversal anchor is invalid",
             )
         try:
-            return os.open("/", self._directory_flags())
+            return os.open("/", self._path_flags())
         except OSError as exc:
             raise _failure_from_os(exc, "Linux filesystem anchor is unreadable") from exc
+
+    @staticmethod
+    def _fd_path(handle: int) -> str:
+        try:
+            value = os.readlink(f"/proc/self/fd/{handle}")
+        except (OSError, TypeError) as exc:
+            raise _FilesystemFailure(
+                SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
+                "Linux path-only handle spelling is unavailable",
+                exc,
+            ) from exc
+        if not isinstance(value, str) or not value.startswith("/"):
+            raise _FilesystemFailure(
+                SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
+                "Linux path-only handle spelling is ambiguous",
+            )
+        return value
+
+    @staticmethod
+    def _verify_path_spelling(actual: str, expected: str) -> None:
+        if actual == expected:
+            return
+        actual_key = unicodedata.normalize("NFC", actual).casefold()
+        expected_key = unicodedata.normalize("NFC", expected).casefold()
+        if actual_key == expected_key:
+            raise _FilesystemFailure(
+                SkillFailureCode.PATH_ALIAS_COLLISION,
+                "Linux absolute path component uses a filesystem alias",
+            )
+        raise _FilesystemFailure(
+            SkillFailureCode.ROOT_CHANGED,
+            "Linux absolute path changed during component traversal",
+        )
+
+    def open_absolute_directory(self, path: str) -> object:
+        """Open one absolute root without requiring READ_DIR on its ancestors."""
+
+        if path != "/" and (
+            not path.startswith("/")
+            or path.endswith("/")
+            or "//" in path
+            or any(component in {"", ".", ".."} for component in path[1:].split("/"))
+        ):
+            raise _FilesystemFailure(
+                SkillFailureCode.PATH_ESCAPE,
+                "Linux absolute directory path is invalid",
+            )
+        components = () if path == "/" else tuple(path[1:].split("/"))
+        current: int | None = None
+        try:
+            current = os.open("/", self._path_flags())
+            expected_path = ""
+            for component in components:
+                before = self._lstat(current, component)
+                if not stat.S_ISDIR(before.st_mode):
+                    raise _FilesystemFailure(
+                        SkillFailureCode.SOURCE_UNREADABLE,
+                        "Linux absolute path component is not a directory",
+                    )
+                child: int | None = None
+                try:
+                    child = os.open(
+                        component,
+                        self._path_flags(),
+                        dir_fd=current,
+                    )
+                    after = os.fstat(child)
+                    if not self._same_object(before, after):
+                        raise _FilesystemFailure(
+                            SkillFailureCode.ROOT_CHANGED,
+                            "Linux absolute path identity changed during open",
+                        )
+                    expected_path = f"{expected_path}/{component}"
+                    self._verify_path_spelling(
+                        self._fd_path(child),
+                        expected_path,
+                    )
+                except BaseException:
+                    if child is not None:
+                        try:
+                            os.close(child)
+                        except OSError:
+                            pass
+                    raise
+                try:
+                    os.close(current)
+                except OSError:
+                    pass
+                current = child
+
+            before_readable = os.fstat(current)
+            readable: int | None = None
+            try:
+                readable = os.open(
+                    ".",
+                    self._directory_flags(),
+                    dir_fd=current,
+                )
+                after_readable = os.fstat(readable)
+                if not self._same_object(before_readable, after_readable):
+                    raise _FilesystemFailure(
+                        SkillFailureCode.ROOT_CHANGED,
+                        "Linux absolute directory changed during readable open",
+                    )
+                return readable
+            except BaseException:
+                if readable is not None:
+                    try:
+                        os.close(readable)
+                    except OSError:
+                        pass
+                raise
+        except _FilesystemFailure:
+            raise
+        except OSError as exc:
+            raise _failure_from_os(
+                exc,
+                "Linux absolute directory component open failed",
+            ) from exc
+        finally:
+            if current is not None:
+                try:
+                    os.close(current)
+                except OSError:
+                    pass
 
     def enumerate_directory(self, handle: object) -> Iterator[FilesystemDirectoryName]:
         if not isinstance(handle, int):
@@ -210,6 +350,12 @@ class LinuxSecureFilesystemAdapter:
                 with os.scandir(handle) as iterator:
                     for entry in iterator:
                         yield FilesystemDirectoryName(entry.name)
+            except TypeError as exc:
+                raise _FilesystemFailure(
+                    SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
+                    "Linux directory-FD enumeration is unavailable",
+                    exc,
+                ) from exc
             except OSError as exc:
                 raise _failure_from_os(exc, "Linux directory enumeration failed") from exc
 

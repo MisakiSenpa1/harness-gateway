@@ -1,6 +1,6 @@
 # Codex Plan: V2.2 Skill Registry
 
-Status: implementation candidate
+Status: implementation review-fix candidate
 
 Change origin: `codex-bootstrap`
 
@@ -27,6 +27,10 @@ Required planning base: `939c689cd71e072ff6e11e7a39582c1d511b4c51`
 Accepted substantive candidate: `0f751bbdd972a9921f2d41485be7e0ce3325eba1`
 
 Accepted V2.1 implementation: `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`
+
+Reviewed implementation candidate: `7ad012f71e926307ab694f504fd28e3a74185fa2`
+
+Reviewed candidate decision: `changes_required` (P0: none; P1: two)
 
 ## Purpose and authorization boundary
 
@@ -223,10 +227,11 @@ computes an internal candidate `configured_root_sha256`: lowercase SHA-256 of
 canonical UTF-8 JSON over exactly schema version 1, root ID, scope, and the
 candidate canonical configured-path bytes. It also computes the candidate
 complete configuration digest from those root fingerprints. Callers do not
-supply either value. Exact handle-relative enumeration later promotes the same
-candidate bytes/digests into `PreparedSkillRegistry` and persistence without
-recomputing or rewriting them; an enumeration mismatch discards the candidate
-and creates no root-ID reservation. The exact per-root preimage shape is:
+supply either value. Exact platform path evidence and handle-relative
+enumeration at/below the accepted root later promote the same candidate bytes /
+digests into `PreparedSkillRegistry` and persistence without recomputing or
+rewriting them; an evidence mismatch discards the candidate and creates no
+root-ID reservation. The exact per-root preimage shape is:
 
 ```json
 {"configured_path":"/opt/harness/skills","configured_root_id":"admin-skills","schema_version":1,"scope":"administrator"}
@@ -235,7 +240,7 @@ and creates no root-ID reservation. The exact per-root preimage shape is:
 Serialization uses `ensure_ascii=False`, `allow_nan=False`, sorted keys,
 separators `,` and `:`, and exact UTF-8. A Windows backslash is JSON-escaped in
 the preimage but is not changed in the runtime path. No candidate digest is
-computed for a lexical-profile failure. A digest for an enumeration-mismatched
+computed for a lexical-profile failure. A digest for a path-evidence-mismatched
 candidate is never admitted into a prepared source identity, public result,
 persistent row, or root-ID reservation.
 
@@ -559,11 +564,11 @@ transformations fails with `INVALID_ROOT_CONFIGURATION`; its UTF-8 bytes never
 enter a digest or root-ID reservation. U+FEFF and unpaired surrogate code
 points are also rejected. The pure lexical validator takes an explicit `linux`
 or `windows` platform-family value, so both grammar/byte profiles are testable
-on every host; only the subsequent exact-enumeration/handle conformance adapter
-is host-gated. Trusted bootstrap/runtime selection supplies that value; no
-public request or skill metadata can choose it. A component-case,
+on every host; only the subsequent exact path-evidence/handle conformance
+adapter is host-gated. Trusted bootstrap/runtime selection supplies that value;
+no public request or skill metadata can choose it. A component-case,
 alternate-byte, or 8.3 spelling that passes the shape grammar but differs from
-enumeration fails `PATH_ALIAS_COLLISION` before its candidate digest is
+the platform proof fails `PATH_ALIAS_COLLISION` before its candidate digest is
 admitted into prepared or persistent identity.
 
 For a Linux administrator `configured_path`, the unique representation is
@@ -571,11 +576,12 @@ either `/` or `/` followed by one or more `/`-separated components. `/` is the
 only accepted trailing-separator case. A non-root path has no trailing `/`.
 Backslash, `//`, an empty component, `.` or `..`, NUL, a path-control code
 point, invalid UTF-8, or text that changes under NFC fails. Each component
-preserves its case and code points; its exact NFC UTF-8 bytes must equal the
-raw name returned by handle-relative directory enumeration. No case-insensitive
-or alternate byte spelling is accepted. The canonical configured-path bytes are
-exactly `configured_path.encode("utf-8")` after those validations, with no
-rewriting.
+preserves its case and code points; an absolute component's exact NFC UTF-8
+bytes must equal the kernel-reported O_PATH dentry spelling, and components
+below the accepted root must equal handle-relative enumeration. No case-
+insensitive or alternate byte spelling is accepted. The canonical configured-
+path bytes are exactly `configured_path.encode("utf-8")` after those
+validations, with no rewriting.
 
 For a Windows administrator `configured_path`, the unique representation is
 either an uppercase ASCII drive volume root such as `C:\` or that root followed
@@ -597,13 +603,19 @@ digest is retained. The canonical configured-path bytes are the exact UTF-8
 encoding of that accepted native-backslash string; JSON escaping does not
 change them.
 
-Linux opens every absolute component from a retained `/` directory FD. Windows
-opens the uppercase drive volume root explicitly and every child from its
-parent volume/directory handle. Neither platform performs one absolute child
-open after lexical validation. The complete lexical form and exact enumerated
-component spelling are proven before the candidate `configured_root_sha256`
-and `configuration_sha256` are admitted into prepared source identity or
-persistence.
+Linux opens `/` and every absolute ancestor component with retained
+`O_PATH|O_CLOEXEC|O_NOFOLLOW|O_DIRECTORY` FDs, checks pre/post stable identity,
+and compares the exact kernel-reported `/proc/self/fd` dentry spelling with the
+validated component bytes. It upgrades only the final project/configured root
+to a readable directory FD; exact enumeration starts at that allowed root and
+continues below it. This avoids requiring Landlock `READ_DIR` on unrelated
+ancestors while preserving component-wise no-follow and exact-spelling proof.
+Windows opens the uppercase drive volume root explicitly and every child from
+its parent volume/directory handle, retaining exact enumeration. Neither
+platform performs one absolute child open after lexical validation. The
+complete lexical form and platform proof are established before the candidate
+`configured_root_sha256` and `configuration_sha256` are admitted into prepared
+source identity or persistence.
 
 The Windows adapter must additionally prove from the opened volume and DOS
 device mapping that the uppercase drive denotes a local volume, not a mapped
@@ -645,23 +657,26 @@ disappears. No read operation silently refreshes or turns a later path
 disappearance into lookup failure.
 
 Refresh alone additionally proves every project/configured-root component is
-ordinally identical to handle-relative enumeration and that the complete
-volume/mount and identity rules hold. A later missing, renamed, or differently
-cased live path affects a future refresh only; it does not invalidate a
-previously persisted storage-only lookup.
+ordinally identical to its platform evidence: Linux path-only FD dentry
+spelling or Windows parent-handle enumeration. It then exact-enumerates each
+accepted root and proves the complete volume/mount and identity rules. A later
+missing, renamed, or differently cased live path affects a future refresh only;
+it does not invalidate a previously persisted storage-only lookup.
 
 The exact stored Linux project root is likewise a security input, not a
-pretrusted string. After the grammar/equality checks, it is opened from a
-retained `/` directory FD one enumerated component at a time. Every component
-must byte-match the enumerated name and open with
-`O_NOFOLLOW|O_DIRECTORY`; links and non-directories fail. The Windows project
-root is opened by the corresponding volume-root/parent-handle protocol and
-must be a non-reparse directory. The resulting project-root handle, file
-identity, and mount/volume identity are captured before any repository root is
-resolved, retained for the pass, and independently reopened from the platform
-root and compared during the second manifest pass. Its final mount/volume may
-be the repository boundary; descendants still may not cross the
-configured-root boundary. No one-shot absolute `open()` or lexical fallback is
+pretrusted string. After grammar/equality checks, each absolute component is
+opened from the retained parent O_PATH FD with no-follow/directory flags,
+pre/post identity equality, and exact kernel-reported dentry spelling. Links,
+non-directories, aliases, or namespace replacement fail. Only the proven final
+root is reopened read-only relative to its O_PATH FD and compared with that
+same identity. The Windows project root uses the corresponding volume-root /
+parent-handle protocol and must be a non-reparse directory. The resulting
+project-root handle, file identity, and mount/volume identity are captured
+before any repository root is resolved, retained for the pass, and
+independently reopened from the platform root and compared during the second
+manifest pass. Its final mount/volume may be the repository boundary;
+descendants still may not cross the configured-root boundary. No one-shot
+absolute child `open()`, `realpath`, or lexical containment fallback is
 allowed.
 
 Each configured root is opened with no-follow semantics and captured as a
@@ -678,7 +693,7 @@ requires it.
 
 | Platform | Required primitive | V2.2 behavior |
 | --- | --- | --- |
-| Linux | `os.open(..., dir_fd=...)` with `O_CLOEXEC|O_NOFOLLOW` and `O_DIRECTORY` where applicable; `fstat`; and `statx(AT_EMPTY_PATH|AT_SYMLINK_NOFOLLOW)` mount ID through bounded `ctypes` | enabled only when the startup probe proves every flag, directory-FD enumeration, stable identity, and `STATX_MNT_ID` |
+| Linux | `os.open(..., dir_fd=...)` with `O_PATH|O_CLOEXEC|O_NOFOLLOW|O_DIRECTORY` for absolute ancestors, a read-only final-root upgrade, exact `/proc/self/fd` spelling, `fstat`, directory-FD enumeration below the allowed root, and `statx(AT_EMPTY_PATH|AT_SYMLINK_NOFOLLOW)` mount ID through bounded `ctypes` | startup proves path-FD flags, root path identity, stable identity, and `STATX_MNT_ID`; the actual allowed final root proves read-only upgrade/enumeration during refresh, without reading `/` |
 | Windows | `NtCreateFile` with parent `RootDirectory`, `FILE_OPEN_REPARSE_POINT`, synchronous read-only/share flags, and directory/non-directory options; `GetFileInformationByHandleEx`/`NtQueryDirectoryFile` for reparse tag, `FileIdInfo`, link count, timestamps, and handle-relative enumeration; DOS-device and volume queries proving a local non-aliased drive | enabled only when the startup probe proves every symbol/flag/identity, rejects mapped-UNC/remote/SUBST/object-manager aliases, and keeps all child opens parent-handle-relative |
 | other or incomplete runtime | no proven equivalent for every required invariant | `UNSUPPORTED_FILESYSTEM_SECURITY` before discovery |
 
@@ -700,11 +715,13 @@ count other than one is rejected, so hard links cannot smuggle one physical
 source into multiple logical locations. Repeated stable physical identity
 anywhere in the build is an alias conflict. Every platform, regardless of
 reported filesystem mode, maintains NFC Unicode case-fold keys for every
-logical component and rejects two distinct entries that collide. Configured
-path components must byte-match the exact enumerated entry name before opening;
-a case-insensitive alias is not accepted. This universal conservative rule
-requires no writable case-sensitivity probe. Exact NFC path aliases are
-rejected on every filesystem.
+logical component and rejects two distinct entries that collide. Windows
+configured path components must byte-match the exact enumerated entry name
+before opening; Linux absolute components must byte-match exact kernel-reported
+O_PATH dentry spelling, and relative/below-root components must byte-match
+enumeration. A case-insensitive alias is not accepted. This universal
+conservative rule requires no writable case-sensitivity probe. Exact NFC path
+aliases are rejected on every filesystem.
 
 ## Deterministic discovery and read protocol
 
@@ -719,10 +736,10 @@ One refresh uses this bounded algorithm:
    implementation. Missing, unreadable, wrong-type, link/reparse, or alias
    roots fail the complete refresh, except the explicit Linux mount or Windows
    drive-volume boundary above. The opened root's own mount/volume becomes the
-   descendant boundary. Exact enumerated component spellings are validated for
-   every root; only after all roots pass are the already computed candidate
-   per-root fingerprints and complete configuration digest admitted into the
-   prepared source identity.
+   descendant boundary. Exact platform component spellings and final-root
+   readable identities are validated for every root; only after all roots pass
+   are the already computed candidate per-root fingerprints and complete
+   configuration digest admitted into the prepared source identity.
 4. Traverse breadth-first. Root depth is `0`; a child directory increments
    depth once. Sort each directory's raw entry names by normalized unsigned
    UTF-8 bytes before considering them. Names that are not strict UTF-8/NFC,
@@ -761,8 +778,13 @@ One refresh uses this bounded algorithm:
     mount IDs, sizes, and reread candidate digests. Any difference affecting
     the accepted manifest fails the whole refresh.
 10. With the callback complete, persist or verify immutable rows and the event,
-    perform precommit database integrity checks, and commit. The callback does
-    no discovery policy, parsing, or database access and returns no data.
+    reconstruct only the current bounded build (at most 32 roots, 256 entries,
+    and 8,192 permission rows) and compare its exact relationships, digests,
+    audit payload, membership, and order with the prepared build, then commit.
+    Full repository integrity, FK, and historical reachability checks remain
+    initialization/reopen readiness operations and never extend a refresh
+    write lock. The callback does no discovery policy, parsing, or database
+    access and returns no data.
 
 The counters for roots, visited directories, considered directory entries,
 candidate `SKILL.md` files, bytes, and retained contracts are global to the
@@ -770,6 +792,10 @@ whole build, not reset per root. Reaching the published maximum is valid;
 attempting to consider one more unit returns the corresponding finite limit
 failure. A directory at depth 8 may contain candidate files but any child
 directory that would require depth 9 returns `DISCOVERY_DEPTH_EXCEEDED`.
+The Linux absolute O_PATH ancestor walk is separately bounded by the validated
+4,096-byte absolute path and performs no ancestor enumeration, so it does not
+consume the below-root directory-entry counter. The final accepted root and all
+discovery beneath it retain the existing global counters exactly.
 
 Unreadable or disappearing entries, concurrent directory mutation, invalid
 metadata, security ambiguity, and any bound violation abort the build. No
@@ -1306,8 +1332,9 @@ IMMEDIATE`, invokes the exact manifest revalidator once, then:
    reservation and inserts all build-root manifest rows, including empty roots;
 8. inserts missing source bindings/observations without `REPLACE`, verifies
    every existing field, and inserts all build entries with exact ordinals; and
-9. performs root/entry counts, FK, digest, reachability, and canonical-order
-   checks before commit.
+9. reconstructs the current build through FK-backed exact joins and performs
+   bounded root/entry/permission counts, digest, membership, audit, and
+   canonical-order checks before commit.
 
 The event, build, root manifest/reservations, entries, bindings, observations,
 and snapshots commit or roll back together. The event payload is at most 2,048
@@ -1325,6 +1352,9 @@ The exact audit payload keys are
 `entry_count`, `repository_entry_count`, and `schema_version` (exactly `1`),
 serialized with the accepted canonical event JSON profile. Counts must sum;
 precommit verification joins the event type/task/payload back to the build.
+The normal persistence path does not call `PRAGMA integrity_check`,
+`PRAGMA foreign_key_check`, or scan unrelated task/event/Skill history. Those
+repository-wide checks remain part of schema-3 initialization/reopen readiness.
 
 The private storage protocol exposes only bounded contract operations:
 
@@ -1448,7 +1478,8 @@ accepted test. At minimum it proves:
   escapes, Linux project-root parent symlink/rename/reopen races, case-fold
   collisions, aliases, hard links, and duplicate physical identity;
 - Linux administrator-path cases for `/`, trailing/repeated separators,
-  empty/dot components, NFC, case, and raw enumerated-name equality; Windows
+  empty/dot components, NFC, case, O_PATH dentry-spelling equality, and a
+  Landlock-style denial of readable `/` with an allowed final root; Windows
   cases for uppercase/lowercase drives, `C:\` volume root, native/forward and
   trailing/repeated separators, empty/dot components, UNC/device/extended/NT/
   volume-GUID paths, ADS, DOS device basenames, NFC, component case, 8.3
@@ -1510,6 +1541,9 @@ changing system configuration or requiring root.
 - injected failure at every insert/event/precommit point leaves no snapshot,
   root reservation, build-root row, binding, observation, event, build, or
   entry fragment;
+- large unrelated task/event/build history does not invoke repository-wide
+  verification from persistence; traced write SQL contains neither integrity /
+  FK checks nor an unscoped historical table read;
 - explicit `ORDER BY` parity with Python keys, contiguous
   permission/root/entry ordinals, count checks, every FK/index/trigger,
   UPDATE/DELETE rejection, and raw persisted corruption detection;
@@ -1680,14 +1714,24 @@ contracts, parser/configuration, secure filesystem loader, registry service,
 eight-table `0003_skill_snapshots.sql`, storage repository, schema-3 context,
 tests, and factual documentation.
 
-The focused Skill suite runs 79 tests: 78 pass and one native Windows
-directory-link fixture is skipped with `winerror=1314`. The ten pre-existing
-test modules still pass 150/150. The complete deterministic suite runs 229
-tests: 228 pass and the same one fixture is skipped. Native Windows traversal
-and hard-link rejection pass; the platform adapter and injected mutation/
-reparse/mount paths remain covered.
-Compileall, migration identity, diff, and repository-integrity results are
-recorded in the exact-SHA handoff after the candidate commit is created.
+ChatGPT Web reviewed initial implementation candidate
+`7ad012f71e926307ab694f504fd28e3a74185fa2` and returned `changes_required`
+with no P0 and two P1 findings: trusted-mode Linux could not read/enumerate `/`,
+and refresh precommit ran repository-wide integrity/history verification. This
+linear review-fix candidate addresses only those findings and associated
+cross-host fixtures.
+
+The focused Skill suite now runs 82 tests: 81 pass and one native Windows
+directory-link fixture is skipped with `os_error=1314`. The ten pre-existing
+test modules still pass 150/150. The complete deterministic suite runs 232
+tests: 231 pass and the same one fixture is skipped. Native Windows traversal
+and hard-link rejection pass; Linux O_PATH/Landlock-style behavior and bounded
+precommit SQL tracing are covered deterministically. Authoritative real Linux
+trusted-mode execution remains required in the exact-SHA Web re-review. The
+complete result and compileall also pass on minimum-version CPython 3.11.15;
+dependencies/migrations are unchanged, the negative-capability scan passes,
+and `git fsck --full` reports only four pre-existing dangling blobs. Exact
+commit and remote-ref identities are recorded in the SHA-bound handoff.
 
 ```text
 change_origin: codex-bootstrap

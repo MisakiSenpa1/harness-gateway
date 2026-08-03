@@ -802,7 +802,13 @@ class SkillLoaderTests(unittest.TestCase):
                 return len(value)
 
         adapter._kernel32 = MultiMappingKernel()
-        with self.assertRaises(_FilesystemFailure) as raised:
+        with (
+            patch(
+                "harness_gateway.skills._windows_fs.ctypes.set_last_error",
+                create=True,
+            ),
+            self.assertRaises(_FilesystemFailure) as raised,
+        ):
             adapter._query_dos_device("C:")
         self.assertEqual(
             SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
@@ -828,13 +834,84 @@ class SkillLoaderTests(unittest.TestCase):
                 adapter.open_directory(7, "child")
         close.assert_called_once_with(42)
 
+    def test_linux_path_only_walk_upgrades_only_the_allowed_final_root(self) -> None:
+        adapter = LinuxSecureFilesystemAdapter()
+        path_flags = 0x1000
+        directory_flags = 0x2000
+        root_handles = iter((10, 11))
+        open_calls: list[tuple[str, int, int | None]] = []
+        stats = {
+            10: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=1),
+            11: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=1),
+            12: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=2),
+            13: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=3),
+            14: SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_dev=1, st_ino=3),
+        }
+
+        def fake_open(name: str, flags: int, *, dir_fd: int | None = None) -> int:
+            open_calls.append((name, flags, dir_fd))
+            if name == "/" and flags == directory_flags:
+                raise PermissionError(13, "Landlock denied READ_DIR on root")
+            if name == "/" and flags == path_flags and dir_fd is None:
+                return next(root_handles)
+            if (name, flags, dir_fd) == ("sandbox", path_flags, 11):
+                return 12
+            if (name, flags, dir_fd) == ("project", path_flags, 12):
+                return 13
+            if (name, flags, dir_fd) == (".", directory_flags, 13):
+                return 14
+            raise AssertionError(f"unexpected open: {(name, flags, dir_fd)!r}")
+
+        def fake_lstat(parent: int, name: str) -> object:
+            child = {(11, "sandbox"): 12, (12, "project"): 13}[(parent, name)]
+            return stats[child]
+
+        fd_paths = {10: "/", 12: "/sandbox", 13: "/sandbox/project"}
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(adapter, "_path_flags", return_value=path_flags),
+            patch.object(adapter, "_directory_flags", return_value=directory_flags),
+            patch.object(adapter, "_file_flags", return_value=0x3000),
+            patch.object(adapter, "_mount_id", return_value=9),
+            patch.object(adapter, "_lstat", side_effect=fake_lstat),
+            patch.object(os, "open", side_effect=fake_open) as open_call,
+            patch.object(os, "fstat", side_effect=lambda handle: stats[handle]),
+            patch.object(
+                os,
+                "readlink",
+                side_effect=lambda value: fd_paths[int(value.rsplit("/", 1)[1])],
+            ),
+            patch.object(os, "close") as close,
+        ):
+            with patch.object(os, "supports_dir_fd", {open_call}):
+                adapter.probe()
+                handle = adapter.open_absolute_directory("/sandbox/project")
+                self.assertEqual(14, handle)
+                adapter.close(handle)
+
+        self.assertNotIn(("/", directory_flags, None), open_calls)
+        self.assertEqual({10, 11, 12, 13, 14}, {call.args[0] for call in close.call_args_list})
+        with self.assertRaises(_FilesystemFailure) as alias:
+            adapter._verify_path_spelling("/Sandbox", "/sandbox")
+        self.assertEqual(SkillFailureCode.PATH_ALIAS_COLLISION, alias.exception.code)
+
+    def test_linux_directory_fd_enumeration_capability_failure_is_finite(self) -> None:
+        adapter = LinuxSecureFilesystemAdapter()
+        with patch.object(os, "scandir", side_effect=TypeError("fd unsupported")):
+            with self.assertRaises(_FilesystemFailure) as raised:
+                next(adapter.enumerate_directory(7))
+        self.assertEqual(
+            SkillFailureCode.UNSUPPORTED_FILESYSTEM_SECURITY,
+            raised.exception.code,
+        )
+
     @unittest.skipUnless(
         sys.platform == "win32" or sys.platform.startswith("linux"),
         "V2.2 has no secure adapter for this platform",
     )
     def test_native_supported_platform_no_follow_loader(self) -> None:
         platform_family = "windows" if sys.platform == "win32" else "linux"
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
             project = Path(temporary)
             source_directory = project / "skills" / "example"
             source_directory.mkdir(parents=True)
@@ -862,7 +939,7 @@ class SkillLoaderTests(unittest.TestCase):
     )
     def test_native_hard_linked_source_is_rejected(self) -> None:
         platform_family = "windows" if sys.platform == "win32" else "linux"
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
             project = Path(temporary)
             source_directory = project / "skills" / "example"
             source_directory.mkdir(parents=True)
@@ -892,7 +969,7 @@ class SkillLoaderTests(unittest.TestCase):
     )
     def test_native_directory_link_is_rejected_when_fixture_is_available(self) -> None:
         platform_family = "windows" if sys.platform == "win32" else "linux"
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
             project = Path(temporary)
             skills = project / "skills"
             target = project / "target"
@@ -902,7 +979,11 @@ class SkillLoaderTests(unittest.TestCase):
             try:
                 (skills / "linked").symlink_to(target, target_is_directory=True)
             except OSError as exc:
-                self.skipTest(f"real directory-link fixture unavailable: winerror={exc.winerror}")
+                number = getattr(exc, "winerror", None)
+                self.skipTest(
+                    "real directory-link fixture unavailable: "
+                    f"os_error={exc.errno if number is None else number}"
+                )
             configured = SkillRegistryConfiguration(
                 (
                     SkillRootConfiguration(

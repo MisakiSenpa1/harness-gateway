@@ -398,6 +398,92 @@ class SkillStorageTests(unittest.TestCase):
         finally:
             reopened.close()
 
+    def test_precommit_verification_is_scoped_to_the_current_build(self) -> None:
+        storage = self._open_storage()
+        _, prepared = self._prepared_registry()
+        try:
+            for index in range(24):
+                unrelated = self._create_operation(
+                    storage,
+                    directory=f"unrelated-workspace-{index:02d}",
+                )
+                self._persist(
+                    storage,
+                    unrelated,
+                    prepared,
+                    event_id_factory=lambda value=index: (
+                        f"{value + 100:08x}-0000-4000-8000-{value + 100:012x}"
+                    ),
+                )
+
+            operation = self._create_operation(
+                storage,
+                directory="bounded-precommit-workspace",
+            )
+            statements: list[str] = []
+            connection = storage._require_connection()
+            connection.set_trace_callback(statements.append)
+            try:
+                with patch.object(
+                    SQLiteStorage,
+                    "_verify_skill_relational_state",
+                    side_effect=AssertionError("global verifier reached write path"),
+                ) as global_verifier:
+                    build = self._persist(
+                        storage,
+                        operation,
+                        prepared,
+                        event_id_factory=lambda: (
+                            "99999999-9999-4999-8999-999999999999"
+                        ),
+                    )
+                global_verifier.assert_not_called()
+            finally:
+                connection.set_trace_callback(None)
+
+            self.assertEqual(operation.project_root, build.project_root)
+            normalized = tuple(
+                " ".join(statement.lower().split()) for statement in statements
+            )
+            trace_text = "\n".join(normalized)
+            for index in range(24):
+                self.assertNotIn(
+                    f"unrelated-workspace-{index:02d}",
+                    trace_text,
+                )
+            self.assertFalse(
+                any("pragma integrity_check" in statement for statement in normalized)
+            )
+            self.assertFalse(
+                any("pragma foreign_key_check" in statement for statement in normalized)
+            )
+            history_tables = (
+                "tasks",
+                "harness_events",
+                "skill_snapshots",
+                "skill_snapshot_permissions",
+                "skill_configured_roots",
+                "skill_source_bindings",
+                "skill_source_observations",
+                "skill_registry_builds",
+                "skill_registry_build_roots",
+                "skill_registry_build_entries",
+            )
+            history_selects = tuple(
+                statement
+                for statement in normalized
+                if statement.startswith("select ")
+                and any(
+                    f" from {table}" in statement or f" join {table}" in statement
+                    for table in history_tables
+                )
+            )
+            self.assertTrue(history_selects)
+            for statement in history_selects:
+                self.assertIn(" where ", statement)
+        finally:
+            storage.close()
+
     def test_nonempty_build_exact_lookups_and_project_isolation(self) -> None:
         storage = self._open_storage()
         operation = self._create_operation(storage)

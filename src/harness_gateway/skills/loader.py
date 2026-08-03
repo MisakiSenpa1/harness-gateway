@@ -732,6 +732,14 @@ def _open_absolute_directory(
     path: str,
     counters: _Counters,
 ) -> tuple[object, object | None]:
+    # Native Linux can prove absolute components with path-only FDs when a
+    # sandbox grants READ_DIR only at the final configured root.
+    linux_path_opener = getattr(adapter, "open_absolute_directory", None)
+    if adapter.platform_family == LINUX_PLATFORM and callable(linux_path_opener):
+        try:
+            return linux_path_opener(path), None
+        except _FilesystemFailure as failure:
+            raise _translate_filesystem_failure(failure, root=True) from failure.cause
     anchor_text, components = _split_absolute(path, adapter.platform_family)
     try:
         anchor = adapter.open_anchor(anchor_text)

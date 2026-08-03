@@ -184,10 +184,32 @@ immutable registry persistence, exact service operations, and schema-3 context.
 It adds only `0003_skill_snapshots.sql`; prior migrations remain immutable and
 no dependency is added.
 
-The complete deterministic suite runs 229 tests: 228 pass and one native
-Windows directory-link fixture is skipped because this account lacks
-link-creation privilege. Native Windows traversal and hard-link rejection pass,
-and injected adapter coverage retains the unavailable reparse/mount cases.
+ChatGPT Web reviewed initial implementation candidate
+`7ad012f71e926307ab694f504fd28e3a74185fa2` and returned `changes_required`
+with no P0 findings and two P1 findings. Its trusted-mode Linux run could not
+read/enumerate `/` before reaching native source traversal, and the refresh
+precommit path held `BEGIN IMMEDIATE` while running repository-wide integrity
+and historical-table verification.
+
+The linear review-fix candidate uses Linux O_PATH component handles with exact
+kernel dentry spelling and upgrades only the final allowed root to a readable
+directory FD. Native fixtures are workspace-contained, schema-3/service roots
+are host-native, and the isolated Windows ctypes mapping test supplies its
+missing cross-host last-error primitive. Refresh precommit now reconstructs
+only the current bounded build; repository-wide integrity, FK, reachability,
+and corruption verification remains initialization/reopen readiness behavior.
+A regression with 24 unrelated task/event/build histories traces the write SQL
+and proves no global verifier, integrity/FK pragma, or unscoped history read is
+used by normal persistence.
+
+The complete deterministic Windows suite now runs 232 tests: 231 pass and one
+native Windows directory-link fixture is skipped because this account lacks
+link-creation privilege. Native Windows traversal and hard-link rejection pass;
+deterministic adapters cover Linux Landlock-style path-only traversal and the
+unavailable reparse/mount cases. The same result and compileall pass on the
+minimum supported CPython 3.11.15 runtime; dependencies and all three migration
+files are unchanged. The local host has neither WSL nor Docker, so real
+trusted-mode Linux execution remains required in the exact-SHA Web re-review.
 
 Current candidate state is `review_status: pending-chatgpt-review`,
 `plan_review_status: accepted`,
@@ -200,6 +222,6 @@ Current candidate state is `review_status: pending-chatgpt-review`,
 
 ## Next action
 
-Push one exact V2.2 candidate commit and submit its full SHA to ChatGPT Web for
-substantive implementation review. Do not merge, begin V2.3, create an
-experiment reference, move a permanent ref, or deploy.
+Submit the exact full SHA of the linear V2.2 review-fix candidate to ChatGPT Web
+for substantive trusted-mode Linux and bounded-write re-review. Do not merge,
+begin V2.3, create an experiment reference, move a permanent ref, or deploy.

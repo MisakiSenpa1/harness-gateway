@@ -59,7 +59,7 @@ TASK_ID = "11111111-1111-4111-8111-111111111111"
 EVENT_ID = "22222222-2222-4222-8222-222222222222"
 TIMESTAMP = "2026-08-04T00:00:00.000000Z"
 CONFIGURATION_SHA256 = "a" * 64
-PROJECT_ROOT = "C:\\workspace"
+PROJECT_ROOT = "C:\\workspace" if sys.platform == "win32" else "/workspace"
 
 
 def make_entry(index: int, body_size: int = 16) -> SkillRegistryEntry:

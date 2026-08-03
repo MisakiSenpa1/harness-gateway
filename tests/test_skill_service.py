@@ -48,7 +48,13 @@ from harness_gateway.skills.loader import (
 TASK_ID = "11111111-1111-4111-8111-111111111111"
 EVENT_ID = "22222222-2222-4222-8222-222222222222"
 TIMESTAMP = "2026-08-04T00:00:00.000000Z"
-PROJECT_ROOT = "C:\\workspace"
+PLATFORM_FAMILY = "windows" if sys.platform == "win32" else "linux"
+PROJECT_ROOT = "C:\\workspace" if PLATFORM_FAMILY == "windows" else "/workspace"
+OTHER_PROJECT_ROOT = (
+    "C:\\other-workspace"
+    if PLATFORM_FAMILY == "windows"
+    else "/other-workspace"
+)
 
 
 def make_descriptor(name: str, path: str) -> SkillDescriptor:
@@ -191,15 +197,15 @@ class SkillRegistryServiceTests(unittest.TestCase):
                     "repo-skills",
                     SkillScope.REPOSITORY,
                     "skills",
-                    platform_family="windows",
+                    platform_family=PLATFORM_FAMILY,
                 ),
             )
         )
         identity = FilesystemIdentity(
-            "windows", "volume", "project", "directory", 1, 0, 0, 0
+            PLATFORM_FAMILY, "volume", "project", "directory", 1, 0, 0, 0
         )
         root_identity = FilesystemIdentity(
-            "windows", "volume", "root", "directory", 1, 0, 0, 0
+            PLATFORM_FAMILY, "volume", "root", "directory", 1, 0, 0, 0
         )
         source_b = PreparedSkillSource(
             "repo-skills",
@@ -301,7 +307,7 @@ class SkillRegistryServiceTests(unittest.TestCase):
     def test_refresh_rejects_task_project_mismatch_before_loading(self) -> None:
         mismatched = SkillOperationContext(
             TASK_ID,
-            "C:\\other-workspace",
+            OTHER_PROJECT_ROOT,
             "tester",
             "trace",
         )
