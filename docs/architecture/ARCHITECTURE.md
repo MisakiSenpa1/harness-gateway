@@ -31,6 +31,9 @@ represent the current accepted runtime: V1.0 has no MCP server or client, and
 accepted V2.0 adds deterministic task/event context assembly. The accepted
 V2.1 Memory Service is now part of the accepted runtime at
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
+The separately authorized V2.2 Skill Registry implementation is an unmerged
+candidate on `task/v2-skill-registry`; it is not yet part of the accepted
+runtime.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -77,7 +80,11 @@ at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`; `main`, `stable`, and
 branch was deleted. The accepted runtime uses schema version `2`, immutable
 `0001_core.sql`, additive `0002_memory.sql`, and a 150-test deterministic
 offline suite. It is not deployed and no experiment reference was created.
-V2.2 Skills and V2.3 recovery remain unauthorized.
+ChatGPT accepted the V2.2 plan at
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1`; the user then authorized V2.2-only
+implementation from exact closeout base
+`985b3e0f51d679f3de00734f15037f8f14a6cb5b`. That candidate remains pending
+review, unmerged, and undeployed. V2.3 recovery remains unauthorized.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -108,6 +115,10 @@ provenance, revision, record, request/result, exact-reference, selection, and
 memory-context snapshot contracts. It keeps
 `CONTEXT_PACKET_SCHEMA_VERSION = 1` for the accepted schema-1 waist and adds a
 separate explicit schema-2 memory path.
+
+The V2.2 candidate additively defines inert Skill descriptors, observations,
+registry builds and exact requests/results, plus a separately named schema-3
+skill-context path. It does not redirect schema-1 or schema-2 callers.
 
 Future target contracts may still include:
 
@@ -156,6 +167,12 @@ supported- and latest-version constants, a separately named memory factory, and
 `build_context_with_memory(...)`; no accepted schema-1 constant, canonical
 byte, digest, or API silently advances to schema 2.
 
+The V2.2 candidate similarly adds
+`SKILL_CONTEXT_PACKET_SCHEMA_VERSION = 3`,
+`ContextPacket.create_skill_context(...)`, and
+`build_context_with_skills(...)`. It reads exact persisted build membership in
+one SQLite snapshot and fits event/memory/skill prefixes lexicographically.
+
 ### `core/extensions.py`
 
 No extension implementation exists in accepted V1.0. Any future internal
@@ -200,15 +217,15 @@ fallback, or schema/migration rewrite.
 
 ### `skills/`
 
-No Skill Registry exists in accepted V1.0. A future implementation may load
-validated local or administrator-installed `SKILL.md` resources with
-provenance, versions, scopes, and permission declarations. Network download and
-automatic installation remain disabled.
+No Skill Registry exists in accepted V1.0 or the accepted permanent-ref
+runtime. The V2.2 candidate loads only explicitly configured repository or
+administrator `SKILL.md` roots through bounded, platform-proven no-follow
+filesystem capabilities. It validates restricted metadata and content and
+creates immutable snapshots, observations, and exact registry builds.
 
-The proposed V2.2 slice would limit discovery to explicitly configured roots,
-validate bounded metadata and content, and create immutable snapshots for
-audit/recovery. Loading would not grant permissions, import Python, or execute
-skill content.
+Loading remains inert: it grants no permission, imports or executes no skill,
+performs no network download/installation, and has no watcher or implicit
+refresh.
 
 ### `core/recovery.py`
 
@@ -244,6 +261,10 @@ that returns the task, task-specific event count/watermark, and the first 1,001
 ordered task events as an immutable storage-facing contract. No raw SQLite
 connection escapes storage. Accepted V2.1 adds the reviewed additive
 `0002_memory.sql` without modifying `0001_core.sql`.
+
+The V2.2 candidate adds only `0003_skill_snapshots.sql`, with eight immutable
+Skill tables and exact readiness/reachability verification. Existing
+migrations remain byte-identical, and the candidate schema is version `3`.
 
 The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
@@ -293,9 +314,11 @@ The V2 plan and V2.0 implementation have been reviewed and accepted. ChatGPT
 accepted the V2.1 plan at substantive candidate
 `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4` and the V2.1-only implementation at
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. Permanent refs carry that accepted
-runtime. It remains undeployed and has no experiment reference. V2.2 and V2.3
-remain unauthorized. The accepted baseline adds no MCP transport, Coding Tools
-MCP client, Tool Broker, delegation, model call, or production deployment.
+runtime. It remains undeployed and has no experiment reference. The V2.2-only
+candidate is authorized but pending implementation review; V2.3 remains
+unauthorized. Neither the accepted baseline nor the candidate adds MCP
+transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
+production deployment.
 
 ### V3 (planned)
 

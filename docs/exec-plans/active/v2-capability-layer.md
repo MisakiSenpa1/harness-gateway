@@ -6,7 +6,7 @@ Change origin: `codex-bootstrap`
 
 Review status: `accepted`
 
-Implementation authorized: `v2.1-only`
+Implementation authorized: `v2.2-only`
 
 V2.0 implementation status: `accepted` at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
 
@@ -22,7 +22,17 @@ V2.1 merge status: `merged`
 
 V2.1 implementation scope: `v2.1-only`
 
-V2.2 and V2.3 implementation authorized: `false`
+V2.2 plan review status: `accepted`
+
+V2.2 accepted substantive candidate: `0f751bbdd972a9921f2d41485be7e0ce3325eba1`
+
+V2.2 implementation review status: `pending-chatgpt-review`
+
+V2.2 implementation branch: `task/v2-skill-registry`
+
+V2.2 implementation base: `985b3e0f51d679f3de00734f15037f8f14a6cb5b`
+
+V2.3 implementation authorized: `false`
 
 Experiment eligible: `false`
 
@@ -52,6 +62,10 @@ ChatGPT accepted the substantive V2.1 plan at
 V2.1-only implementation. The historical `task/v2-memory-service` branch was
 accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` and deleted after the
 accepted fast-forward. No experiment reference or deployment was created.
+ChatGPT later accepted the substantive V2.2 plan at
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1`; the user separately authorized
+V2.2-only implementation. Its task-branch candidate remains pending review and
+has not moved a permanent ref.
 
 ## Required reading
 
@@ -87,8 +101,9 @@ All V2 slices preserve these decisions:
 The user explicitly authorized V2.0 after ChatGPT accepted this plan and froze
 the V2.0 contract/storage checkpoint. ChatGPT subsequently accepted V2.0. The
 user later authorized V2.1-only implementation after ChatGPT accepted its
-design. V2.2 and V2.3 may not begin until ChatGPT has reviewed the relevant
-design and the user has explicitly authorized that later slice.
+design. Those conditions are now satisfied for V2.2 only. V2.3 may not begin
+until ChatGPT has reviewed its design and the user has explicitly authorized
+that later slice.
 
 ## Slice and branch discipline
 
@@ -98,13 +113,14 @@ The historical V2.0 branch record and future planning labels are:
 | --- | --- | --- |
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
 | V2.1 | historical `task/v2-memory-service`, deleted after accepted fast-forward | accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` |
-| V2.2 | `task/v2-skill-registry` | accepted V2.1 baseline |
+| V2.2 | active candidate `task/v2-skill-registry` | exact accepted plan closeout `985b3e0f51d679f3de00734f15037f8f14a6cb5b` |
 | V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
 
-V2.2 and V2.3 branch names remain future planning labels. The deleted V2.0 name
-is a historical record only. Desktop Codex works only in the authorized task
-branch and its worktree. It never updates a permanent ref, changes worktree
-topology, merges, or force-pushes.
+The V2.3 branch name remains a future planning label. The deleted V2.0 and V2.1
+names are historical records only; V2.2 is the current authorized candidate.
+Desktop Codex works only in the authorized task branch and its worktree. It
+never updates a permanent ref, changes worktree topology, merges, or
+force-pushes.
 
 ## Module boundaries
 
@@ -748,7 +764,8 @@ from exact base `176fb0df34d743370b39af41bca9e4bed99c4b19`. The implementation
 was accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`, fast-forwarded into
 the permanent refs, and the historical branch was deleted. It remains
 undeployed and was not frozen as an experiment. No dependency was added.
-V2.2 and V2.3 remain unauthorized.
+The V2.2 plan was subsequently accepted and V2.2-only implementation was
+separately authorized. V2.3 remains unauthorized.
 
 ```text
 change_origin: codex-bootstrap
@@ -760,4 +777,27 @@ accepted_implementation_commit: 3684f5176fa48fed7bc3a4b91db6f1e6cd120887
 merge_status: merged
 implementation_scope: v2.1-only
 experiment_eligible: false
+```
+
+## V2.2 implementation-candidate state
+
+The documentation-only V2.2 Skill Registry plan was accepted by ChatGPT at
+substantive candidate `0f751bbdd972a9921f2d41485be7e0ce3325eba1` and closed
+out at `985b3e0f51d679f3de00734f15037f8f14a6cb5b`. The user separately
+authorized V2.2-only implementation on `task/v2-skill-registry` from that exact
+closeout. The candidate adds only the frozen Skill Registry and schema-3
+context slice; it remains unmerged, undeployed, and pending review.
+
+```text
+change_origin: codex-bootstrap
+plan_review_status: accepted
+accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
+implementation_authorized: v2.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v2.2-only
+experiment_eligible: false
+deployed: false
+v2_3_authorized: false
 ```

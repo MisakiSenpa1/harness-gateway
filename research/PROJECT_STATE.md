@@ -1,6 +1,6 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-03
+Last updated: 2026-08-04
 
 ## Mission
 
@@ -138,8 +138,9 @@ This V2.1 implementation was reviewed and accepted at
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. Permanent refs were fast-forwarded
 to the accepted V2.1 baseline; no deployment or experiment reference was
 created. V2.2 documentation-only planning was accepted at
-`0f751bbdd972a9921f2d41485be7e0ce3325eba1`; V2.2 runtime implementation and
-all V2.3 work remain unauthorized. Accepted V2.1 state is
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1`; the user subsequently authorized
+V2.2-only implementation. Its task-branch candidate remains pending review,
+while all V2.3 work remains unauthorized. Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -148,13 +149,14 @@ all V2.3 work remain unauthorized. Accepted V2.1 state is
 `merge_status: merged`,
 `implementation_scope: v2.1-only`, and `experiment_eligible: false`.
 
-## Accepted V2.2 Skill Registry plan
+## Accepted V2.2 Skill Registry plan and implementation candidate
 
 ChatGPT Web accepted the documentation-only V2.2 Skill Registry plan at
 substantive candidate `0f751bbdd972a9921f2d41485be7e0ce3325eba1` on
 `task/v2-skill-registry-plan`, descended from exact accepted closeout base
 `939c689cd71e072ff6e11e7a39582c1d511b4c51`. Plan acceptance does not authorize
-implementation.
+implementation by itself; the later user authorization applies only to the
+current V2.2 candidate.
 
 The accepted plan freezes configured repository/administrator roots, bounded
 deterministic discovery, a restricted metadata grammar, strict SemVer, finite
@@ -165,25 +167,39 @@ gated and fail closed: supported Linux and Windows paths require component-wise
 handle-relative/no-follow traversal, stable identity plus mount/volume checks,
 and two complete bounded manifest passes with no string-path fallback.
 
-The planned additive schema-3 storage has eight immutable tables, including a
+The candidate additive schema-3 storage has eight immutable tables, including a
 global configured-root reservation and a complete ordered build-root manifest
-so empty roots remain part of configuration identity. Planned context schema 3
+so empty roots remain part of configuration identity. Candidate context schema 3
 uses separately named skill-aware factory/service operations, exact immutable
 build membership, source-observation provenance, task/event/memory/skill
 priority, and lexicographically maximal bounded prefix fitting. Accepted
 schema-1 and schema-2 APIs, bytes, digests, migrations, and behavior remain
 unchanged.
 
-No V2.2 runtime, `0003_skill_snapshots.sql`, tests, dependency, service,
-deployment, experiment reference, or V2.3 work is present. Current planning
-state is `review_status: accepted`, `plan_review_status: accepted`,
+The authorized implementation candidate is isolated on
+`task/v2-skill-registry` from exact base
+`985b3e0f51d679f3de00734f15037f8f14a6cb5b`. It implements the frozen inert
+Skill contracts/parser, configured-root policy, Linux/Windows secure traversal,
+immutable registry persistence, exact service operations, and schema-3 context.
+It adds only `0003_skill_snapshots.sql`; prior migrations remain immutable and
+no dependency is added.
+
+The complete deterministic suite runs 229 tests: 228 pass and one native
+Windows directory-link fixture is skipped because this account lacks
+link-creation privilege. Native Windows traversal and hard-link rejection pass,
+and injected adapter coverage retains the unavailable reparse/mount cases.
+
+Current candidate state is `review_status: pending-chatgpt-review`,
+`plan_review_status: accepted`,
 `accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1`,
-`implementation_authorized: false`, `implementation_present: false`,
+`implementation_authorized: v2.2-only`, `implementation_present: true`,
 `implementation_review_status: pending-chatgpt-review`,
-`implementation_scope: planning-only`, `experiment_eligible: false`,
-`deployed: false`, and `v2_3_authorized: false`.
+`merge_status: unmerged`, `implementation_scope: v2.2-only`,
+`experiment_eligible: false`, `deployed: false`, and
+`v2_3_authorized: false`.
 
 ## Next action
 
-Await separate user authorization for V2.2-only implementation. Do not begin
-V2.3, create an experiment reference, move a permanent ref, or deploy.
+Push one exact V2.2 candidate commit and submit its full SHA to ChatGPT Web for
+substantive implementation review. Do not merge, begin V2.3, create an
+experiment reference, move a permanent ref, or deploy.

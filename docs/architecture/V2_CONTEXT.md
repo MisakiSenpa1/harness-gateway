@@ -24,7 +24,9 @@ The accepted V2.1 Memory Service implementation is at
 accepted fast-forward. The current runtime uses schema version `2`, immutable
 `0001_core.sql`, additive `0002_memory.sql`, and a 150-test deterministic
 offline suite. It is not deployed or frozen as an experiment. V2.2 Skills and
-V2.3 recovery remain unimplemented and unauthorized.
+V2.3 recovery were not part of that accepted checkpoint. The separately
+authorized V2.2 implementation is now an unmerged candidate on
+`task/v2-skill-registry`; V2.3 remains unauthorized.
 
 ## Scope
 
@@ -129,6 +131,10 @@ later or "latest" packet schema. Existing `ContextPacket.create(...)` and
 accepted canonical bytes and digests. Accepted V2.1 uses separate explicit
 schema-2 constants and separately named factory/service operations; it does not
 dispatch these existing APIs to schema 2.
+The V2.2 candidate follows the same additive rule for schema 3 through
+`ContextPacket.create_skill_context(...)` and
+`ContextService.build_context_with_skills(...)`; schema-1 and schema-2 APIs and
+canonical bytes remain unchanged.
 
 | Field | Rule |
 | --- | --- |
@@ -357,12 +363,17 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
   byte-identical `0001_core.sql` and additive `0002_memory.sql`.
 - Accepted schema-2 memory context uses separately named constants, factory,
   parser, and `build_context_with_memory(...)` service operation.
+- The V2.2 candidate uses schema version `3`, adds only
+  `0003_skill_snapshots.sql`, and exposes schema-3 context only through the
+  separately named skill factory/parser/service path.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.
 - The focused V2.0 suite contains 49 tests; the accepted complete suite contains
   68 deterministic offline tests at the V2.0 checkpoint. The current accepted
-  V2.1 complete suite contains 150 deterministic offline tests.
+  V2.1 complete suite contains 150 deterministic offline tests. The V2.2
+  candidate suite runs 229 tests: 228 pass and one privilege-dependent native
+  Windows directory-link fixture is skipped.
 
 Run from the repository root:
 

@@ -1250,7 +1250,7 @@ class ContextServiceTests(unittest.TestCase):
         reopened = SQLiteStorage(self.database_path)
         reopened.initialize()
         try:
-            self.assertEqual(2, reopened.schema_version())
+            self.assertEqual(3, reopened.schema_version())
             second = ContextService(reopened).build_context(task.task_id).canonical_json
         finally:
             reopened.close()
@@ -1614,17 +1614,24 @@ class ContextServiceTests(unittest.TestCase):
             with self.assertRaises(ContextPacketTooLargeError):
                 self.context.build_context(task.task_id)
 
-    def test_schema1_packet_compatibility_with_schema2_storage(self) -> None:
+    def test_schema1_packet_compatibility_with_schema3_storage(self) -> None:
         task = self.create_task()
         self.context.build_context(task.task_id)
-        self.assertEqual(2, self.storage.schema_version())
+        self.assertEqual(3, self.storage.schema_version())
         migration_files = sorted(
             path.name
             for path in (
                 SRC / "harness_gateway" / "storage" / "migrations"
             ).glob("*.sql")
         )
-        self.assertEqual(["0001_core.sql", "0002_memory.sql"], migration_files)
+        self.assertEqual(
+            [
+                "0001_core.sql",
+                "0002_memory.sql",
+                "0003_skill_snapshots.sql",
+            ],
+            migration_files,
+        )
 
 
 if __name__ == "__main__":

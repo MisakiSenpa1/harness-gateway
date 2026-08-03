@@ -112,7 +112,9 @@ focused Memory suite passed 82/82 and the complete offline suite passed
 `main`, `stable`, and `bootstrap/codex` were fast-forwarded to the accepted
 implementation commit. The merged historical `task/v2-memory-service` branch
 was deleted. No production deployment or experiment reference was created.
-V2.2 Skills and V2.3 recovery remain unauthorized. Accepted state is
+The V2.2 plan is accepted and its separately authorized implementation
+candidate is pending review; V2.3 recovery remains unauthorized. Accepted
+V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -126,6 +128,29 @@ Tool Broker, production deployment, code/symbol indexing,
 embeddings/vector search, automatic context compression, delegation,
 additional model calls, Pi/Hermes Agent loops, network skill installation, or
 arbitrary plugin execution.
+
+## V2.2 Skill Registry implementation candidate
+
+ChatGPT Web accepted the substantive V2.2 plan at
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1`. The user separately authorized
+V2.2-only implementation from exact plan-closeout base
+`985b3e0f51d679f3de00734f15037f8f14a6cb5b`.
+
+The candidate on `task/v2-skill-registry` adds inert Skill contracts and a
+restricted `SKILL.md` parser, explicit configured roots, capability-gated
+Linux/Windows handle-relative discovery, immutable snapshots/observations/
+registry builds, additive `0003_skill_snapshots.sql`, exact registry reads,
+and separately named schema-3 skill context. It adds no dependency, execution,
+network installation, MCP transport, model/Agent loop, delegation, V2.3,
+experiment, deployment, or permanent-ref change.
+
+The candidate schema version is `3`; `0001_core.sql` and `0002_memory.sql`
+remain immutable. The complete offline suite runs 229 tests: 228 pass and one
+native Windows directory-link fixture is skipped because this account lacks
+link-creation privilege. Native Windows traversal and hard-link rejection pass.
+The candidate remains unmerged with
+`implementation_review_status: pending-chatgpt-review`,
+`implementation_authorized: v2.2-only`, and `experiment_eligible: false`.
 
 ## Planned module boundary
 

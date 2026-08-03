@@ -73,7 +73,11 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - Database schema version `2` and both immutable migrations, `0001_core.sql`
   and `0002_memory.sql`, are now the accepted baseline.
 - No experiment reference was created and no production deployment occurred.
-- V2.2 Skills and V2.3 recovery remain unauthorized.
+- The V2.2 Skill Registry plan was accepted at
+  `0f751bbdd972a9921f2d41485be7e0ce3325eba1`. The user separately authorized
+  V2.2-only implementation; its candidate remains isolated on
+  `task/v2-skill-registry` pending ChatGPT review.
+- V2.3 recovery remains unauthorized.
 - Accepted V2.1 facts are `plan_review_status: accepted`,
   `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
   `implementation_authorized: v2.1-only`,
@@ -81,6 +85,30 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `accepted_implementation_commit: 3684f5176fa48fed7bc3a4b91db6f1e6cd120887`,
   `merge_status: merged`, `implementation_scope: v2.1-only`, and
   `experiment_eligible: false`.
+
+## V2.2 implementation candidate
+
+- Exact implementation base:
+  `985b3e0f51d679f3de00734f15037f8f14a6cb5b`.
+- Candidate branch: `task/v2-skill-registry`; it is not merged, deployed, or
+  frozen as an experiment.
+- The candidate adds strict inert Skill contracts and parsing, configured-root
+  validation, capability-gated Linux/Windows no-follow traversal, immutable
+  registry builds, additive `0003_skill_snapshots.sql`, and explicit schema-3
+  skill context while preserving schema-1/schema-2 APIs and bytes.
+- Candidate database schema version is `3`; `0001_core.sql` and
+  `0002_memory.sql` remain immutable.
+- The complete deterministic suite runs 229 tests: 228 pass and one native
+  Windows directory-link fixture is skipped because the current account lacks
+  link-creation privilege. Native Windows traversal and hard-link rejection
+  pass; injected reparse/mount failures remain covered.
+- Candidate facts are `plan_review_status: accepted`,
+  `accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1`,
+  `implementation_authorized: v2.2-only`, `implementation_present: true`,
+  `implementation_review_status: pending-chatgpt-review`,
+  `merge_status: unmerged`, `implementation_scope: v2.2-only`,
+  `experiment_eligible: false`, `deployed: false`, and
+  `v2_3_authorized: false`.
 
 ## Non-negotiable boundaries
 

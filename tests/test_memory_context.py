@@ -20,6 +20,7 @@ from harness_gateway.core.contracts import (
     CONTEXT_PACKET_SCHEMA_VERSION,
     LATEST_CONTEXT_PACKET_SCHEMA_VERSION,
     MEMORY_CONTEXT_PACKET_SCHEMA_VERSION,
+    SKILL_CONTEXT_PACKET_SCHEMA_VERSION,
     SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS,
     ContextContentType,
     ContextItem,
@@ -300,8 +301,9 @@ class MemoryContextContractTests(unittest.TestCase):
 
         self.assertEqual(1, CONTEXT_PACKET_SCHEMA_VERSION)
         self.assertEqual(2, MEMORY_CONTEXT_PACKET_SCHEMA_VERSION)
-        self.assertEqual((1, 2), SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS)
-        self.assertEqual(2, LATEST_CONTEXT_PACKET_SCHEMA_VERSION)
+        self.assertEqual(3, SKILL_CONTEXT_PACKET_SCHEMA_VERSION)
+        self.assertEqual((1, 2, 3), SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS)
+        self.assertEqual(3, LATEST_CONTEXT_PACKET_SCHEMA_VERSION)
         self.assertEqual(1, schema1.packet_schema_version)
         self.assertEqual(2, schema2.packet_schema_version)
         self.assertEqual(schema1, parse_context_packet(schema1.canonical_json))

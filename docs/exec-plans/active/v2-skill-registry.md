@@ -1,22 +1,26 @@
 # Codex Plan: V2.2 Skill Registry
 
-Status: accepted
+Status: implementation candidate
 
 Change origin: `codex-bootstrap`
 
 Plan review status: `accepted`
 
-Implementation authorized: `false`
+Implementation authorized: `v2.2-only`
 
-Implementation present: `false`
+Implementation present: `true`
 
 Implementation review status: `pending-chatgpt-review`
 
-Implementation scope: `planning-only`
+Implementation scope: `v2.2-only`
 
 Experiment eligible: `false`
 
 Planning branch: `task/v2-skill-registry-plan`
+
+Implementation branch: `task/v2-skill-registry`
+
+Required implementation base: `985b3e0f51d679f3de00734f15037f8f14a6cb5b`
 
 Required planning base: `939c689cd71e072ff6e11e7a39582c1d511b4c51`
 
@@ -27,16 +31,17 @@ Accepted V2.1 implementation: `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`
 ## Purpose and authorization boundary
 
 Define and freeze the implementation design for the deterministic V2.2 Skill
-Registry on top of the accepted and closed-out V2.1 baseline. This document,
-the factual planning entries in `research/DEVLOG.md`, and the factual current
-state in `research/PROJECT_STATE.md` are the only deliverables of this task.
+Registry on top of the accepted and closed-out V2.1 baseline. This document was
+the authority for the documentation-only planning branch; the user
+subsequently authorized V2.2-only implementation on
+`task/v2-skill-registry`.
 
 ChatGPT Web accepted the substantive plan at
 `0f751bbdd972a9921f2d41485be7e0ce3325eba1`; this closeout changes only review-
-state documentation. It does not authorize runtime code,
-`0003_skill_snapshots.sql`, tests, dependencies, deployment, an experiment
-reference, or V2.3. Separate user authorization is required before V2.2
-implementation begins.
+state documentation. The separate user authorization now permits only the
+runtime code, `0003_skill_snapshots.sql`, deterministic tests, and factual
+documentation frozen here. It does not authorize deployment, an experiment
+reference, a permanent-ref merge, or V2.3.
 
 The accepted plan preserves the exact accepted schema-1 and schema-2 context
 APIs. In particular, the accepted V2.1 factory is
@@ -81,11 +86,12 @@ Before editing this plan or implementing a later accepted candidate, read:
 12. Skill permission declarations are metadata only and grant nothing.
 13. Loading means validated bounded reading and immutable snapshotting only.
     It never means installing, importing, executing, or following instructions.
-14. Planning acceptance does not authorize implementation or deployment.
+14. Planning acceptance alone did not authorize implementation. The separate
+    V2.2-only authorization still does not authorize deployment.
 
 ## V2.2 scope
 
-V2.2 plans only:
+V2.2 implements only:
 
 - operator-configured repository and administrator skill roots;
 - bounded deterministic discovery of exact `SKILL.md` filenames;
@@ -959,7 +965,7 @@ higher-priority byte omission into an item omission. If mandatory task plus
 required omission metadata cannot fit, packet construction raises the accepted
 packet-too-large error instead of changing a reason.
 
-The future implementation must use an exact canonical-size oracle with
+The candidate uses an exact canonical-size oracle with
 pre-serialized item prefix sums and one pre-serialized omission value for every
 possible included count and reason. Canonical array separators and
 present/absent omission transitions are included through a finite 16-state
@@ -1001,7 +1007,7 @@ packet cannot repeat a content snapshot under another provenance.
 
 ## Planned storage schema and migration
 
-A later separately authorized implementation adds exactly the contiguous
+The authorized candidate adds exactly the contiguous
 `0003_skill_snapshots.sql` migration and advances a fresh or schema-2 database
 to schema version 3. It does not edit `0001_core.sql` or `0002_memory.sql`.
 Migration discovery, normalized-LF SHA-256 checksum identity, transactional
@@ -1393,10 +1399,10 @@ unknown database failures become the accepted stable storage error.
 - There is no background watcher, automatic refresh, implicit current build,
   source fallback, recovery mutation, retention deletion, or deployment work.
 
-## Future deterministic test matrix
+## Deterministic candidate test matrix
 
-This planning task creates no tests. A separately authorized implementation
-must add focused modules for contracts, parser/SemVer, secure discovery,
+The implementation candidate adds focused modules for contracts,
+parser/SemVer, secure discovery,
 registry/storage, schema-3 context, and migration, while preserving every
 accepted test. At minimum it proves:
 
@@ -1541,11 +1547,11 @@ offline suite, compileall, diff review, and supported-platform conformance. A
 source regression is never hidden as an environment limitation; unsupported
 filesystem capability is reported separately and remains fail closed.
 
-## Separately authorized implementation checkpoints
+## Implementation checkpoints
 
-Planning acceptance alone stops before this section is executed. After a
-separate V2.2-only user authorization, Desktop Codex creates the authorized
-implementation branch from the exact accepted planning/base commit and uses
+Planning acceptance alone stopped before this section. After the separate
+V2.2-only user authorization, Desktop Codex created the authorized
+implementation branch from the exact accepted planning/base commit and used
 these reviewable checkpoints:
 
 1. **Contracts and pure parser** - finite values/failures/limits, strict
@@ -1662,10 +1668,47 @@ migration_impact: none
 production_impact: none
 ```
 
-`implementation_review_status: pending-chatgpt-review` is the repository's
-required task-handoff audit default. Together with
-`implementation_present: false` and `implementation_authorized: false`, it
-does not assert that an implementation candidate exists. The planning commit
-is the shared source of truth for Desktop Codex and ChatGPT Web. ChatGPT has
-accepted the plan; work remains stopped until the user separately authorizes
-V2.2 implementation.
+The block above is the historical planning closeout. ChatGPT accepted the plan,
+and the user subsequently supplied the separate V2.2-only implementation
+authorization.
+
+## Implementation-candidate handoff
+
+The authorized candidate is isolated on `task/v2-skill-registry` from exact
+base `985b3e0f51d679f3de00734f15037f8f14a6cb5b`. It adds only the frozen V2.2
+contracts, parser/configuration, secure filesystem loader, registry service,
+eight-table `0003_skill_snapshots.sql`, storage repository, schema-3 context,
+tests, and factual documentation.
+
+The focused Skill suite runs 79 tests: 78 pass and one native Windows
+directory-link fixture is skipped with `winerror=1314`. The ten pre-existing
+test modules still pass 150/150. The complete deterministic suite runs 229
+tests: 228 pass and the same one fixture is skipped. Native Windows traversal
+and hard-link rejection pass; the platform adapter and injected mutation/
+reparse/mount paths remain covered.
+Compileall, migration identity, diff, and repository-integrity results are
+recorded in the exact-SHA handoff after the candidate commit is created.
+
+```text
+change_origin: codex-bootstrap
+required_base: 985b3e0f51d679f3de00734f15037f8f14a6cb5b
+branch: task/v2-skill-registry
+plan_review_status: accepted
+accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
+implementation_authorized: v2.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v2.2-only
+experiment_eligible: false
+deployed: false
+v2_3_authorized: false
+runtime_impact: candidate-only
+storage_impact: additive-schema-3-candidate
+security_impact: capability-gated-read-only-skill-sources
+dependency_impact: none
+migration_impact: additive-0003-only
+production_impact: none
+```
+
+No merge, deployment, experiment, or V2.3 work follows from this handoff.

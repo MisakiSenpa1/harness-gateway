@@ -7,7 +7,7 @@ import json
 import os
 import re
 import unicodedata
-from dataclasses import InitVar, dataclass
+from dataclasses import InitVar, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -22,8 +22,9 @@ JsonObject: TypeAlias = dict[str, JsonValue]
 EVENT_SCHEMA_VERSION = 1
 CONTEXT_PACKET_SCHEMA_VERSION = 1
 MEMORY_CONTEXT_PACKET_SCHEMA_VERSION = 2
-SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS = (1, 2)
-LATEST_CONTEXT_PACKET_SCHEMA_VERSION = 2
+SKILL_CONTEXT_PACKET_SCHEMA_VERSION = 3
+SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS = (1, 2, 3)
+LATEST_CONTEXT_PACKET_SCHEMA_VERSION = 3
 
 INITIAL_MEMORY_REVISION_VERSION = 1
 
@@ -53,6 +54,27 @@ MAX_CONTEXT_EVENT_CANDIDATES = 1000
 MAX_CONTEXT_OMISSIONS = 4
 MAX_CONTEXT_SOURCE_ID_BYTES = 512
 MAX_CONTEXT_LOCATOR_BYTES = 4096
+
+SKILL_METADATA_SCHEMA_VERSION = 1
+MAX_SKILL_CONFIGURED_ROOTS = 32
+MAX_SKILL_DIRECTORIES = 1_024
+MAX_SKILL_DIRECTORY_ENTRIES = 4_096
+MAX_SKILL_FILES = 256
+MAX_SKILL_DISCOVERY_DEPTH = 8
+MAX_SKILL_SOURCE_BYTES = 65_536
+MAX_SKILL_FRONT_MATTER_BYTES = 8_192
+MAX_SKILL_ROOT_ID_BYTES = 128
+MAX_SKILL_NAME_BYTES = 128
+MAX_SKILL_VERSION_BYTES = 64
+MAX_SKILL_DESCRIPTION_BYTES = 2_048
+MAX_SKILL_PERMISSION_DECLARATIONS = 32
+MAX_SKILL_PERMISSION_BYTES = 128
+MAX_SKILL_SOURCE_RELATIVE_PATH_BYTES = 4_096
+MAX_EXACT_SKILL_SELECTIONS = 256
+MAX_SKILL_REGISTRY_ENTRIES = 256
+MAX_SKILL_AUDIT_PAYLOAD_BYTES = 2_048
+MAX_SKILL_ERROR_MESSAGE_BYTES = 2_048
+MAX_SKILL_DIAGNOSTIC_LOCATOR_BYTES = 512
 
 _LOWERCASE_SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
@@ -165,6 +187,76 @@ class MemoryCorruptionFailure(str, Enum):
     DIGEST_MISMATCH = "digest_mismatch"
 
 
+class SkillScope(str, Enum):
+    """Finite visibility scopes for inert skill snapshots."""
+
+    REPOSITORY = "repository"
+    ADMINISTRATOR = "administrator"
+
+
+class SkillPermission(str, Enum):
+    """Canonical declaration allowlist; values grant no authority."""
+
+    WORKSPACE_READ = "workspace.read"
+    WORKSPACE_WRITE = "workspace.write"
+    COMMAND_EXECUTE = "command.execute"
+    GIT_READ = "git.read"
+    GIT_WRITE = "git.write"
+    NETWORK_ACCESS = "network.access"
+
+
+class SkillFailureCode(str, Enum):
+    """Finite public failure codes for V2.2 registry operations."""
+
+    INVALID_CONTRACT = "invalid_contract"
+    ROOT_NOT_CONFIGURED = "root_not_configured"
+    INVALID_ROOT_CONFIGURATION = "invalid_root_configuration"
+    ROOT_ID_REUSED = "root_id_reused"
+    INVALID_SCOPE = "invalid_scope"
+    INVALID_EXACT_SELECTION = "invalid_exact_selection"
+    ROOT_LIMIT_EXCEEDED = "root_limit_exceeded"
+    DIRECTORY_LIMIT_EXCEEDED = "directory_limit_exceeded"
+    ENTRY_LIMIT_EXCEEDED = "entry_limit_exceeded"
+    FILE_LIMIT_EXCEEDED = "file_limit_exceeded"
+    DISCOVERY_DEPTH_EXCEEDED = "discovery_depth_exceeded"
+    SOURCE_TOO_LARGE = "source_too_large"
+    ROOT_MISSING = "root_missing"
+    ROOT_UNREADABLE = "root_unreadable"
+    SOURCE_MISSING = "source_missing"
+    SOURCE_UNREADABLE = "source_unreadable"
+    INVALID_UTF8 = "invalid_utf8"
+    PATH_ESCAPE = "path_escape"
+    LINK_OR_REPARSE_REJECTED = "link_or_reparse_rejected"
+    MOUNT_BOUNDARY_REJECTED = "mount_boundary_rejected"
+    DUPLICATE_PHYSICAL_SOURCE = "duplicate_physical_source"
+    PATH_ALIAS_COLLISION = "path_alias_collision"
+    ROOT_CHANGED = "root_changed"
+    DIRECTORY_CHANGED_DURING_SCAN = "directory_changed_during_scan"
+    SOURCE_CHANGED_DURING_READ = "source_changed_during_read"
+    UNSUPPORTED_FILESYSTEM_SECURITY = "unsupported_filesystem_security"
+    INVALID_METADATA_DELIMITER = "invalid_metadata_delimiter"
+    DUPLICATE_METADATA_KEY = "duplicate_metadata_key"
+    UNKNOWN_METADATA_KEY = "unknown_metadata_key"
+    UNSUPPORTED_METADATA_STRUCTURE = "unsupported_metadata_structure"
+    INVALID_METADATA_VALUE = "invalid_metadata_value"
+    INVALID_NAME = "invalid_name"
+    INVALID_VERSION = "invalid_version"
+    INVALID_PERMISSION = "invalid_permission"
+    DUPLICATE_PERMISSION = "duplicate_permission"
+    DUPLICATE_IDENTITY = "duplicate_identity"
+    SAME_VERSION_DIFFERENT_CONTENT = "same_version_different_content"
+    SNAPSHOT_DIGEST_MISMATCH = "snapshot_digest_mismatch"
+    BUILD_DIGEST_MISMATCH = "build_digest_mismatch"
+    BUILD_NOT_FOUND = "build_not_found"
+    SNAPSHOT_NOT_FOUND = "snapshot_not_found"
+    EXACT_VERSION_NOT_FOUND = "exact_version_not_found"
+    SCOPE_ACCESS_DENIED = "scope_access_denied"
+    SNAPSHOT_CORRUPTION = "snapshot_corruption"
+    OBSERVATION_CORRUPTION = "observation_corruption"
+    BUILD_CORRUPTION = "build_corruption"
+    AUDIT_CORRUPTION = "audit_corruption"
+
+
 TERMINAL_TASK_STATUSES = frozenset(
     {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED}
 )
@@ -229,6 +321,28 @@ class HealthReport:
 
 class HarnessGatewayError(Exception):
     """Base class for expected domain and storage failures."""
+
+
+class SkillRegistryError(HarnessGatewayError):
+    """A bounded finite-domain V2.2 registry failure."""
+
+    def __init__(self, code: SkillFailureCode | str, message: str) -> None:
+        try:
+            self.code = SkillFailureCode(code)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("unsupported skill failure code") from exc
+        if not isinstance(message, str) or not message:
+            raise ValueError("skill failure message must be nonempty text")
+        if "\x00" in message:
+            raise ValueError("skill failure message must not contain NUL")
+        try:
+            encoded = message.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("skill failure message must be valid UTF-8") from exc
+        if len(encoded) > MAX_SKILL_ERROR_MESSAGE_BYTES:
+            raise ValueError("skill failure message exceeds its UTF-8 limit")
+        self.message = message
+        super().__init__(f"{self.code.value}: {message}")
 
 
 class ValidationError(HarnessGatewayError, ValueError):
@@ -950,7 +1064,10 @@ def _context_omission_value(
         "reason": omission.reason.value,
         "source_kind": omission.source_kind.value,
     }
-    if packet_schema_version == MEMORY_CONTEXT_PACKET_SCHEMA_VERSION:
+    if packet_schema_version in {
+        MEMORY_CONTEXT_PACKET_SCHEMA_VERSION,
+        SKILL_CONTEXT_PACKET_SCHEMA_VERSION,
+    }:
         value["first_omitted_position"] = omission.first_omitted_position
     return value
 
@@ -1274,7 +1391,16 @@ def _validate_context_packet_components(
             omissions,
         )
         return
-    _validate_context_packet_components_schema2(
+    if packet_schema_version == MEMORY_CONTEXT_PACKET_SCHEMA_VERSION:
+        _validate_context_packet_components_schema2(
+            task_id,
+            task_version,
+            event_watermark,
+            items,
+            omissions,
+        )
+        return
+    _validate_context_packet_components_schema3(
         task_id,
         task_version,
         event_watermark,
@@ -1404,6 +1530,48 @@ class ContextPacket:
         digest = hashlib.sha256(unsigned_json.encode("utf-8")).hexdigest()
         return cls(
             packet_schema_version=MEMORY_CONTEXT_PACKET_SCHEMA_VERSION,
+            task_id=task_id,
+            task_version=task_version,
+            event_watermark=event_watermark,
+            items=items,
+            omissions=omissions,
+            packet_sha256=digest,
+        )
+
+    @classmethod
+    def create_skill_context(
+        cls,
+        *,
+        task_id: str,
+        task_version: int,
+        event_watermark: int,
+        items: tuple[ContextItem, ...],
+        omissions: tuple[ContextOmission, ...],
+    ) -> ContextPacket:
+        """Validate and create an explicit schema-3 skill-aware packet."""
+
+        _validate_context_packet_components(
+            SKILL_CONTEXT_PACKET_SCHEMA_VERSION,
+            task_id,
+            task_version,
+            event_watermark,
+            items,
+            omissions,
+        )
+        unsigned_json = canonicalize_context_json(
+            _context_packet_value(
+                packet_schema_version=SKILL_CONTEXT_PACKET_SCHEMA_VERSION,
+                task_id=task_id,
+                task_version=task_version,
+                event_watermark=event_watermark,
+                items=items,
+                omissions=omissions,
+                packet_sha256=None,
+            )
+        )
+        digest = hashlib.sha256(unsigned_json.encode("utf-8")).hexdigest()
+        return cls(
+            packet_schema_version=SKILL_CONTEXT_PACKET_SCHEMA_VERSION,
             task_id=task_id,
             task_version=task_version,
             event_watermark=event_watermark,
@@ -3254,3 +3422,1204 @@ def parse_context_packet(canonical_json: str) -> ContextPacket:
         omissions=tuple(omissions),
         packet_sha256=value["packet_sha256"],
     )
+
+
+_SKILL_IDENTIFIER_PATTERN = re.compile(
+    r"^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
+)
+_SKILL_SEMVER_PATTERN = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+)
+_SKILL_WINDOWS_DEVICE_PATTERN = re.compile(
+    r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)",
+    re.IGNORECASE,
+)
+_SKILL_WINDOWS_FORBIDDEN = frozenset('<>:"/\\|?*')
+_SKILL_SCOPE_ORDER = {
+    SkillScope.REPOSITORY: 0,
+    SkillScope.ADMINISTRATOR: 1,
+}
+_SKILL_PERMISSION_ORDER = {
+    permission: index for index, permission in enumerate(SkillPermission)
+}
+
+
+def _skill_utf8(
+    value: object,
+    field: str,
+    maximum_bytes: int,
+    *,
+    nonempty: bool = True,
+) -> str:
+    if not isinstance(value, str):
+        raise ValidationError(field, "must be text")
+    if nonempty and not value:
+        raise ValidationError(field, "must not be empty")
+    if "\x00" in value or "\ufeff" in value:
+        raise ValidationError(field, "contains a prohibited code point")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValidationError(field, "must be valid UTF-8 text") from exc
+    if len(encoded) > maximum_bytes:
+        raise ValidationError(
+            field,
+            f"must be at most {maximum_bytes} UTF-8 bytes",
+        )
+    return value
+
+
+def _skill_has_path_control(value: str) -> bool:
+    return any(ord(character) <= 0x1F or 0x7F <= ord(character) <= 0x9F for character in value)
+
+
+def _validate_skill_identifier(value: object, field: str, maximum: int) -> str:
+    text = _skill_utf8(value, field, maximum)
+    try:
+        text.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ValidationError(field, "must use canonical ASCII identifier text") from exc
+    if _SKILL_IDENTIFIER_PATTERN.fullmatch(text) is None:
+        raise ValidationError(field, "must use canonical skill identifier text")
+    return text
+
+
+def validate_skill_root_id(value: object, field: str = "configured_root_id") -> str:
+    """Validate one stable configured-root identifier without rewriting it."""
+
+    return _validate_skill_identifier(value, field, MAX_SKILL_ROOT_ID_BYTES)
+
+
+def validate_skill_name(value: object, field: str = "name") -> str:
+    """Validate one canonical skill name without case folding."""
+
+    return _validate_skill_identifier(value, field, MAX_SKILL_NAME_BYTES)
+
+
+def validate_skill_sha256(value: object, field: str) -> str:
+    if not isinstance(value, str) or _LOWERCASE_SHA256_PATTERN.fullmatch(value) is None:
+        raise ValidationError(field, "must be 64 lowercase hexadecimal characters")
+    return value
+
+
+def _validate_skill_linux_absolute_path(value: str, field: str) -> str:
+    if not value.startswith("/") or "\\" in value:
+        raise ValidationError(field, "must be a canonical Linux absolute path")
+    if value != "/" and value.endswith("/"):
+        raise ValidationError(field, "must not have a trailing separator")
+    if "//" in value or _skill_has_path_control(value):
+        raise ValidationError(field, "must be a canonical Linux absolute path")
+    if unicodedata.normalize("NFC", value) != value:
+        raise ValidationError(field, "must already use NFC text")
+    if value != "/" and any(component in {"", ".", ".."} for component in value[1:].split("/")):
+        raise ValidationError(field, "contains a prohibited path component")
+    return value
+
+
+def _validate_skill_windows_component(component: str, field: str) -> None:
+    if (
+        not component
+        or component in {".", ".."}
+        or component[-1] in {" ", "."}
+        or any(character in _SKILL_WINDOWS_FORBIDDEN for character in component)
+        or _skill_has_path_control(component)
+        or _SKILL_WINDOWS_DEVICE_PATTERN.match(component) is not None
+        or unicodedata.normalize("NFC", component) != component
+    ):
+        raise ValidationError(field, "contains a prohibited Windows path component")
+
+
+def _validate_skill_windows_absolute_path(value: str, field: str) -> str:
+    if len(value) < 3 or not ("A" <= value[0] <= "Z") or value[1:3] != ":\\":
+        raise ValidationError(field, "must be a canonical Windows drive-absolute path")
+    if "/" in value or (len(value) > 3 and value.endswith("\\")):
+        raise ValidationError(field, "must use canonical Windows separators")
+    if len(value) == 3:
+        return value
+    components = value[3:].split("\\")
+    if any(not component for component in components):
+        raise ValidationError(field, "must not contain repeated separators")
+    for component in components:
+        _validate_skill_windows_component(component, field)
+    return value
+
+
+def validate_skill_absolute_path(value: object, field: str = "project_root") -> str:
+    """Validate either frozen Linux or Windows absolute-path bytes."""
+
+    text = _skill_utf8(value, field, MAX_MEMORY_PROJECT_ROOT_BYTES)
+    if text.startswith("/"):
+        return _validate_skill_linux_absolute_path(text, field)
+    return _validate_skill_windows_absolute_path(text, field)
+
+
+def validate_skill_source_relative_path(
+    value: object,
+    field: str = "source_relative_path",
+) -> str:
+    text = _skill_utf8(value, field, MAX_SKILL_SOURCE_RELATIVE_PATH_BYTES)
+    if (
+        text.startswith("/")
+        or text.endswith("/")
+        or "\\" in text
+        or "//" in text
+        or _skill_has_path_control(text)
+        or unicodedata.normalize("NFC", text) != text
+    ):
+        raise ValidationError(field, "must be canonical NFC relative POSIX text")
+    components = text.split("/")
+    if any(component in {"", ".", ".."} for component in components):
+        raise ValidationError(field, "contains a prohibited path component")
+    if components[-1] != "SKILL.md":
+        raise ValidationError(field, "must identify an exact SKILL.md source")
+    return text
+
+
+def validate_skill_description(value: object, field: str = "description") -> str:
+    text = _skill_utf8(value, field, MAX_SKILL_DESCRIPTION_BYTES)
+    if text != text.strip() or unicodedata.normalize("NFC", text) != text:
+        raise ValidationError(field, "must be trimmed NFC text")
+    if (
+        "\t" in text
+        or "\n" in text
+        or "\r" in text
+        or "\u2028" in text
+        or "\u2029" in text
+        or _skill_has_path_control(text)
+    ):
+        raise ValidationError(field, "must be one control-free line")
+    return text
+
+
+def validate_skill_permissions(
+    value: object,
+    field: str = "permissions",
+) -> tuple[SkillPermission, ...]:
+    if not isinstance(value, tuple):
+        raise ValidationError(field, "must be an immutable tuple")
+    if len(value) > len(SkillPermission) or not all(
+        isinstance(permission, SkillPermission) for permission in value
+    ):
+        raise ValidationError(field, "must contain only allowed skill permissions")
+    positions = tuple(_SKILL_PERMISSION_ORDER[permission] for permission in value)
+    if positions != tuple(sorted(set(positions))):
+        raise ValidationError(field, "must be unique and canonically ordered")
+    return cast(tuple[SkillPermission, ...], value)
+
+
+def _parse_skill_semver(value: object, field: str = "version") -> tuple[
+    tuple[int, int, int, int, tuple[tuple[int, int | bytes], ...]],
+    bytes,
+]:
+    text = _skill_utf8(value, field, MAX_SKILL_VERSION_BYTES)
+    try:
+        encoded = text.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ValidationError(field, "must use ASCII SemVer text") from exc
+    match = _SKILL_SEMVER_PATTERN.fullmatch(text)
+    if match is None:
+        raise ValidationError(field, "must be canonical strict SemVer text")
+    prerelease_text = match.group(4)
+    prerelease_key: tuple[tuple[int, int | bytes], ...] = ()
+    release_rank = 1
+    if prerelease_text is not None:
+        release_rank = 0
+        keys: list[tuple[int, int | bytes]] = []
+        for identifier in prerelease_text.split("."):
+            if identifier.isdigit():
+                if len(identifier) > 1 and identifier.startswith("0"):
+                    raise ValidationError(
+                        field,
+                        "numeric prerelease identifiers must not have leading zeroes",
+                    )
+                keys.append((0, int(identifier)))
+            else:
+                keys.append((1, identifier.encode("ascii")))
+        prerelease_key = tuple(keys)
+    precedence = (
+        int(match.group(1)),
+        int(match.group(2)),
+        int(match.group(3)),
+        release_rank,
+        prerelease_key,
+    )
+    return precedence, encoded
+
+
+def validate_skill_version(value: object, field: str = "version") -> str:
+    _parse_skill_semver(value, field)
+    return cast(str, value)
+
+
+def skill_semver_sort_key(
+    version: object,
+) -> tuple[
+    tuple[int, int, int, int, tuple[tuple[int, int | bytes], ...]],
+    bytes,
+]:
+    """Return SemVer precedence followed by exact ASCII identity bytes."""
+
+    return _parse_skill_semver(version)
+
+
+def _canonical_skill_json(value: object) -> str:
+    try:
+        return json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise ValidationError("skill_identity", "must be canonical JSON data") from exc
+
+
+def canonicalize_skill_metadata(
+    *,
+    name: object,
+    version: object,
+    description: object,
+    permissions: object,
+) -> str:
+    validated_name = validate_skill_name(name)
+    validated_version = validate_skill_version(version)
+    validated_description = validate_skill_description(description)
+    validated_permissions = validate_skill_permissions(permissions)
+    return _canonical_skill_json(
+        {
+            "description": validated_description,
+            "name": validated_name,
+            "permissions": [item.value for item in validated_permissions],
+            "schema_version": SKILL_METADATA_SCHEMA_VERSION,
+            "version": validated_version,
+        }
+    )
+
+
+def canonicalize_skill_source(
+    *,
+    name: object,
+    version: object,
+    description: object,
+    permissions: object,
+    markdown_content: object,
+) -> str:
+    validated_name = validate_skill_name(name)
+    validated_version = validate_skill_version(version)
+    validated_description = validate_skill_description(description)
+    validated_permissions = validate_skill_permissions(permissions)
+    body = _skill_utf8(
+        markdown_content,
+        "markdown_content",
+        MAX_SKILL_SOURCE_BYTES,
+    )
+    if not body.strip():
+        raise ValidationError("markdown_content", "must not be blank")
+    lines = [
+        "---",
+        f"schema-version: {SKILL_METADATA_SCHEMA_VERSION}",
+        f"name: {validated_name}",
+        f"version: {validated_version}",
+        f"description: {validated_description}",
+    ]
+    if validated_permissions:
+        lines.append("permissions:")
+        lines.extend(f"  - {permission.value}" for permission in validated_permissions)
+    else:
+        lines.append("permissions: []")
+    lines.append("---")
+    source = "\n".join(lines) + "\n" + body
+    if len(source.encode("utf-8")) > MAX_SKILL_SOURCE_BYTES:
+        raise ValidationError(
+            "skill_source",
+            f"must be at most {MAX_SKILL_SOURCE_BYTES} UTF-8 bytes",
+        )
+    return source
+
+
+def skill_source_content_sha256(
+    *,
+    name: object,
+    version: object,
+    description: object,
+    permissions: object,
+    markdown_content: object,
+) -> str:
+    source = canonicalize_skill_source(
+        name=name,
+        version=version,
+        description=description,
+        permissions=permissions,
+        markdown_content=markdown_content,
+    )
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def skill_snapshot_id(
+    *,
+    name: object,
+    version: object,
+    description: object,
+    scope: object,
+    source_relative_path: object,
+    permissions: object,
+    markdown_content: object,
+) -> str:
+    if not isinstance(scope, SkillScope):
+        raise ValidationError("scope", "must be SkillScope")
+    path = validate_skill_source_relative_path(source_relative_path)
+    body = _skill_utf8(
+        markdown_content,
+        "markdown_content",
+        MAX_SKILL_SOURCE_BYTES,
+    )
+    if not body.strip():
+        raise ValidationError("markdown_content", "must not be blank")
+    metadata = json.loads(
+        canonicalize_skill_metadata(
+            name=name,
+            version=version,
+            description=description,
+            permissions=permissions,
+        )
+    )
+    preimage = _canonical_skill_json(
+        {
+            "markdown_content": body,
+            "metadata": metadata,
+            "scope": scope.value,
+            "source_relative_path": path,
+        }
+    )
+    return hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+
+
+def skill_source_binding_id(
+    *,
+    configured_root_id: object,
+    scope: object,
+    project_root: object,
+    source_relative_path: object,
+    name: object,
+    version: object,
+) -> str:
+    root_id = validate_skill_root_id(configured_root_id)
+    if not isinstance(scope, SkillScope):
+        raise ValidationError("scope", "must be SkillScope")
+    if scope is SkillScope.REPOSITORY:
+        project = validate_skill_absolute_path(project_root)
+    elif project_root is None:
+        project = None
+    else:
+        raise ValidationError(
+            "project_root",
+            "must be None for administrator scope",
+        )
+    path = validate_skill_source_relative_path(source_relative_path)
+    validated_name = validate_skill_name(name)
+    validated_version = validate_skill_version(version)
+    preimage = _canonical_skill_json(
+        {
+            "configured_root_id": root_id,
+            "name": validated_name,
+            "project_root": project,
+            "schema_version": 1,
+            "scope": scope.value,
+            "source_relative_path": path,
+            "version": validated_version,
+        }
+    )
+    return hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+
+
+def skill_source_observation_id(
+    *,
+    configuration_sha256: object,
+    source_binding_id: object,
+) -> str:
+    configuration = validate_skill_sha256(
+        configuration_sha256,
+        "configuration_sha256",
+    )
+    binding = validate_skill_sha256(source_binding_id, "source_binding_id")
+    preimage = _canonical_skill_json(
+        {
+            "configuration_sha256": configuration,
+            "schema_version": 1,
+            "source_binding_id": binding,
+        }
+    )
+    return hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+
+
+def skill_registry_build_id(
+    *,
+    configuration_sha256: object,
+    project_root: object,
+    observation_ids: object,
+) -> str:
+    configuration = validate_skill_sha256(
+        configuration_sha256,
+        "configuration_sha256",
+    )
+    project = validate_skill_absolute_path(project_root)
+    if not isinstance(observation_ids, tuple) or len(observation_ids) > MAX_SKILL_REGISTRY_ENTRIES:
+        raise ValidationError(
+            "observation_ids",
+            f"must be an immutable tuple of at most {MAX_SKILL_REGISTRY_ENTRIES} values",
+        )
+    observations = tuple(
+        validate_skill_sha256(value, "observation_ids") for value in observation_ids
+    )
+    if len(set(observations)) != len(observations):
+        raise ValidationError("observation_ids", "must not contain duplicates")
+    preimage = _canonical_skill_json(
+        {
+            "configuration_sha256": configuration,
+            "observation_ids": list(observations),
+            "project_root": project,
+            "schema_version": 1,
+        }
+    )
+    return hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class SkillOperationContext:
+    """Exact task/project attribution for every V2.2 operation."""
+
+    operation_task_id: str
+    project_root: str
+    actor: str
+    trace_id: str
+
+    def __post_init__(self) -> None:
+        _validate_memory_uuid(self.operation_task_id, "operation_task_id")
+        validate_skill_absolute_path(self.project_root)
+        for field, value in (("actor", self.actor), ("trace_id", self.trace_id)):
+            text = _skill_utf8(value, field, MAX_MEMORY_ACTOR_BYTES)
+            if not text.strip():
+                raise ValidationError(field, "must not be blank")
+
+
+@dataclass(frozen=True, slots=True)
+class SkillDescriptor:
+    """Complete inert skill content with deterministic snapshot identity."""
+
+    snapshot_id: str
+    metadata_schema_version: int
+    name: str
+    version: str
+    description: str
+    scope: SkillScope
+    source_relative_path: str
+    permissions: tuple[SkillPermission, ...]
+    source_content_sha256: str
+    markdown_content: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        validate_skill_sha256(self.snapshot_id, "snapshot_id")
+        if (
+            isinstance(self.metadata_schema_version, bool)
+            or self.metadata_schema_version != SKILL_METADATA_SCHEMA_VERSION
+        ):
+            raise ValidationError(
+                "metadata_schema_version",
+                f"must equal {SKILL_METADATA_SCHEMA_VERSION}",
+            )
+        validate_skill_name(self.name)
+        validate_skill_version(self.version)
+        validate_skill_description(self.description)
+        if not isinstance(self.scope, SkillScope):
+            raise ValidationError("scope", "must be SkillScope")
+        validate_skill_source_relative_path(self.source_relative_path)
+        validate_skill_permissions(self.permissions)
+        validate_skill_sha256(
+            self.source_content_sha256,
+            "source_content_sha256",
+        )
+        expected_source = skill_source_content_sha256(
+            name=self.name,
+            version=self.version,
+            description=self.description,
+            permissions=self.permissions,
+            markdown_content=self.markdown_content,
+        )
+        if self.source_content_sha256 != expected_source:
+            raise ValidationError(
+                "source_content_sha256",
+                "must match the canonical normalized source",
+            )
+        expected_snapshot = skill_snapshot_id(
+            name=self.name,
+            version=self.version,
+            description=self.description,
+            scope=self.scope,
+            source_relative_path=self.source_relative_path,
+            permissions=self.permissions,
+            markdown_content=self.markdown_content,
+        )
+        if self.snapshot_id != expected_snapshot:
+            raise ValidationError(
+                "snapshot_id",
+                "must match the canonical snapshot identity",
+            )
+
+    @property
+    def canonical_metadata_json(self) -> str:
+        return canonicalize_skill_metadata(
+            name=self.name,
+            version=self.version,
+            description=self.description,
+            permissions=self.permissions,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SkillSourceObservation:
+    """Persisted provenance for one binding under one configuration."""
+
+    source_observation_id: str
+    snapshot_id: str
+    configuration_sha256: str
+    configured_root_id: str
+    scope: SkillScope
+    project_root: str | None
+    source_relative_path: str
+    first_observed_task_id: str
+    first_observed_at: str
+
+    def __post_init__(self) -> None:
+        validate_skill_sha256(
+            self.source_observation_id,
+            "source_observation_id",
+        )
+        validate_skill_sha256(self.snapshot_id, "snapshot_id")
+        validate_skill_sha256(
+            self.configuration_sha256,
+            "configuration_sha256",
+        )
+        validate_skill_root_id(self.configured_root_id)
+        if not isinstance(self.scope, SkillScope):
+            raise ValidationError("scope", "must be SkillScope")
+        if self.scope is SkillScope.REPOSITORY:
+            validate_skill_absolute_path(self.project_root)
+        elif self.project_root is not None:
+            raise ValidationError(
+                "project_root",
+                "must be None for administrator scope",
+            )
+        validate_skill_source_relative_path(self.source_relative_path)
+        _validate_memory_uuid(self.first_observed_task_id, "first_observed_task_id")
+        _validate_memory_timestamp(self.first_observed_at, "first_observed_at")
+
+
+@dataclass(frozen=True, slots=True)
+class SkillRegistryEntry:
+    """One descriptor plus immutable root/observation provenance."""
+
+    descriptor: SkillDescriptor
+    configured_root_id: str
+    source_observation_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.descriptor, SkillDescriptor):
+            raise ValidationError("descriptor", "must be SkillDescriptor")
+        validate_skill_root_id(self.configured_root_id)
+        validate_skill_sha256(
+            self.source_observation_id,
+            "source_observation_id",
+        )
+
+
+def skill_registry_entry_sort_key(entry: SkillRegistryEntry) -> tuple[object, ...]:
+    if not isinstance(entry, SkillRegistryEntry):
+        raise ValidationError("entry", "must be SkillRegistryEntry")
+    descriptor = entry.descriptor
+    precedence, exact_version = skill_semver_sort_key(descriptor.version)
+    return (
+        _SKILL_SCOPE_ORDER[descriptor.scope],
+        descriptor.source_relative_path.encode("utf-8"),
+        descriptor.name.encode("utf-8"),
+        precedence,
+        exact_version,
+        descriptor.snapshot_id.encode("ascii"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SkillRegistryBuild:
+    """One immutable, ordered, explicitly addressed registry build."""
+
+    build_id: str
+    configuration_sha256: str
+    project_root: str
+    created_at: str
+    origin_task_id: str
+    origin_event_id: str
+    entries: tuple[SkillRegistryEntry, ...]
+
+    def __post_init__(self) -> None:
+        validate_skill_sha256(self.build_id, "build_id")
+        validate_skill_sha256(
+            self.configuration_sha256,
+            "configuration_sha256",
+        )
+        validate_skill_absolute_path(self.project_root)
+        _validate_memory_timestamp(self.created_at, "created_at")
+        _validate_memory_uuid(self.origin_task_id, "origin_task_id")
+        _validate_memory_uuid(self.origin_event_id, "origin_event_id")
+        if not isinstance(self.entries, tuple) or len(self.entries) > MAX_SKILL_REGISTRY_ENTRIES:
+            raise ValidationError(
+                "entries",
+                f"must be an immutable tuple of at most {MAX_SKILL_REGISTRY_ENTRIES} entries",
+            )
+        if not all(isinstance(entry, SkillRegistryEntry) for entry in self.entries):
+            raise ValidationError("entries", "must contain only SkillRegistryEntry values")
+        keys = tuple(skill_registry_entry_sort_key(entry) for entry in self.entries)
+        if keys != tuple(sorted(keys)) or len(set(keys)) != len(keys):
+            raise ValidationError("entries", "must use a unique canonical total order")
+        observation_ids = tuple(entry.source_observation_id for entry in self.entries)
+        snapshot_ids = tuple(entry.descriptor.snapshot_id for entry in self.entries)
+        if len(set(observation_ids)) != len(observation_ids):
+            raise ValidationError("entries", "must use unique observation identities")
+        if len(set(snapshot_ids)) != len(snapshot_ids):
+            raise ValidationError("entries", "must use unique snapshot identities")
+        expected = skill_registry_build_id(
+            configuration_sha256=self.configuration_sha256,
+            project_root=self.project_root,
+            observation_ids=observation_ids,
+        )
+        if self.build_id != expected:
+            raise ValidationError("build_id", "must match exact ordered membership")
+
+
+@dataclass(frozen=True, slots=True)
+class SkillSnapshotReference:
+    """Exact observation/root/snapshot selection and expected source digest."""
+
+    source_observation_id: str
+    configured_root_id: str
+    snapshot_id: str
+    source_content_sha256: str
+
+    def __post_init__(self) -> None:
+        validate_skill_sha256(
+            self.source_observation_id,
+            "source_observation_id",
+        )
+        validate_skill_root_id(self.configured_root_id)
+        validate_skill_sha256(self.snapshot_id, "snapshot_id")
+        validate_skill_sha256(
+            self.source_content_sha256,
+            "source_content_sha256",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SkillRegistryRefreshRequest:
+    operation: SkillOperationContext
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, SkillOperationContext):
+            raise ValidationError("operation", "must be SkillOperationContext")
+
+
+def _validate_skill_scope_tuple(
+    value: object,
+    *,
+    allow_empty: bool = False,
+    field: str = "enabled_scopes",
+) -> tuple[SkillScope, ...]:
+    if not isinstance(value, tuple):
+        raise ValidationError(field, "must be an immutable tuple")
+    allowed = {
+        (),
+        (SkillScope.REPOSITORY,),
+        (SkillScope.ADMINISTRATOR,),
+        (SkillScope.REPOSITORY, SkillScope.ADMINISTRATOR),
+    }
+    if value not in allowed or (not allow_empty and not value):
+        raise ValidationError(field, "must use canonical unique skill-scope order")
+    return cast(tuple[SkillScope, ...], value)
+
+
+@dataclass(frozen=True, slots=True)
+class SkillListRequest:
+    operation: SkillOperationContext
+    build_id: str
+    enabled_scopes: tuple[SkillScope, ...]
+    result_limit: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, SkillOperationContext):
+            raise ValidationError("operation", "must be SkillOperationContext")
+        validate_skill_sha256(self.build_id, "build_id")
+        _validate_skill_scope_tuple(self.enabled_scopes)
+        if (
+            isinstance(self.result_limit, bool)
+            or not isinstance(self.result_limit, int)
+            or not 1 <= self.result_limit <= MAX_SKILL_REGISTRY_ENTRIES
+        ):
+            raise ValidationError(
+                "result_limit",
+                f"must be an integer from 1 to {MAX_SKILL_REGISTRY_ENTRIES}",
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class SkillSnapshotLookupRequest:
+    operation: SkillOperationContext
+    source_observation_id: str
+    configured_root_id: str
+    snapshot_id: str
+    source_content_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, SkillOperationContext):
+            raise ValidationError("operation", "must be SkillOperationContext")
+        SkillSnapshotReference(
+            source_observation_id=self.source_observation_id,
+            configured_root_id=self.configured_root_id,
+            snapshot_id=self.snapshot_id,
+            source_content_sha256=self.source_content_sha256,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SkillVersionLookupRequest:
+    operation: SkillOperationContext
+    build_id: str
+    scope: SkillScope
+    configured_root_id: str
+    source_relative_path: str
+    name: str
+    version: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, SkillOperationContext):
+            raise ValidationError("operation", "must be SkillOperationContext")
+        validate_skill_sha256(self.build_id, "build_id")
+        if not isinstance(self.scope, SkillScope):
+            raise ValidationError("scope", "must be SkillScope")
+        validate_skill_root_id(self.configured_root_id)
+        validate_skill_source_relative_path(self.source_relative_path)
+        validate_skill_name(self.name)
+        validate_skill_version(self.version)
+
+
+@dataclass(frozen=True, slots=True)
+class SkillListResult:
+    build_id: str
+    enabled_scopes: tuple[SkillScope, ...]
+    candidate_count: int
+    entries: tuple[SkillRegistryEntry, ...]
+
+    def __post_init__(self) -> None:
+        validate_skill_sha256(self.build_id, "build_id")
+        scopes = _validate_skill_scope_tuple(self.enabled_scopes)
+        if (
+            isinstance(self.candidate_count, bool)
+            or not isinstance(self.candidate_count, int)
+            or not 0 <= self.candidate_count <= MAX_SKILL_REGISTRY_ENTRIES
+        ):
+            raise ValidationError(
+                "candidate_count",
+                f"must be between 0 and {MAX_SKILL_REGISTRY_ENTRIES}",
+            )
+        if not isinstance(self.entries, tuple) or len(self.entries) > self.candidate_count:
+            raise ValidationError("entries", "must be a bounded immutable candidate prefix")
+        if self.candidate_count > 0 and not self.entries:
+            raise ValidationError("entries", "must include the requested nonempty prefix")
+        if not all(isinstance(entry, SkillRegistryEntry) for entry in self.entries):
+            raise ValidationError("entries", "must contain only SkillRegistryEntry values")
+        if any(entry.descriptor.scope not in scopes for entry in self.entries):
+            raise ValidationError("entries", "must stay within enabled scopes")
+        keys = tuple(skill_registry_entry_sort_key(entry) for entry in self.entries)
+        if keys != tuple(sorted(keys)) or len(set(keys)) != len(keys):
+            raise ValidationError("entries", "must use canonical unique order")
+
+
+@dataclass(frozen=True, slots=True)
+class SkillContextBuildRequest:
+    """Explicit schema-3 task, memory, build, and exact skill selection."""
+
+    operation: SkillOperationContext
+    memory_selection: MemorySelection | None
+    build_id: str
+    enabled_skill_scopes: tuple[SkillScope, ...]
+    skill_references: tuple[SkillSnapshotReference, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, SkillOperationContext):
+            raise ValidationError("operation", "must be SkillOperationContext")
+        if self.memory_selection is not None and not isinstance(
+            self.memory_selection,
+            (ExactMemorySelection, LexicalMemorySelection),
+        ):
+            raise ValidationError(
+                "memory_selection",
+                "must be an exact/lexical selection or None",
+            )
+        if (
+            isinstance(self.memory_selection, LexicalMemorySelection)
+            and MemoryScope.TASK in self.memory_selection.enabled_scopes
+            and self.memory_selection.task_scope_id
+            != self.operation.operation_task_id
+        ):
+            raise MemoryAccessError(MemoryAccessFailure.OPERATION_TASK_MISMATCH)
+        validate_skill_sha256(self.build_id, "build_id")
+        scopes = _validate_skill_scope_tuple(
+            self.enabled_skill_scopes,
+            allow_empty=True,
+            field="enabled_skill_scopes",
+        )
+        if not isinstance(self.skill_references, tuple) or len(
+            self.skill_references
+        ) > MAX_EXACT_SKILL_SELECTIONS:
+            raise ValidationError(
+                "skill_references",
+                f"must be an immutable tuple of at most {MAX_EXACT_SKILL_SELECTIONS} values",
+            )
+        if not all(
+            isinstance(reference, SkillSnapshotReference)
+            for reference in self.skill_references
+        ):
+            raise ValidationError(
+                "skill_references",
+                "must contain only SkillSnapshotReference values",
+            )
+        if not scopes and self.skill_references:
+            raise ValidationError(
+                "skill_references",
+                "must be empty when no skill scope is enabled",
+            )
+        observation_ids = tuple(
+            reference.source_observation_id for reference in self.skill_references
+        )
+        snapshot_ids = tuple(
+            reference.snapshot_id for reference in self.skill_references
+        )
+        if len(set(observation_ids)) != len(observation_ids) or len(
+            set(snapshot_ids)
+        ) != len(snapshot_ids):
+            raise ValidationError(
+                "skill_references",
+                "must use unique observation and snapshot identities",
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class SkillContextSnapshot:
+    """One immutable task/event/memory/skill snapshot from one read transaction."""
+
+    operation: SkillOperationContext
+    memory_selection: MemorySelection | None
+    build_id: str
+    enabled_skill_scopes: tuple[SkillScope, ...]
+    skill_references: tuple[SkillSnapshotReference, ...]
+    context: ContextSnapshot
+    selected_memory_revisions: tuple[MemoryContextRevision, ...]
+    lexical_memory_candidate_count: int | None
+    registry_build: SkillRegistryBuild
+    selected_skill_entries: tuple[SkillRegistryEntry, ...]
+
+    def __post_init__(self) -> None:
+        request = SkillContextBuildRequest(
+            operation=self.operation,
+            memory_selection=self.memory_selection,
+            build_id=self.build_id,
+            enabled_skill_scopes=self.enabled_skill_scopes,
+            skill_references=self.skill_references,
+        )
+        if not isinstance(self.context, ContextSnapshot):
+            raise ValidationError("context", "must be ContextSnapshot")
+        if (
+            self.context.task.task_id != self.operation.operation_task_id
+            or self.context.task.workspace_root != self.operation.project_root
+        ):
+            raise ValidationError(
+                "context",
+                "must match the exact operation task and project",
+            )
+        if not isinstance(self.registry_build, SkillRegistryBuild):
+            raise ValidationError(
+                "registry_build",
+                "must be SkillRegistryBuild",
+            )
+        if (
+            self.registry_build.build_id != request.build_id
+            or self.registry_build.project_root != self.operation.project_root
+        ):
+            raise ValidationError(
+                "registry_build",
+                "must match the requested build and project",
+            )
+
+        if self.memory_selection is None:
+            if self.selected_memory_revisions or self.lexical_memory_candidate_count is not None:
+                raise ValidationError(
+                    "selected_memory_revisions",
+                    "must be empty when memory selection is None",
+                )
+        else:
+            MemoryContextSnapshot(
+                operation=MemoryOperationContext(
+                    operation_task_id=self.operation.operation_task_id,
+                    project_root=self.operation.project_root,
+                    actor=self.operation.actor,
+                    trace_id=self.operation.trace_id,
+                ),
+                selection=self.memory_selection,
+                context=self.context,
+                selected_revisions=self.selected_memory_revisions,
+                lexical_candidate_count=self.lexical_memory_candidate_count,
+            )
+
+        if not isinstance(self.selected_skill_entries, tuple) or len(
+            self.selected_skill_entries
+        ) != len(self.skill_references):
+            raise ValidationError(
+                "selected_skill_entries",
+                "must exactly match the requested skill references",
+            )
+        if not all(
+            isinstance(entry, SkillRegistryEntry)
+            for entry in self.selected_skill_entries
+        ):
+            raise ValidationError(
+                "selected_skill_entries",
+                "must contain only SkillRegistryEntry values",
+            )
+        build_positions = {
+            entry.source_observation_id: index
+            for index, entry in enumerate(self.registry_build.entries)
+        }
+        previous_position = -1
+        for reference, entry in zip(
+            self.skill_references,
+            self.selected_skill_entries,
+            strict=True,
+        ):
+            position = build_positions.get(reference.source_observation_id)
+            if position is None or position <= previous_position:
+                raise ValidationError(
+                    "selected_skill_entries",
+                    "must be exact build members in build-entry order",
+                )
+            previous_position = position
+            if self.registry_build.entries[position] != entry:
+                raise ValidationError(
+                    "selected_skill_entries",
+                    "must equal the immutable build member",
+                )
+            descriptor = entry.descriptor
+            if (
+                descriptor.scope not in self.enabled_skill_scopes
+                or entry.configured_root_id != reference.configured_root_id
+                or descriptor.snapshot_id != reference.snapshot_id
+                or descriptor.source_content_sha256
+                != reference.source_content_sha256
+            ):
+                raise ValidationError(
+                    "selected_skill_entries",
+                    "must match scope, root, snapshot, and source digest",
+                )
+
+
+_SKILL_CONTEXT_CONTENT_KEYS = frozenset(
+    {
+        "configured_root_id",
+        "description",
+        "markdown_content",
+        "metadata_schema_version",
+        "name",
+        "permissions",
+        "scope",
+        "snapshot_id",
+        "source_content_sha256",
+        "source_observation_id",
+        "source_relative_path",
+        "version",
+    }
+)
+
+
+def _skill_context_entry_value(entry: SkillRegistryEntry) -> dict[str, object]:
+    descriptor = entry.descriptor
+    return {
+        "configured_root_id": entry.configured_root_id,
+        "description": descriptor.description,
+        "markdown_content": descriptor.markdown_content,
+        "metadata_schema_version": descriptor.metadata_schema_version,
+        "name": descriptor.name,
+        "permissions": [permission.value for permission in descriptor.permissions],
+        "scope": descriptor.scope.value,
+        "snapshot_id": descriptor.snapshot_id,
+        "source_content_sha256": descriptor.source_content_sha256,
+        "source_observation_id": entry.source_observation_id,
+        "source_relative_path": descriptor.source_relative_path,
+        "version": descriptor.version,
+    }
+
+
+def canonicalize_skill_context_entry(entry: SkillRegistryEntry) -> str:
+    """Return the complete canonical schema-3 skill item content."""
+
+    if not isinstance(entry, SkillRegistryEntry):
+        raise ValidationError("entry", "must be SkillRegistryEntry")
+    return canonicalize_context_json(_skill_context_entry_value(entry))
+
+
+def _skill_registry_entry_from_item(item: ContextItem, field: str) -> SkillRegistryEntry:
+    content = _validate_context_item_object(
+        item,
+        field,
+        _SKILL_CONTEXT_CONTENT_KEYS,
+    )
+    permissions_value = content["permissions"]
+    if not isinstance(permissions_value, list):
+        raise ValidationError(f"{field}.permissions", "must be a canonical JSON array")
+    try:
+        scope = SkillScope(content["scope"])
+        permissions = tuple(SkillPermission(value) for value in permissions_value)
+    except (TypeError, ValueError):
+        raise ValidationError(field, "contains an unsupported skill enum value") from None
+    descriptor = SkillDescriptor(
+        snapshot_id=content["snapshot_id"],
+        metadata_schema_version=content["metadata_schema_version"],
+        name=content["name"],
+        version=content["version"],
+        description=content["description"],
+        scope=scope,
+        source_relative_path=content["source_relative_path"],
+        permissions=permissions,
+        source_content_sha256=content["source_content_sha256"],
+        markdown_content=content["markdown_content"],
+    )
+    entry = SkillRegistryEntry(
+        descriptor=descriptor,
+        configured_root_id=content["configured_root_id"],
+        source_observation_id=content["source_observation_id"],
+    )
+    if canonicalize_skill_context_entry(entry) != item.content:
+        raise ValidationError(field, "must use the complete canonical skill shape")
+    if (
+        item.provenance.source_id != entry.source_observation_id
+        or item.provenance.source_version != descriptor.metadata_schema_version
+        or item.provenance.source_locator != descriptor.source_relative_path
+    ):
+        raise ValidationError(field, "must match the outer skill provenance")
+    return entry
+
+
+def _validate_context_packet_components_schema3(
+    task_id: object,
+    task_version: object,
+    event_watermark: object,
+    items: object,
+    omissions: object,
+) -> None:
+    if not isinstance(items, tuple) or not 1 <= len(items) <= MAX_CONTEXT_ITEMS:
+        raise ValidationError("items", "must be a bounded immutable tuple")
+    if not all(isinstance(item, ContextItem) for item in items):
+        raise ValidationError("items", "must contain only ContextItem values")
+    if not isinstance(omissions, tuple) or len(omissions) > MAX_CONTEXT_OMISSIONS:
+        raise ValidationError("omissions", "must be a bounded immutable tuple")
+    if not all(isinstance(omission, ContextOmission) for omission in omissions):
+        raise ValidationError("omissions", "must contain only ContextOmission values")
+    if any(omission.first_omitted_position is None for omission in omissions):
+        raise ValidationError("omissions", "schema 3 omissions must include source positions")
+
+    event_items: list[ContextItem] = []
+    memory_items: list[ContextItem] = []
+    skill_items: list[ContextItem] = []
+    phase = 0
+    for item in items[1:]:
+        kind = item.provenance.source_kind
+        if kind is ContextSourceKind.EVENT and phase == 0:
+            event_items.append(item)
+        elif kind is ContextSourceKind.MEMORY and phase <= 1:
+            phase = 1
+            memory_items.append(item)
+        elif kind is ContextSourceKind.SKILL:
+            phase = 2
+            skill_items.append(item)
+        else:
+            raise ValidationError(
+                "items",
+                "schema 3 order is task, events, memories, then skills",
+            )
+    if len(skill_items) > MAX_EXACT_SKILL_SELECTIONS:
+        raise ValidationError("items", "skill items exceed the explicit selection bound")
+
+    event_omissions: list[ContextOmission] = []
+    memory_omissions: list[ContextOmission] = []
+    skill_omissions: list[ContextOmission] = []
+    omission_phase = 0
+    for omission in omissions:
+        kind = omission.source_kind
+        if kind is ContextSourceKind.EVENT and omission_phase == 0:
+            event_omissions.append(omission)
+        elif kind is ContextSourceKind.MEMORY and omission_phase <= 1:
+            omission_phase = 1
+            memory_omissions.append(omission)
+        elif kind is ContextSourceKind.SKILL:
+            omission_phase = 2
+            skill_omissions.append(omission)
+        else:
+            raise ValidationError(
+                "omissions",
+                "schema 3 omissions must use event, memory, then skill order",
+            )
+    if len(memory_omissions) > 1 or len(skill_omissions) > 1:
+        raise ValidationError("omissions", "memory and skill omissions are singular")
+
+    _validate_context_packet_components_schema2(
+        task_id,
+        task_version,
+        event_watermark,
+        (items[0], *event_items, *memory_items),
+        (*event_omissions, *memory_omissions),
+    )
+
+    entries: list[SkillRegistryEntry] = []
+    start = 1 + len(event_items) + len(memory_items)
+    for offset, item in enumerate(skill_items):
+        if item.provenance.source_kind is not ContextSourceKind.SKILL:
+            raise ValidationError("items", "skill item provenance is invalid")
+        entry = _skill_registry_entry_from_item(
+            item,
+            f"items[{start + offset}].content",
+        )
+        entries.append(entry)
+    entry_tuple = tuple(entries)
+    keys = tuple(skill_registry_entry_sort_key(entry) for entry in entry_tuple)
+    if keys != tuple(sorted(keys)) or len(set(keys)) != len(keys):
+        raise ValidationError("items", "skill items must use canonical unique order")
+    observation_ids = {entry.source_observation_id for entry in entry_tuple}
+    snapshot_ids = {entry.descriptor.snapshot_id for entry in entry_tuple}
+    if len(observation_ids) != len(entry_tuple) or len(snapshot_ids) != len(entry_tuple):
+        raise ValidationError("items", "skill items must use unique identities")
+
+    if not skill_omissions:
+        return
+    omission = skill_omissions[0]
+    if omission.reason is ContextOmissionReason.CANDIDATE_LIMIT:
+        raise ValidationError("omissions", "skill omission cannot use candidate_limit")
+    included_count = len(entry_tuple)
+    if omission.first_omitted_position != included_count:
+        raise ValidationError("omissions", "skill omission position must equal its prefix")
+    if omission.first_omitted_source_id in observation_ids:
+        raise ValidationError("omissions", "first omitted skill is already included")
+    if omission.first_omitted_source_version != SKILL_METADATA_SCHEMA_VERSION:
+        raise ValidationError("omissions", "skill omission version must equal metadata schema")
+    if included_count + omission.omitted_item_count > MAX_EXACT_SKILL_SELECTIONS:
+        raise ValidationError("omissions", "skill omission exceeds selection bound")
+    if omission.reason is ContextOmissionReason.ITEM_LIMIT and len(items) != MAX_CONTEXT_ITEMS:
+        raise ValidationError("omissions", "skill item_limit requires all item slots")
+    if omission.reason is ContextOmissionReason.BYTE_LIMIT and len(items) >= MAX_CONTEXT_ITEMS:
+        raise ValidationError("omissions", "skill byte_limit requires an available item slot")

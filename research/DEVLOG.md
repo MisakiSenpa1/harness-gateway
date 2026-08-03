@@ -358,3 +358,75 @@ dependency_impact: none
 migration_impact: none
 production_impact: none
 ```
+
+## 2026-08-04 V2.2 Skill Registry implementation candidate
+
+- The user separately authorized V2.2-only implementation after ChatGPT Web
+  accepted the substantive plan at
+  `0f751bbdd972a9921f2d41485be7e0ce3325eba1` and its documentation closeout at
+  `985b3e0f51d679f3de00734f15037f8f14a6cb5b`.
+- Created and pushed only `task/v2-skill-registry` from exact closeout base
+  `985b3e0f51d679f3de00734f15037f8f14a6cb5b`. The pre-implementation baseline
+  passed 150/150 tests and compileall; no permanent ref moved.
+- Added frozen Skill scopes, declarative permissions, finite failures, strict
+  SemVer, immutable descriptors/observations/builds, exact requests/results,
+  canonical source/snapshot/binding/observation/build identities, and explicit
+  schema-3 context contracts while preserving schema-1/schema-2 APIs and bytes.
+- Added trusted configured-root validation for canonical repository, Linux, and
+  Windows path profiles with frozen non-plaintext root/configuration digests.
+  Administrator absolute paths remain construction-private and are neither
+  persisted in plaintext nor exposed through public results, packets, events,
+  or errors.
+- Added the restricted inert `SKILL.md` parser and deterministic bounded BFS
+  loader. Supported Linux uses directory FDs, no-follow opens, and `statx`
+  mount IDs; supported Windows uses parent-handle `NtCreateFile`, exact
+  directory enumeration, reparse/file identity, and local non-aliased drive
+  proof. Both paths use two complete manifest passes, same-pass namespace
+  reopening, global bounds, alias/hard-link/mount rejection, and exhaustive
+  handle cleanup. There is no string-path fallback.
+- Added the explicit `SkillRegistry` refresh/list/snapshot/version facade. A
+  refresh now proves the operation task's persisted project root before its
+  first filesystem pass and revalidates that fact again inside the write
+  transaction after the one-shot source callback. Storage-only reads never
+  touch live sources.
+- Added immutable `0003_skill_snapshots.sql` with exactly eight tables, 18
+  named indexes, and 23 triggers. Persistence reserves empty configured roots,
+  enforces persistent same-version conflicts, writes one bounded build event,
+  is idempotent/concurrency-safe under `BEGIN IMMEDIATE`, verifies canonical
+  reachability/readiness, and never updates or deletes historical Skill rows.
+- Closed schema-2 upgrade atomicity by checking existing Memory/FTS readiness
+  inside the same transaction before applying `0003`; an injected failure
+  leaves migration version 2 and creates no Skill table. `0001_core.sql` and
+  `0002_memory.sql` remain unchanged.
+- Added one-transaction schema-3 task/event/optional-memory/exact-skill reads
+  and an exact-size oracle for lexicographically maximal event/memory/skill
+  prefixes. Property tests compare skill-only, memory/skill, and full
+  event/memory/skill fitting against brute force at exact byte boundaries.
+- Expanded failure injection across every revalidation/preflight/insert/event/
+  precommit boundary. All fragments and the build event roll back together.
+- Final focused Skill suite: 79 tests run, 78 passed, and one native Windows
+  directory-link fixture skipped with `winerror=1314`. The ten pre-existing
+  task/event/context/memory/storage modules still pass 150/150. The complete
+  suite runs 229 tests: 228 pass and the same one fixture is skipped. Native
+  Windows traversal and hard-link rejection pass; fake adapters cover the
+  unavailable link/reparse/mount failures.
+- The candidate adds no dependency, model/provider, Agent loop, MCP transport/
+  client, Tool Broker, command execution, network installation, plugin import,
+  automatic selection/refresh, delegation, V2.3, experiment, deployment, or
+  production Coding Tools MCP/sandbox/system change.
+
+```text
+change_origin: codex-bootstrap
+required_base: 985b3e0f51d679f3de00734f15037f8f14a6cb5b
+branch: task/v2-skill-registry
+plan_review_status: accepted
+accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
+implementation_authorized: v2.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v2.2-only
+experiment_eligible: false
+deployed: false
+v2_3_authorized: false
+```

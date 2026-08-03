@@ -68,6 +68,7 @@ from harness_gateway.core.contracts import (
     MAX_MEMORY_TAGS,
     MAX_MEMORY_TITLE_BYTES,
     MEMORY_CONTEXT_PACKET_SCHEMA_VERSION,
+    SKILL_CONTEXT_PACKET_SCHEMA_VERSION,
     SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS,
 )
 from harness_gateway.memory.search import (
@@ -686,8 +687,9 @@ class MemoryContractTests(unittest.TestCase):
     def test_finite_errors_and_compatibility_constants(self) -> None:
         self.assertEqual(1, CONTEXT_PACKET_SCHEMA_VERSION)
         self.assertEqual(2, MEMORY_CONTEXT_PACKET_SCHEMA_VERSION)
-        self.assertEqual((1, 2), SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS)
-        self.assertEqual(2, LATEST_CONTEXT_PACKET_SCHEMA_VERSION)
+        self.assertEqual(3, SKILL_CONTEXT_PACKET_SCHEMA_VERSION)
+        self.assertEqual((1, 2, 3), SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS)
+        self.assertEqual(3, LATEST_CONTEXT_PACKET_SCHEMA_VERSION)
         self.assertEqual(1, INITIAL_MEMORY_REVISION_VERSION)
         self.assertEqual(1_000, MAX_MEMORY_SEARCH_CANDIDATES)
         self.assertEqual(100, MAX_MEMORY_SEARCH_RESULTS)
