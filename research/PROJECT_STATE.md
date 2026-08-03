@@ -146,7 +146,42 @@ created. V2.2 and V2.3 work remain unauthorized. Accepted state is
 `merge_status: merged`,
 `implementation_scope: v2.1-only`, and `experiment_eligible: false`.
 
+## V2.2 Skill Registry planning candidate
+
+The documentation-only V2.2 Skill Registry plan is now prepared on
+`task/v2-skill-registry-plan` from exact accepted closeout base
+`939c689cd71e072ff6e11e7a39582c1d511b4c51`. It is pending substantive ChatGPT
+review and does not authorize implementation.
+
+The candidate freezes configured repository/administrator roots, bounded
+deterministic discovery, a restricted metadata grammar, strict SemVer, finite
+declarative permissions, immutable content snapshots, explicit source
+provenance and registry builds, persistent same-version conflict detection,
+and exact list/snapshot/version operations. Filesystem access is capability-
+gated and fail closed: supported Linux and Windows paths require component-wise
+handle-relative/no-follow traversal, stable identity plus mount/volume checks,
+and two complete bounded manifest passes with no string-path fallback.
+
+The planned additive schema-3 storage has eight immutable tables, including a
+global configured-root reservation and a complete ordered build-root manifest
+so empty roots remain part of configuration identity. Planned context schema 3
+uses separately named skill-aware factory/service operations, exact immutable
+build membership, source-observation provenance, task/event/memory/skill
+priority, and lexicographically maximal bounded prefix fitting. Accepted
+schema-1 and schema-2 APIs, bytes, digests, migrations, and behavior remain
+unchanged.
+
+No V2.2 runtime, `0003_skill_snapshots.sql`, tests, dependency, service,
+deployment, experiment reference, or V2.3 work is present. Current planning
+state is `review_status: pending-chatgpt-review`,
+`plan_review_status: pending-chatgpt-review`,
+`implementation_authorized: false`, `implementation_present: false`,
+`implementation_review_status: pending-chatgpt-review`,
+`implementation_scope: planning-only`, and `experiment_eligible: false`.
+
 ## Next action
 
-Await an explicit user decision on the next separately authorized slice. Do not
-begin V2.2 or V2.3, create an experiment reference, or deploy.
+Submit the V2.2 planning candidate for substantive ChatGPT review. Stop after
+the planning handoff; do not begin implementation until ChatGPT accepts the
+plan and the user separately authorizes V2.2-only implementation. Do not begin
+V2.3, create an experiment reference, or deploy.

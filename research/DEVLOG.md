@@ -289,3 +289,57 @@ implementation_scope: v2.1-only
 experiment_eligible: false
 deployed: false
 ```
+
+## 2026-08-03 V2.2 Skill Registry planning
+
+- Started the documentation-only V2.2 Skill Registry planning candidate on
+  `task/v2-skill-registry-plan` from exact accepted V2.1 closeout base
+  `939c689cd71e072ff6e11e7a39582c1d511b4c51`.
+- Corrected the initial planning task to use the accepted
+  `ContextPacket.create_memory_context(...)` API, remote-first branch tracking,
+  an OS-appropriate active Python 3.11+ interpreter, an optional Desktop
+  worktree, and a fail-closed platform filesystem capability gate.
+- Froze explicit repository and administrator root configuration, a restricted
+  front-matter grammar, strict SemVer, finite declarative permissions, bounded
+  breadth-first discovery, immutable snapshots, source bindings/observations,
+  exact registry builds, duplicate/conflict rules, and the accepted six-key
+  public ordering.
+- Froze Linux and Windows handle-relative/no-follow traversal requirements,
+  two complete bounded manifest passes, mount/volume and alias rejection,
+  component-wise project-root reopening, and no string-path security fallback.
+- Planned additive `0003_skill_snapshots.sql` with eight immutable tables for
+  snapshots, ordered permissions, configured-root reservations, source
+  bindings, observations, builds, ordered build-root manifests, and ordered
+  entries. Empty roots participate in the persisted configuration identity.
+- Planned explicit schema-3 skill context through separately named factory and
+  service operations while preserving schema-1 and schema-2 APIs, canonical
+  bytes, and digests. Skill provenance uses source-observation IDs, and fitting
+  maximizes event/memory/skill prefixes lexicographically with frozen omission
+  reason precedence.
+- Independent design, storage, security-feasibility, exact-base, and final-plan
+  audits found no remaining P0 or P1 issue after corrections.
+- This candidate changes documentation only. It adds no runtime, migration,
+  test, dependency, service, experiment reference, deployment, V2.3 work, or
+  production Coding Tools MCP/sandbox change.
+
+```text
+change_origin: codex-bootstrap
+required_base: 939c689cd71e072ff6e11e7a39582c1d511b4c51
+branch: task/v2-skill-registry-plan
+plan_scope: v2.2-skill-registry-only
+review_status: pending-chatgpt-review
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+implementation_scope: planning-only
+experiment_eligible: false
+deployed: false
+v2_3_authorized: false
+runtime_impact: none
+storage_impact: planning-only
+security_impact: planning-only
+dependency_impact: none
+migration_impact: none
+production_impact: none
+```
