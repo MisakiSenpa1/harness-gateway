@@ -26,7 +26,11 @@ V2.2 plan review status: `accepted`
 
 V2.2 accepted substantive candidate: `0f751bbdd972a9921f2d41485be7e0ce3325eba1`
 
-V2.2 implementation review status: `pending-chatgpt-review`
+V2.2 implementation review status: `accepted`
+
+V2.2 accepted implementation commit: `79c832388e0cc13bf71db0828d980eaf8a529993`
+
+V2.2 merge status: `merged`
 
 V2.2 implementation branch: `task/v2-skill-registry`
 
@@ -64,8 +68,9 @@ accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` and deleted after the
 accepted fast-forward. No experiment reference or deployment was created.
 ChatGPT later accepted the substantive V2.2 plan at
 `0f751bbdd972a9921f2d41485be7e0ce3325eba1`; the user separately authorized
-V2.2-only implementation. Its task-branch candidate remains pending review and
-has not moved a permanent ref.
+V2.2-only implementation. ChatGPT Web accepted the linear implementation at
+`79c832388e0cc13bf71db0828d980eaf8a529993`; the permanent refs carry its
+accepted closeout history. No experiment reference or deployment was created.
 
 ## Required reading
 
@@ -113,14 +118,17 @@ The historical V2.0 branch record and future planning labels are:
 | --- | --- | --- |
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
 | V2.1 | historical `task/v2-memory-service`, deleted after accepted fast-forward | accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` |
-| V2.2 | active candidate `task/v2-skill-registry` | exact accepted plan closeout `985b3e0f51d679f3de00734f15037f8f14a6cb5b` |
+| V2.2 | accepted review branch `task/v2-skill-registry`, retained by server no-delete policy | accepted at `79c832388e0cc13bf71db0828d980eaf8a529993` from exact plan closeout `985b3e0f51d679f3de00734f15037f8f14a6cb5b` |
 | V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
 
 The V2.3 branch name remains a future planning label. The deleted V2.0 and V2.1
-names are historical records only; V2.2 is the current authorized candidate.
-Desktop Codex works only in the authorized task branch and its worktree. It
-never updates a permanent ref, changes worktree topology, merges, or
-force-pushes.
+names are historical records only; V2.2 is the accepted current baseline and
+its review branch is retained by central repository policy.
+During implementation, Desktop Codex works only in the authorized task branch
+and its worktree. It never changes worktree topology, merges, or force-pushes.
+A permanent-ref fast-forward is a separate atomic closeout action that requires
+explicit user authorization and acceptance of the exact documentation-only
+closeout SHA.
 
 ## Module boundaries
 
@@ -679,7 +687,7 @@ V2 excludes:
 ## Review checkpoints
 
 1. **Plan review:** ChatGPT accepted this document. The user separately
-   authorized V2.0 and later V2.1-only implementation.
+   authorized V2.0, V2.1-only, and later V2.2-only implementation.
 2. **V2.0 contract checkpoint:** completed and frozen by the explicit V2.0 authorization.
    Fields, canonical serialization, ordering, limits, failure codes, read
    snapshot, and exact item/byte/candidate omission semantics are documented in
@@ -704,13 +712,17 @@ V2 excludes:
    and `bootstrap/codex` were fast-forwarded to that commit, and historical
    `task/v2-memory-service` was deleted. No experiment reference or deployment
    was created.
-6. **V2.2 security checkpoint:** review discovery roots, restricted metadata
-   grammar, SemVer, permission declarations, path containment, snapshot schema,
-   and limits before coding. Freeze administrator roots as read-only inputs:
-   V2 may read and snapshot validated documents but never write skill files
-   there.
-7. **V2.2 candidate review:** review migration, adversarial path/metadata tests,
-   complete diff, and proof of non-execution before advancing.
+6. **V2.2 security checkpoint:** completed; the accepted plan froze discovery
+   roots, restricted metadata grammar, SemVer, permission declarations, path
+   containment, snapshot schema, and limits before coding. Administrator roots
+   are read-only inputs: V2 may read and snapshot validated documents but never
+   write skill files there.
+7. **V2.2 candidate review:** completed; ChatGPT Web accepted implementation
+   `79c832388e0cc13bf71db0828d980eaf8a529993` after bounded Linux traversal and
+   refresh-write fixes. Trusted-mode Linux passed 232/232 with zero skips and
+   targeted security/write checks passed 5/5. Windows passed 231 tests with one
+   privilege-dependent native link skip. Permanent refs were fast-forwarded to
+   the accepted closeout history; no experiment or deployment was created.
 8. **V2.3 recovery checkpoint:** review manifest/reference schema, exact-version
    resolution, corruption matrix, digest rules, and no-fallback behavior before
    coding. Prefer explicit manifest identity at the recovery boundary; any
@@ -779,14 +791,17 @@ implementation_scope: v2.1-only
 experiment_eligible: false
 ```
 
-## V2.2 implementation-candidate state
+## V2.2 accepted implementation state
 
 The documentation-only V2.2 Skill Registry plan was accepted by ChatGPT at
 substantive candidate `0f751bbdd972a9921f2d41485be7e0ce3325eba1` and closed
 out at `985b3e0f51d679f3de00734f15037f8f14a6cb5b`. The user separately
 authorized V2.2-only implementation on `task/v2-skill-registry` from that exact
-closeout. The candidate adds only the frozen Skill Registry and schema-3
-context slice; it remains unmerged, undeployed, and pending review.
+closeout. ChatGPT Web accepted the linear implementation at
+`79c832388e0cc13bf71db0828d980eaf8a529993`; it adds only the frozen Skill
+Registry and schema-3 context slice. `main`, `stable`, and `bootstrap/codex`
+carry the accepted closeout history. It remains undeployed and was not frozen
+as an experiment; V2.3 remains unauthorized.
 
 ```text
 change_origin: codex-bootstrap
@@ -794,8 +809,9 @@ plan_review_status: accepted
 accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
 implementation_authorized: v2.2-only
 implementation_present: true
-implementation_review_status: pending-chatgpt-review
-merge_status: unmerged
+implementation_review_status: accepted
+accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993
+merge_status: merged
 implementation_scope: v2.2-only
 experiment_eligible: false
 deployed: false

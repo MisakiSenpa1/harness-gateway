@@ -19,14 +19,15 @@ V2.0 is accepted on `main`, `stable`, and `bootstrap/codex`. It is not deployed.
 The accepted commit remains reachable from those permanent refs after deletion
 of the historical implementation branch.
 The accepted V2.1 Memory Service implementation is at
-`3684f5176fa48fed7bc3a4b91db6f1e6cd120887` on `main`, `stable`, and
-`bootstrap/codex`. Its historical implementation branch was deleted after the
-accepted fast-forward. The current runtime uses schema version `2`, immutable
-`0001_core.sql`, additive `0002_memory.sql`, and a 150-test deterministic
-offline suite. It is not deployed or frozen as an experiment. V2.2 Skills and
-V2.3 recovery were not part of that accepted checkpoint. The separately
-authorized V2.2 implementation is now an unmerged candidate on
-`task/v2-skill-registry`; V2.3 remains unauthorized.
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. ChatGPT Web subsequently accepted
+the separately authorized V2.2 Skill Registry implementation at
+`79c832388e0cc13bf71db0828d980eaf8a529993`; `main`, `stable`, and
+`bootstrap/codex` carry its closeout history. The current runtime uses schema
+version `3` with immutable `0001_core.sql`, `0002_memory.sql`, and
+`0003_skill_snapshots.sql`. Trusted-mode Linux passed 232/232 with zero skips;
+Windows executed 232 tests with 231 passing and one privilege-dependent native
+directory-link skip. It is not deployed or frozen as an experiment, and V2.3
+remains unauthorized.
 
 ## Scope
 
@@ -131,7 +132,7 @@ later or "latest" packet schema. Existing `ContextPacket.create(...)` and
 accepted canonical bytes and digests. Accepted V2.1 uses separate explicit
 schema-2 constants and separately named factory/service operations; it does not
 dispatch these existing APIs to schema 2.
-The V2.2 candidate follows the same additive rule for schema 3 through
+Accepted V2.2 follows the same additive rule for schema 3 through
 `ContextPacket.create_skill_context(...)` and
 `ContextService.build_context_with_skills(...)`; schema-1 and schema-2 APIs and
 canonical bytes remain unchanged.
@@ -359,21 +360,22 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
   canonical bytes and digests.
 - The accepted V2.0 checkpoint used database schema version `1` with only
   `0001_core.sql`.
-- The current accepted V2.1 runtime uses database schema version `2` with
+- The accepted V2.1 checkpoint used database schema version `2` with
   byte-identical `0001_core.sql` and additive `0002_memory.sql`.
 - Accepted schema-2 memory context uses separately named constants, factory,
   parser, and `build_context_with_memory(...)` service operation.
-- The V2.2 candidate uses schema version `3`, adds only
+- Accepted V2.2 uses schema version `3`, adds only
   `0003_skill_snapshots.sql`, and exposes schema-3 context only through the
   separately named skill factory/parser/service path.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.
 - The focused V2.0 suite contains 49 tests; the accepted complete suite contains
-  68 deterministic offline tests at the V2.0 checkpoint. The current accepted
-  V2.1 complete suite contains 150 deterministic offline tests. The V2.2
-  candidate suite runs 229 tests: 228 pass and one privilege-dependent native
-  Windows directory-link fixture is skipped.
+  68 deterministic offline tests at the V2.0 checkpoint. The accepted V2.1
+  complete suite contains 150 deterministic offline tests. The V2.2 suite runs
+  232 tests: trusted-mode Linux passes 232/232 with zero skips, while Windows
+  passes 231 with one privilege-dependent native directory-link fixture
+  skipped.
 
 Run from the repository root:
 

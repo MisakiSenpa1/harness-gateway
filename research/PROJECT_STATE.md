@@ -57,8 +57,9 @@ Completed:
 - authoritative Tokyo VPS verification passed with all 19 offline tests
 - `task/v1-core-skeleton` retained at the accepted implementation commit
 - `main`, `stable`, and `bootstrap/codex` carrying the accepted V1 runtime,
-  accepted V2.0 Context Foundation, and accepted V2.1 Memory Service through
-  `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`
+  accepted V2.0 Context Foundation, accepted V2.1 Memory Service, and accepted
+  V2.2 Skill Registry through
+  `79c832388e0cc13bf71db0828d980eaf8a529993`
 - `experiment/v1` frozen at the accepted commit
 - V1.0 execution plan closed with `review_status: accepted` and
   `experiment_eligible: true`
@@ -70,7 +71,7 @@ Completed:
   Service, Skill Registry, delegation, or second model loop.
 - Coding Tools MCP remains the sole coding execution backend.
 
-## Accepted V2.0 and V2.1 baseline
+## Accepted V2.0, V2.1, and V2.2 baseline
 
 ChatGPT reviewed and accepted the substantive V2 durable capability-layer plan
 on `task/v2-capability-plan`, prepared from
@@ -97,11 +98,13 @@ complete 68-test deterministic offline suite passed.
 
 The accepted V2.0 checkpoint remains model-free and read-only. At that
 checkpoint, the database schema was version `1` with only `0001_core.sql`.
-The current accepted V2.1 baseline is schema version `2` with immutable
-`0001_core.sql` and additive `0002_memory.sql`; it adds no dependency, MCP
-transport/client, Tool Broker, model call, skills, recovery, code/symbol index,
-embedding/vector search, automatic context compression, delegation, Pi/Hermes
-Agent loop, network installation, plugin execution, or production deployment.
+The accepted V2.1 checkpoint used schema version `2` with immutable
+`0001_core.sql` and additive `0002_memory.sql`. The current accepted V2.2
+baseline is schema version `3` with additive `0003_skill_snapshots.sql`; it adds
+no dependency, MCP transport/client, Tool Broker, model call, recovery,
+code/symbol index, embedding/vector search, automatic context compression,
+delegation, Pi/Hermes Agent loop, network installation, plugin execution, or
+production deployment.
 
 ChatGPT accepted the documentation-only V2.1 Memory Service plan on
 `task/v2-memory-plan`; the accepted substantive candidate is
@@ -139,8 +142,9 @@ This V2.1 implementation was reviewed and accepted at
 to the accepted V2.1 baseline; no deployment or experiment reference was
 created. V2.2 documentation-only planning was accepted at
 `0f751bbdd972a9921f2d41485be7e0ce3325eba1`; the user subsequently authorized
-V2.2-only implementation. Its task-branch candidate remains pending review,
-while all V2.3 work remains unauthorized. Accepted V2.1 state is
+V2.2-only implementation, and ChatGPT Web accepted it at
+`79c832388e0cc13bf71db0828d980eaf8a529993`. All V2.3 work remains unauthorized.
+Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -149,14 +153,14 @@ while all V2.3 work remains unauthorized. Accepted V2.1 state is
 `merge_status: merged`,
 `implementation_scope: v2.1-only`, and `experiment_eligible: false`.
 
-## Accepted V2.2 Skill Registry plan and implementation candidate
+## Accepted V2.2 Skill Registry
 
 ChatGPT Web accepted the documentation-only V2.2 Skill Registry plan at
 substantive candidate `0f751bbdd972a9921f2d41485be7e0ce3325eba1` on
 `task/v2-skill-registry-plan`, descended from exact accepted closeout base
 `939c689cd71e072ff6e11e7a39582c1d511b4c51`. Plan acceptance does not authorize
-implementation by itself; the later user authorization applies only to the
-current V2.2 candidate.
+implementation by itself; the later user authorization applied only to the
+V2.2 Skill Registry implementation scope.
 
 The accepted plan freezes configured repository/administrator roots, bounded
 deterministic discovery, a restricted metadata grammar, strict SemVer, finite
@@ -167,16 +171,16 @@ gated and fail closed: supported Linux and Windows paths require component-wise
 handle-relative/no-follow traversal, stable identity plus mount/volume checks,
 and two complete bounded manifest passes with no string-path fallback.
 
-The candidate additive schema-3 storage has eight immutable tables, including a
+The accepted additive schema-3 storage has eight immutable tables, including a
 global configured-root reservation and a complete ordered build-root manifest
-so empty roots remain part of configuration identity. Candidate context schema 3
+so empty roots remain part of configuration identity. Accepted context schema 3
 uses separately named skill-aware factory/service operations, exact immutable
 build membership, source-observation provenance, task/event/memory/skill
 priority, and lexicographically maximal bounded prefix fitting. Accepted
 schema-1 and schema-2 APIs, bytes, digests, migrations, and behavior remain
 unchanged.
 
-The authorized implementation candidate is isolated on
+The authorized implementation was developed on review branch
 `task/v2-skill-registry` from exact base
 `985b3e0f51d679f3de00734f15037f8f14a6cb5b`. It implements the frozen inert
 Skill contracts/parser, configured-root policy, Linux/Windows secure traversal,
@@ -202,26 +206,36 @@ A regression with 24 unrelated task/event/build histories traces the write SQL
 and proves no global verifier, integrity/FK pragma, or unscoped history read is
 used by normal persistence.
 
-The complete deterministic Windows suite now runs 232 tests: 231 pass and one
-native Windows directory-link fixture is skipped because this account lacks
-link-creation privilege. Native Windows traversal and hard-link rejection pass;
-deterministic adapters cover Linux Landlock-style path-only traversal and the
-unavailable reparse/mount cases. The same result and compileall pass on the
-minimum supported CPython 3.11.15 runtime; dependencies and all three migration
-files are unchanged. The local host has neither WSL nor Docker, so real
-trusted-mode Linux execution remains required in the exact-SHA Web re-review.
+The linear review-fix implementation at
+`79c832388e0cc13bf71db0828d980eaf8a529993` was accepted with no remaining P0,
+P1, or required-change findings. Authoritative trusted-mode Linux used Python
+3.12.3 with Landlock ABI 4 and passed 232/232 with zero skips; all three real
+native loader/link cases and the targeted 5/5 security/write checks passed.
+The complete deterministic Windows suite executes 232 tests on both CPython
+3.11.15 and 3.14.6: 231 pass and one native directory-link fixture skips because
+this account lacks link-creation privilege. Native Windows traversal and
+hard-link rejection pass. Compileall, migration/dependency identity, negative-
+capability scans, diff checks, and fsck pass; fsck reports only four pre-existing
+dangling blobs.
 
-Current candidate state is `review_status: pending-chatgpt-review`,
+After explicit user authorization and exact documentation closeout acceptance,
+`main`, `stable`, and `bootstrap/codex` were atomically fast-forwarded to the
+accepted V2.2 closeout history. The review branch remains available because the
+central repository prohibits branch deletion. No deployment or experiment
+reference was created.
+
+Current accepted state is `review_status: accepted`,
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1`,
 `implementation_authorized: v2.2-only`, `implementation_present: true`,
-`implementation_review_status: pending-chatgpt-review`,
-`merge_status: unmerged`, `implementation_scope: v2.2-only`,
+`implementation_review_status: accepted`,
+`accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993`,
+`merge_status: merged`, `implementation_scope: v2.2-only`,
 `experiment_eligible: false`, `deployed: false`, and
 `v2_3_authorized: false`.
 
 ## Next action
 
-Submit the exact full SHA of the linear V2.2 review-fix candidate to ChatGPT Web
-for substantive trusted-mode Linux and bounded-write re-review. Do not merge,
-begin V2.3, create an experiment reference, move a permanent ref, or deploy.
+Keep V2.2 undeployed and do not create an experiment reference or begin V2.3.
+Any V2.3 plan, implementation authorization, or deployment remains a separate
+future decision.

@@ -487,3 +487,45 @@ experiment_eligible: false
 deployed: false
 v2_3_authorized: false
 ```
+
+## 2026-08-04 V2.2 implementation review and closeout
+
+- ChatGPT Web accepted exact linear implementation
+  `79c832388e0cc13bf71db0828d980eaf8a529993` after re-review, with no remaining
+  P0, P1, or required-change findings.
+- The authoritative trusted-mode Linux environment used Python 3.12.3 and
+  Landlock ABI 4. Its complete suite passed 232/232 with zero skips; all three
+  real native loader/link cases and the targeted 5/5 security/write checks ran
+  and passed.
+- Local Windows validation executed all 232 tests under CPython 3.11.15 and
+  3.14.6: 231 passed and the same native directory-link fixture skipped because
+  the account lacks link-creation privilege. Native traversal and hard-link
+  rejection passed. Compileall, diff checks, migration/dependency identity,
+  negative-capability scans, and `git fsck --full` passed; fsck reported only
+  four pre-existing dangling blobs.
+- The user separately authorized the V2.2 documentation closeout and
+  fast-forward of only `main`, `stable`, and `bootstrap/codex`. After exact
+  closeout acceptance those three server refs were atomically fast-forwarded to
+  the accepted history. The review branch remains because central repository
+  policy prohibits branch deletion.
+- The accepted baseline is database schema version `3` with immutable
+  `0001_core.sql`, `0002_memory.sql`, and `0003_skill_snapshots.sql`. No
+  dependency, deployment, experiment ref, V2.3, production MCP/sandbox/system
+  change, model/Agent loop, or delegation was introduced by closeout.
+
+```text
+change_origin: codex-bootstrap
+required_base: 985b3e0f51d679f3de00734f15037f8f14a6cb5b
+branch: task/v2-skill-registry
+plan_review_status: accepted
+accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
+implementation_authorized: v2.2-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993
+merge_status: merged
+implementation_scope: v2.2-only
+experiment_eligible: false
+deployed: false
+v2_3_authorized: false
+```

@@ -26,8 +26,9 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 - `experiment/v1` is frozen at the accepted implementation commit and must not
   be moved.
 - `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime,
-  accepted V2.0 Context Foundation, and accepted V2.1 Memory Service through
-  `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
+  accepted V2.0 Context Foundation, accepted V2.1 Memory Service, and accepted
+  V2.2 Skill Registry through
+  `79c832388e0cc13bf71db0828d980eaf8a529993`.
 - All 19 deterministic offline tests and the authoritative Tokyo VPS
   verification passed.
 - The dedicated `harnessgit` Ed25519 workflow is the stable Git receive path.
@@ -38,7 +39,7 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 These accepted-baseline facts do not change the pending-review audit defaults
 for new `task/*` branch handoffs below.
 
-## Accepted V2.0 and V2.1 baseline
+## Accepted V2.0, V2.1, and V2.2 baseline
 
 ChatGPT accepted the V2 capability-layer plan, and the user separately
 authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
@@ -70,13 +71,26 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   suite passed 150/150.
 - `main`, `stable`, and `bootstrap/codex` were fast-forwarded to the accepted
   V2.1 commit. The merged `task/v2-memory-service` branch was then deleted.
-- Database schema version `2` and both immutable migrations, `0001_core.sql`
-  and `0002_memory.sql`, are now the accepted baseline.
-- No experiment reference was created and no production deployment occurred.
+- V2.1 retained database schema version `2` with immutable `0001_core.sql` and
+  `0002_memory.sql`.
 - The V2.2 Skill Registry plan was accepted at
   `0f751bbdd972a9921f2d41485be7e0ce3325eba1`. The user separately authorized
-  V2.2-only implementation; its candidate remains isolated on
-  `task/v2-skill-registry` pending ChatGPT review.
+  V2.2-only implementation from exact closeout base
+  `985b3e0f51d679f3de00734f15037f8f14a6cb5b`; ChatGPT Web reviewed and accepted
+  the linear implementation at
+  `79c832388e0cc13bf71db0828d980eaf8a529993`.
+- V2.2 adds the inert Skill Registry, immutable `0003_skill_snapshots.sql`, and
+  explicit schema-3 skill context while preserving schema-1/schema-2 APIs and
+  bytes. Database schema version `3` and all three immutable migrations are now
+  the accepted baseline.
+- The authoritative trusted-mode Linux suite passed 232/232 with zero skips.
+  The complete Windows suite executed 232 tests on CPython 3.11.15 and 3.14.6:
+  231 passed and one native directory-link fixture skipped for missing account
+  privilege.
+- `main`, `stable`, and `bootstrap/codex` were fast-forwarded to the accepted
+  V2.2 closeout history. The review task branch is retained under the central
+  repository's no-delete policy.
+- No experiment reference was created and no production deployment occurred.
 - V2.3 recovery remains unauthorized.
 - Accepted V2.1 facts are `plan_review_status: accepted`,
   `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
@@ -86,27 +100,30 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `merge_status: merged`, `implementation_scope: v2.1-only`, and
   `experiment_eligible: false`.
 
-## V2.2 implementation candidate
+## Accepted V2.2 Skill Registry
 
 - Exact implementation base:
   `985b3e0f51d679f3de00734f15037f8f14a6cb5b`.
-- Candidate branch: `task/v2-skill-registry`; it is not merged, deployed, or
-  frozen as an experiment.
-- The candidate adds strict inert Skill contracts and parsing, configured-root
-  validation, capability-gated Linux/Windows no-follow traversal, immutable
-  registry builds, additive `0003_skill_snapshots.sql`, and explicit schema-3
-  skill context while preserving schema-1/schema-2 APIs and bytes.
-- Candidate database schema version is `3`; `0001_core.sql` and
+- Review branch: `task/v2-skill-registry`; the central repository retains it as
+  accepted review history.
+- The accepted implementation adds strict inert Skill contracts and parsing,
+  configured-root validation, capability-gated Linux/Windows no-follow
+  traversal, immutable registry builds, additive `0003_skill_snapshots.sql`,
+  and explicit schema-3 skill context while preserving schema-1/schema-2 APIs
+  and bytes.
+- Accepted database schema version is `3`; `0001_core.sql` and
   `0002_memory.sql` remain immutable.
-- The complete deterministic suite runs 229 tests: 228 pass and one native
-  Windows directory-link fixture is skipped because the current account lacks
-  link-creation privilege. Native Windows traversal and hard-link rejection
-  pass; injected reparse/mount failures remain covered.
-- Candidate facts are `plan_review_status: accepted`,
+- ChatGPT Web accepted exact implementation commit
+  `79c832388e0cc13bf71db0828d980eaf8a529993` after trusted-mode Linux passed
+  232/232 with zero skips. The complete Windows suite executed 232 tests: 231
+  passed and one privilege-dependent directory-link fixture skipped; native
+  traversal and hard-link rejection passed.
+- Accepted facts are `plan_review_status: accepted`,
   `accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1`,
   `implementation_authorized: v2.2-only`, `implementation_present: true`,
-  `implementation_review_status: pending-chatgpt-review`,
-  `merge_status: unmerged`, `implementation_scope: v2.2-only`,
+  `implementation_review_status: accepted`,
+  `accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993`,
+  `merge_status: merged`, `implementation_scope: v2.2-only`,
   `experiment_eligible: false`, `deployed: false`, and
   `v2_3_authorized: false`.
 
@@ -159,6 +176,11 @@ future APIs speculatively.
 
 Desktop Codex must create a `task/*` branch from `bootstrap/codex`, push only
 that task branch, and never merge or force-push.
+
+A permanent-ref fast-forward is a separate closeout operation, not part of the
+task implementation workflow. It requires explicit user authorization and
+ChatGPT acceptance of the exact documentation-only closeout SHA, and it must be
+atomic and fast-forward-only.
 
 ## Engineering requirements
 

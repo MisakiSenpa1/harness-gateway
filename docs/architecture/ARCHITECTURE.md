@@ -29,11 +29,8 @@ Workspace and operating-system execution
 This diagram represents the planned complete Harness architecture. It does not
 represent the current accepted runtime: V1.0 has no MCP server or client, and
 accepted V2.0 adds deterministic task/event context assembly. The accepted
-V2.1 Memory Service is now part of the accepted runtime at
-`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
-The separately authorized V2.2 Skill Registry implementation is an unmerged
-candidate on `task/v2-skill-registry`; it is not yet part of the accepted
-runtime.
+V2.1 Memory Service and V2.2 Skill Registry are now part of the accepted runtime
+through `79c832388e0cc13bf71db0828d980eaf8a529993`.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -56,7 +53,7 @@ V1.0 has no MCP transport, Coding Tools MCP client, Tool Broker, Context
 Service, Memory Service, Skill Registry, delegation, or second Agent/model
 loop.
 
-## Accepted V2.0 and V2.1 runtime boundary
+## Accepted V2.0, V2.1, and V2.2 runtime boundary
 
 The V2 durable capability plan is documented in
 `docs/exec-plans/active/v2-capability-layer.md`. ChatGPT has reviewed and
@@ -83,8 +80,11 @@ offline suite. It is not deployed and no experiment reference was created.
 ChatGPT accepted the V2.2 plan at
 `0f751bbdd972a9921f2d41485be7e0ce3325eba1`; the user then authorized V2.2-only
 implementation from exact closeout base
-`985b3e0f51d679f3de00734f15037f8f14a6cb5b`. That candidate remains pending
-review, unmerged, and undeployed. V2.3 recovery remains unauthorized.
+`985b3e0f51d679f3de00734f15037f8f14a6cb5b`. ChatGPT Web accepted the linear
+implementation at `79c832388e0cc13bf71db0828d980eaf8a529993` after trusted-mode
+Linux passed 232/232 with zero skips. `main`, `stable`, and `bootstrap/codex`
+carry the accepted closeout history. It remains undeployed and has no
+experiment reference; V2.3 recovery remains unauthorized.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -116,7 +116,7 @@ memory-context snapshot contracts. It keeps
 `CONTEXT_PACKET_SCHEMA_VERSION = 1` for the accepted schema-1 waist and adds a
 separate explicit schema-2 memory path.
 
-The V2.2 candidate additively defines inert Skill descriptors, observations,
+Accepted V2.2 additively defines inert Skill descriptors, observations,
 registry builds and exact requests/results, plus a separately named schema-3
 skill-context path. It does not redirect schema-1 or schema-2 callers.
 
@@ -167,7 +167,7 @@ supported- and latest-version constants, a separately named memory factory, and
 `build_context_with_memory(...)`; no accepted schema-1 constant, canonical
 byte, digest, or API silently advances to schema 2.
 
-The V2.2 candidate similarly adds
+Accepted V2.2 similarly adds
 `SKILL_CONTEXT_PACKET_SCHEMA_VERSION = 3`,
 `ContextPacket.create_skill_context(...)`, and
 `build_context_with_skills(...)`. It reads exact persisted build membership in
@@ -217,11 +217,11 @@ fallback, or schema/migration rewrite.
 
 ### `skills/`
 
-No Skill Registry exists in accepted V1.0 or the accepted permanent-ref
-runtime. The V2.2 candidate loads only explicitly configured repository or
-administrator `SKILL.md` roots through bounded, platform-proven no-follow
-filesystem capabilities. It validates restricted metadata and content and
-creates immutable snapshots, observations, and exact registry builds.
+No Skill Registry existed in accepted V1.0, V2.0, or V2.1. Accepted V2.2 loads
+only explicitly configured repository or administrator `SKILL.md` roots through
+bounded, platform-proven no-follow filesystem capabilities. It validates
+restricted metadata and content and creates immutable snapshots, observations,
+and exact registry builds.
 
 Loading remains inert: it grants no permission, imports or executes no skill,
 performs no network download/installation, and has no watcher or implicit
@@ -262,9 +262,9 @@ ordered task events as an immutable storage-facing contract. No raw SQLite
 connection escapes storage. Accepted V2.1 adds the reviewed additive
 `0002_memory.sql` without modifying `0001_core.sql`.
 
-The V2.2 candidate adds only `0003_skill_snapshots.sql`, with eight immutable
-Skill tables and exact readiness/reachability verification. Existing
-migrations remain byte-identical, and the candidate schema is version `3`.
+Accepted V2.2 adds only `0003_skill_snapshots.sql`, with eight immutable Skill
+tables and exact readiness/reachability verification. Existing migrations
+remain byte-identical, and the accepted schema is version `3`.
 
 The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
@@ -303,7 +303,7 @@ rules.
 The accepted V1.0 runtime boundary above is authoritative. Additional
 capabilities require separately reviewed execution plans.
 
-### V2 (accepted V2.0 and V2.1 runtime)
+### V2 (accepted V2.0, V2.1, and V2.2 runtime)
 
 - V2.0: deterministic bounded `ContextPacket` foundation over task/event inputs
 - V2.1: project/task Memory Service with SQLite FTS5/CJK lexical search
@@ -313,10 +313,10 @@ capabilities require separately reviewed execution plans.
 The V2 plan and V2.0 implementation have been reviewed and accepted. ChatGPT
 accepted the V2.1 plan at substantive candidate
 `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4` and the V2.1-only implementation at
-`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. Permanent refs carry that accepted
-runtime. It remains undeployed and has no experiment reference. The V2.2-only
-candidate is authorized but pending implementation review; V2.3 remains
-unauthorized. Neither the accepted baseline nor the candidate adds MCP
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. ChatGPT then accepted V2.2 at
+`79c832388e0cc13bf71db0828d980eaf8a529993`; permanent refs carry the accepted
+closeout history. The runtime remains undeployed and has no experiment
+reference. V2.3 remains unauthorized. The accepted baseline adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 

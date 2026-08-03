@@ -1,6 +1,6 @@
 # Codex Plan: V2.2 Skill Registry
 
-Status: implementation review-fix candidate
+Status: completed
 
 Change origin: `codex-bootstrap`
 
@@ -10,15 +10,23 @@ Implementation authorized: `v2.2-only`
 
 Implementation present: `true`
 
-Implementation review status: `pending-chatgpt-review`
+Implementation review status: `accepted`
+
+Accepted implementation commit: `79c832388e0cc13bf71db0828d980eaf8a529993`
+
+Merge status: `merged`
 
 Implementation scope: `v2.2-only`
 
 Experiment eligible: `false`
 
+Deployed: `false`
+
+Tests executed: `232`
+
 Planning branch: `task/v2-skill-registry-plan`
 
-Implementation branch: `task/v2-skill-registry`
+Review branch: `task/v2-skill-registry` (retained by server no-delete policy)
 
 Required implementation base: `985b3e0f51d679f3de00734f15037f8f14a6cb5b`
 
@@ -32,6 +40,10 @@ Reviewed implementation candidate: `7ad012f71e926307ab694f504fd28e3a74185fa2`
 
 Reviewed candidate decision: `changes_required` (P0: none; P1: two)
 
+Accepted review-fix candidate: `79c832388e0cc13bf71db0828d980eaf8a529993`
+
+Accepted candidate decision: `accepted` (P0: none; P1: none)
+
 ## Purpose and authorization boundary
 
 Define and freeze the implementation design for the deterministic V2.2 Skill
@@ -41,11 +53,13 @@ subsequently authorized V2.2-only implementation on
 `task/v2-skill-registry`.
 
 ChatGPT Web accepted the substantive plan at
-`0f751bbdd972a9921f2d41485be7e0ce3325eba1`; this closeout changes only review-
-state documentation. The separate user authorization now permits only the
-runtime code, `0003_skill_snapshots.sql`, deterministic tests, and factual
-documentation frozen here. It does not authorize deployment, an experiment
-reference, a permanent-ref merge, or V2.3.
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1`. The separate V2.2-only user
+authorization permitted only the runtime code, `0003_skill_snapshots.sql`,
+deterministic tests, and factual documentation frozen here. ChatGPT Web then
+accepted exact implementation `79c832388e0cc13bf71db0828d980eaf8a529993`.
+The user separately authorized this documentation closeout and fast-forward of
+only `main`, `stable`, and `bootstrap/codex`. Deployment, an experiment
+reference, and V2.3 remain unauthorized.
 
 The accepted plan preserves the exact accepted schema-1 and schema-2 context
 APIs. In particular, the accepted V2.1 factory is
@@ -1429,9 +1443,9 @@ unknown database failures become the accepted stable storage error.
 - There is no background watcher, automatic refresh, implicit current build,
   source fallback, recovery mutation, retention deletion, or deployment work.
 
-## Deterministic candidate test matrix
+## Deterministic implementation test matrix
 
-The implementation candidate adds focused modules for contracts,
+The accepted implementation adds focused modules for contracts,
 parser/SemVer, secure discovery,
 registry/storage, schema-3 context, and migration, while preserving every
 accepted test. At minimum it proves:
@@ -1706,10 +1720,10 @@ The block above is the historical planning closeout. ChatGPT accepted the plan,
 and the user subsequently supplied the separate V2.2-only implementation
 authorization.
 
-## Implementation-candidate handoff
+## Implementation review and accepted closeout
 
-The authorized candidate is isolated on `task/v2-skill-registry` from exact
-base `985b3e0f51d679f3de00734f15037f8f14a6cb5b`. It adds only the frozen V2.2
+The authorized implementation was developed on `task/v2-skill-registry` from
+exact base `985b3e0f51d679f3de00734f15037f8f14a6cb5b`. It adds only the frozen V2.2
 contracts, parser/configuration, secure filesystem loader, registry service,
 eight-table `0003_skill_snapshots.sql`, storage repository, schema-3 context,
 tests, and factual documentation.
@@ -1717,21 +1731,26 @@ tests, and factual documentation.
 ChatGPT Web reviewed initial implementation candidate
 `7ad012f71e926307ab694f504fd28e3a74185fa2` and returned `changes_required`
 with no P0 and two P1 findings: trusted-mode Linux could not read/enumerate `/`,
-and refresh precommit ran repository-wide integrity/history verification. This
-linear review-fix candidate addresses only those findings and associated
-cross-host fixtures.
+and refresh precommit ran repository-wide integrity/history verification. The
+linear review-fix implementation at
+`79c832388e0cc13bf71db0828d980eaf8a529993` addresses only those findings and
+associated cross-host fixtures. ChatGPT Web accepted it with no remaining P0,
+P1, or required-change findings.
 
-The focused Skill suite now runs 82 tests: 81 pass and one native Windows
-directory-link fixture is skipped with `os_error=1314`. The ten pre-existing
-test modules still pass 150/150. The complete deterministic suite runs 232
-tests: 231 pass and the same one fixture is skipped. Native Windows traversal
-and hard-link rejection pass; Linux O_PATH/Landlock-style behavior and bounded
-precommit SQL tracing are covered deterministically. Authoritative real Linux
-trusted-mode execution remains required in the exact-SHA Web re-review. The
-complete result and compileall also pass on minimum-version CPython 3.11.15;
-dependencies/migrations are unchanged, the negative-capability scan passes,
-and `git fsck --full` reports only four pre-existing dangling blobs. Exact
-commit and remote-ref identities are recorded in the SHA-bound handoff.
+The focused Skill suite runs 82 tests: 81 pass and one native Windows directory-
+link fixture skips with `os_error=1314`; the ten pre-existing modules pass
+150/150. The complete Windows suite executes 232 tests on CPython 3.11.15 and
+3.14.6: 231 pass and the same fixture skips. Native traversal and hard-link
+rejection pass. Authoritative trusted-mode Linux used Python 3.12.3 and Landlock
+ABI 4, passed 232/232 with zero skips, and exercised all three real native
+loader/link cases. Targeted security/write checks passed 5/5. Compileall,
+dependency/migration identity, negative-capability scans, diff checks, and
+`git fsck --full` pass; fsck reports only four pre-existing dangling blobs.
+
+After exact documentation closeout acceptance, `main`, `stable`, and
+`bootstrap/codex` were atomically fast-forwarded to this accepted history. The
+review branch remains because the central repository prohibits branch deletion.
+No experiment reference or deployment was created.
 
 ```text
 change_origin: codex-bootstrap
@@ -1741,18 +1760,19 @@ plan_review_status: accepted
 accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
 implementation_authorized: v2.2-only
 implementation_present: true
-implementation_review_status: pending-chatgpt-review
-merge_status: unmerged
+implementation_review_status: accepted
+accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993
+merge_status: merged
 implementation_scope: v2.2-only
 experiment_eligible: false
 deployed: false
 v2_3_authorized: false
-runtime_impact: candidate-only
-storage_impact: additive-schema-3-candidate
+runtime_impact: accepted-v2.2-skill-registry
+storage_impact: additive-schema-3-accepted
 security_impact: capability-gated-read-only-skill-sources
 dependency_impact: none
 migration_impact: additive-0003-only
 production_impact: none
 ```
 
-No merge, deployment, experiment, or V2.3 work follows from this handoff.
+No deployment, experiment, or V2.3 work follows from this closeout.
