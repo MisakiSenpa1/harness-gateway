@@ -215,8 +215,9 @@ version `1`, one current-version optimistic pointer, exact operation-task
 attribution, additive `0002_memory.sql`, fail-closed external-content FTS5, and
 an explicit schema-2 memory-context operation while preserving schema-1
 task/event builds. ChatGPT accepted that substantive plan at
-`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`; the separately authorized
-V2.1-only candidate implements this capability and migration pending review.
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`; ChatGPT subsequently accepted the
+separately authorized V2.1-only implementation at
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887` with this capability and migration.
 
 The packet-version compatibility surface is explicit:
 
