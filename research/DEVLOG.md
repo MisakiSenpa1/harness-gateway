@@ -321,6 +321,15 @@ deployed: false
 - This candidate changes documentation only. It adds no runtime, migration,
   test, dependency, service, experiment reference, deployment, V2.3 work, or
   production Coding Tools MCP/sandbox change.
+- ChatGPT Web substantively reviewed initial candidate
+  `635c1ad2bad5f43aec21493a7d67f6a38ad6cf68`, reported no P0 and two P1
+  documentation issues, and requested a new SHA-bound review candidate.
+- The review correction distinguishes authorized V2.2 documentation-only
+  planning from unauthorized V2.2 implementation, freezes unique Linux and
+  Windows administrator-path bytes plus task-workspace compatibility, binds
+  configured-root hashes to only that representation, expands path/digest/
+  root-ID tests, and preserves a linear history from the exact accepted base.
+  It remains documentation-only and pending ChatGPT review.
 
 ```text
 change_origin: codex-bootstrap

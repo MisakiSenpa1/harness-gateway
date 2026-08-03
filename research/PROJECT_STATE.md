@@ -137,7 +137,9 @@ fast-forward.
 This V2.1 implementation was reviewed and accepted at
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. Permanent refs were fast-forwarded
 to the accepted V2.1 baseline; no deployment or experiment reference was
-created. V2.2 and V2.3 work remain unauthorized. Accepted state is
+created. V2.2 documentation-only planning is authorized and pending
+substantive review; V2.2 runtime implementation and all V2.3 work remain
+unauthorized. Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,

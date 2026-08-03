@@ -139,9 +139,10 @@ repository
 administrator
 ```
 
-Repository scope is visible only within the exact normalized project root of
-the operation task. Administrator scope is operator-configured, read-only
-input and may be visible across projects. Neither scope implies permission,
+Repository scope is visible only within the operation task's exact canonical
+persisted project-root bytes defined below. Administrator scope is an
+operator-configured read-only input and may be visible across projects. Neither
+scope implies permission,
 execution, installation, HOME/global discovery, or inheritance.
 
 ### `SkillPermission`
@@ -169,7 +170,7 @@ Every refresh, list, exact lookup, and schema-3 context build carries:
 | Field | Type | Rule |
 | --- | --- | --- |
 | `operation_task_id` | `str` | existing canonical lowercase task UUID |
-| `project_root` | `str` | normalized absolute path, at most 4,096 UTF-8 bytes, exact match to the operation task's stored workspace root |
+| `project_root` | `str` | exact canonical platform path defined below, at most 4,096 UTF-8 bytes, byte-for-byte equal to the operation task's stored workspace root |
 | `actor` | `str` | nonempty, NUL-free, at most 256 UTF-8 bytes |
 | `trace_id` | `str` | nonempty, NUL-free, at most 256 UTF-8 bytes |
 
@@ -187,7 +188,7 @@ a `core/contracts.py` request/result. It contains:
 | --- | --- | --- |
 | `root_id` | `str` | 1..128 ASCII bytes matching `^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$` |
 | `scope` | `SkillScope` | repository or administrator |
-| `configured_path` | `str` | repository-relative POSIX path or normalized administrator absolute path, at most 4,096 UTF-8 bytes |
+| `configured_path` | `str` | repository-relative POSIX path or exact canonical administrator absolute path defined below, at most 4,096 UTF-8 bytes |
 
 `SkillRegistryConfiguration` contains one through 32 roots as an immutable
 tuple. Root IDs are globally unique. Repository roots precede administrator
@@ -202,14 +203,42 @@ workspace through the secure traversal capability, not `cwd`, string prefix,
 or `Path.resolve()`.
 
 Administrator paths are supplied only through trusted service construction;
-ordinary registry requests cannot add or replace them. They must be normalized
-absolute OS paths with no environment, tilde, PATH, registry, package-manager,
-or HOME expansion. The Registry reads them only through the same secure
-capability and never writes them.
+ordinary registry requests cannot add or replace them. They must already use
+the one canonical platform representation below, with no environment, tilde,
+PATH, registry, package-manager, or HOME expansion. The Registry reads them
+only through the same secure capability and never writes them.
 
-Each root first receives an internal `configured_root_sha256`, the lowercase
-SHA-256 of canonical UTF-8 JSON over exactly schema version 1, root ID, scope,
-and configured path. The registry computes it; callers do not supply it.
+After pure platform-parameterized lexical validation, `skills/config.py`
+computes an internal candidate `configured_root_sha256`: lowercase SHA-256 of
+canonical UTF-8 JSON over exactly schema version 1, root ID, scope, and the
+candidate canonical configured-path bytes. It also computes the candidate
+complete configuration digest from those root fingerprints. Callers do not
+supply either value. Exact handle-relative enumeration later promotes the same
+candidate bytes/digests into `PreparedSkillRegistry` and persistence without
+recomputing or rewriting them; an enumeration mismatch discards the candidate
+and creates no root-ID reservation. The exact per-root preimage shape is:
+
+```json
+{"configured_path":"/opt/harness/skills","configured_root_id":"admin-skills","schema_version":1,"scope":"administrator"}
+```
+
+Serialization uses `ensure_ascii=False`, `allow_nan=False`, sorted keys,
+separators `,` and `:`, and exact UTF-8. A Windows backslash is JSON-escaped in
+the preimage but is not changed in the runtime path. No candidate digest is
+computed for a lexical-profile failure. A digest for an enumeration-mismatched
+candidate is never admitted into a prepared source identity, public result,
+persistent row, or root-ID reservation.
+
+The future digest tests freeze these exact SHA-256 goldens:
+
+- repository root ID `repo-skills`, path `skills`, scope `repository`:
+  `c42b5ef2f2c1d9aecafe1ef4a6822c6ef36389333bf63fe5761772c92a12b33b`;
+- administrator root ID `admin-skills`, Linux path `/opt/harness/skills`:
+  `058053bc0e1eb91b2edac2a8da12fb6f09377e655b1d5b729cc0bc07abccf2b4`;
+- administrator root ID `admin-skills`, Windows runtime path
+  `C:\ProgramData\Harness\skills` (canonical JSON contains
+  `"C:\\ProgramData\\Harness\\skills"`):
+  `46247c65a1d01fe20e4440d067aad8f811be7cdb1f0cc496280054b3e0892f03`.
 
 The complete configuration digest is then lowercase SHA-256 of canonical
 UTF-8 JSON over the ordered, non-plaintext root manifest:
@@ -491,40 +520,139 @@ The registry accepts roots only through an explicit immutable
 current process directory, a package manager, a parent directory, a network
 location, or a failed configuration lookup.
 
+For every path grammar in this plan, a path-control code point means exactly
+U+0000 through U+001F or U+007F through U+009F. Implementations do not derive
+this set from locale, Unicode general categories, or `str.isprintable()`; NUL
+may retain its more specific diagnostic but is inside the same fixed set.
+
 Repository root configuration is unsigned NFC POSIX text relative to the
 operation task's exact project root. It must be nonempty; must not begin with a
 separator, drive, device, or UNC prefix; and must contain only nonempty path
 components other than `.` or `..`. Backslash, repeated separators, trailing
-separator, NUL, control characters, and text that changes under NFC fail.
+separator, NUL, a path-control code point, and text that changes under NFC
+fail.
 Resolution begins from an already opened project-root directory handle, never
 from string concatenation followed by a lexical containment test.
 
-Administrator root configuration is an explicit normalized absolute operator
+Administrator root configuration is an explicit canonical absolute operator
 path. It is not exposed through public results or domain errors. The operator
 configuration supplies its stable `configured_root_id`; deriving an ID from an
 absolute path is prohibited. The registry opens administrator roots read-only
 and never creates, changes, removes, renames, installs, or repairs content.
-Linux opens every absolute component from a retained `/` directory FD; Windows
-accepts only a canonical local drive-absolute path, rejects UNC, device,
-extended-device, and alternate-data-stream forms, and opens every component
-from the explicit volume-root handle. Neither platform performs one absolute
-child open after lexical validation.
 
-On Windows the operation task's stored project root must satisfy the same local
-drive-absolute/device/UNC/ADS rules and open as a non-reparse directory before
-any repository-relative configured root is resolved. Otherwise the filesystem
-capability fails closed without changing the stored task.
+Canonical path handling is validation, not repair. Accepted text must already
+equal the unique representation below. The Registry does not call `realpath`,
+`Path.resolve`, `normpath`, `normcase`, Unicode normalization, separator
+replacement, percent decoding, or case folding to make an input acceptable.
+A configured-path text that would become lexically valid after one of those
+transformations fails with `INVALID_ROOT_CONFIGURATION`; its UTF-8 bytes never
+enter a digest or root-ID reservation. U+FEFF and unpaired surrogate code
+points are also rejected. The pure lexical validator takes an explicit `linux`
+or `windows` platform-family value, so both grammar/byte profiles are testable
+on every host; only the subsequent exact-enumeration/handle conformance adapter
+is host-gated. Trusted bootstrap/runtime selection supplies that value; no
+public request or skill metadata can choose it. A component-case,
+alternate-byte, or 8.3 spelling that passes the shape grammar but differs from
+enumeration fails `PATH_ALIAS_COLLISION` before its candidate digest is
+admitted into prepared or persistent identity.
 
-On Linux the operation task's exact stored project root is also a security
-input, not a pretrusted string. It must be normalized absolute POSIX text and
-is opened from a retained `/` directory FD one enumerated component at a time.
-Every component must byte-match the enumerated name and open with
-`O_NOFOLLOW|O_DIRECTORY`; links and non-directories fail. The resulting
-project-root handle, file identity, and mount identity are captured before any
-repository root is resolved, retained for the pass, and independently reopened
-from `/` and compared during the second manifest pass. Its final mount may be
-the repository boundary; descendants still may not cross the configured-root
-boundary. No one-shot absolute `open()` or lexical fallback is allowed.
+For a Linux administrator `configured_path`, the unique representation is
+either `/` or `/` followed by one or more `/`-separated components. `/` is the
+only accepted trailing-separator case. A non-root path has no trailing `/`.
+Backslash, `//`, an empty component, `.` or `..`, NUL, a path-control code
+point, invalid UTF-8, or text that changes under NFC fails. Each component
+preserves its case and code points; its exact NFC UTF-8 bytes must equal the
+raw name returned by handle-relative directory enumeration. No case-insensitive
+or alternate byte spelling is accepted. The canonical configured-path bytes are
+exactly `configured_path.encode("utf-8")` after those validations, with no
+rewriting.
+
+For a Windows administrator `configured_path`, the unique representation is
+either an uppercase ASCII drive volume root such as `C:\` or that root followed
+by one or more `\`-separated components, such as `C:\ProgramData\Harness`.
+Backslash is the only separator; the drive letter is uppercase; a volume root
+retains exactly one final backslash; and every non-root path has no trailing
+backslash. Forward slash, a lowercase drive letter, drive-relative `C:name`, a
+rooted path without a drive, repeated separators, an empty component, `.` or
+`..`, UNC, `\\.\` device, `\\?\` extended, `\??\` NT, volume-GUID, and
+alternate-data-stream forms all fail. After the drive colon, any colon fails.
+Components must be nonempty NFC text and reject NUL, the fixed path-control set,
+`< > : " / \ | ? *`, a final space or dot, and case-insensitive DOS device
+basenames `CON`, `PRN`, `AUX`, `NUL`, `COM1` through `COM9`, and `LPT1` through
+`LPT9`, including those basenames followed by an extension. Component case is
+preserved: every component must compare ordinally and case-sensitively equal to
+the `FileName` returned by parent-handle-relative enumeration. A different-case
+or 8.3 alias that reaches the same object is noncanonical and fails before a
+digest is retained. The canonical configured-path bytes are the exact UTF-8
+encoding of that accepted native-backslash string; JSON escaping does not
+change them.
+
+Linux opens every absolute component from a retained `/` directory FD. Windows
+opens the uppercase drive volume root explicitly and every child from its
+parent volume/directory handle. Neither platform performs one absolute child
+open after lexical validation. The complete lexical form and exact enumerated
+component spelling are proven before the candidate `configured_root_sha256`
+and `configuration_sha256` are admitted into prepared source identity or
+persistence.
+
+The Windows adapter must additionally prove from the opened volume and DOS
+device mapping that the uppercase drive denotes a local volume, not a mapped
+UNC/remote provider, `SUBST` target, or another object-manager alias. A drive
+letter's lexical shape alone is insufficient. Missing volume-query primitives
+or an ambiguous mapping fails with `UNSUPPORTED_FILESYSTEM_SECURITY`; a proven
+mapped UNC/remote provider fails `MOUNT_BOUNDARY_REJECTED`, while a proven
+`SUBST` or object-manager alias fails `PATH_ALIAS_COLLISION`.
+
+`SkillOperationContext.project_root` is a compatibility assertion, not a new
+normalizer. It must be byte-for-byte equal to the operation task's persisted
+`TaskRecord.workspace_root`, and both values must already satisfy the Linux or
+Windows absolute grammar above. On Windows this means the persisted value uses
+an uppercase drive, native backslashes, the exact volume-root/trailing rules,
+and preserves the component case present in its exact stored bytes. Equivalent
+request spellings such as `c:/work`, `C:\WORK`, or `C:\work\.` do not match
+stored `C:\Work`. An operation mismatch or a noncanonical contract returns
+`INVALID_CONTRACT`. During refresh, missing security primitives/probes return
+`UNSUPPORTED_FILESYSTEM_SECURITY`; a proven
+adapter maps an actual missing, unreadable, reparse/link, mount/volume crossing,
+case/alias mismatch, or replacement to the existing finite `ROOT_MISSING`,
+`ROOT_UNREADABLE`, `LINK_OR_REPARSE_REJECTED`,
+`MOUNT_BOUNDARY_REJECTED`, `PATH_ALIAS_COLLISION`, or `ROOT_CHANGED` code as
+applicable. The Skill layer never rewrites the operation or persisted task. A
+historical task whose stored root does not meet this stricter lexical grammar
+is ineligible for Skill Registry operations and fails closed; existing task
+rows, schema-1/schema-2 context bytes, and accepted
+`normalize_workspace_root(...)` / `normalize_memory_project_root(...)`
+behavior remain unchanged. The new Skill contract rejects rather than
+normalizes an alias input.
+
+Only `refresh_registry` opens or re-enumerates the operation project root and
+configured roots or requires/runs the filesystem capability probe. List, exact
+snapshot/version lookup, and schema-3 context build perform the canonical
+string, task equality, build membership, and persisted digest checks only;
+they never touch the live filesystem. Therefore an accepted historical
+snapshot/build remains readable after its source or project directory
+disappears. No read operation silently refreshes or turns a later path
+disappearance into lookup failure.
+
+Refresh alone additionally proves every project/configured-root component is
+ordinally identical to handle-relative enumeration and that the complete
+volume/mount and identity rules hold. A later missing, renamed, or differently
+cased live path affects a future refresh only; it does not invalidate a
+previously persisted storage-only lookup.
+
+The exact stored Linux project root is likewise a security input, not a
+pretrusted string. After the grammar/equality checks, it is opened from a
+retained `/` directory FD one enumerated component at a time. Every component
+must byte-match the enumerated name and open with
+`O_NOFOLLOW|O_DIRECTORY`; links and non-directories fail. The Windows project
+root is opened by the corresponding volume-root/parent-handle protocol and
+must be a non-reparse directory. The resulting project-root handle, file
+identity, and mount/volume identity are captured before any repository root is
+resolved, retained for the pass, and independently reopened from the platform
+root and compared during the second manifest pass. Its final mount/volume may
+be the repository boundary; descendants still may not cross the
+configured-root boundary. No one-shot absolute `open()` or lexical fallback is
+allowed.
 
 Each configured root is opened with no-follow semantics and captured as a
 `RootIdentity` containing the platform family, stable volume/mount identity,
@@ -534,10 +662,14 @@ persistence. A replaced root fails the whole refresh.
 
 Secure traversal is subject to an explicit platform capability gate:
 
+In this table, the startup probe means refresh-path capability initialization;
+constructing the Registry or performing a storage-only read never runs or
+requires it.
+
 | Platform | Required primitive | V2.2 behavior |
 | --- | --- | --- |
 | Linux | `os.open(..., dir_fd=...)` with `O_CLOEXEC|O_NOFOLLOW` and `O_DIRECTORY` where applicable; `fstat`; and `statx(AT_EMPTY_PATH|AT_SYMLINK_NOFOLLOW)` mount ID through bounded `ctypes` | enabled only when the startup probe proves every flag, directory-FD enumeration, stable identity, and `STATX_MNT_ID` |
-| Windows | `NtCreateFile` with parent `RootDirectory`, `FILE_OPEN_REPARSE_POINT`, synchronous read-only/share flags, and directory/non-directory options; `GetFileInformationByHandleEx`/`NtQueryDirectoryFile` for reparse tag, `FileIdInfo`, link count, timestamps, and handle-relative enumeration | enabled only when the startup probe proves every symbol/flag/identity and all child opens remain parent-handle-relative |
+| Windows | `NtCreateFile` with parent `RootDirectory`, `FILE_OPEN_REPARSE_POINT`, synchronous read-only/share flags, and directory/non-directory options; `GetFileInformationByHandleEx`/`NtQueryDirectoryFile` for reparse tag, `FileIdInfo`, link count, timestamps, and handle-relative enumeration; DOS-device and volume queries proving a local non-aliased drive | enabled only when the startup probe proves every symbol/flag/identity, rejects mapped-UNC/remote/SUBST/object-manager aliases, and keeps all child opens parent-handle-relative |
 | other or incomplete runtime | no proven equivalent for every required invariant | `UNSUPPORTED_FILESYSTEM_SECURITY` before discovery |
 
 There is no path-string, `resolve()`, `realpath`, `commonpath`, `os.walk`, or
@@ -548,10 +680,11 @@ and no retry that follows a link.
 
 The configured root handle establishes the allowed mount/volume boundary. A
 Linux configured root may itself be a mount point; descendants may not cross
-its captured mount ID. On Windows, an explicit drive-volume root is allowed,
-but a mounted-folder root is a reparse point and is rejected together with any
-other reparse configured-root component/final directory. Below an accepted
-root, all symbolic links, junctions, bind/submount or volume crossings, reparse
+its captured mount ID. On Windows, a proven local non-aliased explicit
+drive-volume root is allowed, but a mounted-folder root is a reparse point and
+is rejected together with any other reparse configured-root component/final
+directory. Below an accepted root, all symbolic links, junctions, bind/submount
+or volume crossings, reparse
 points, special files, and filesystem aliases are rejected. A regular source file with link
 count other than one is rejected, so hard links cannot smuggle one physical
 source into multiple logical locations. Repeated stable physical identity
@@ -567,21 +700,25 @@ rejected on every filesystem.
 
 One refresh uses this bounded algorithm:
 
-1. Validate the request, operation task/project identity, complete root
-   configuration, configuration digest, root-count limit, and platform
-   capability before retaining source data.
+1. Validate the request, exact operation task/project-root bytes, complete
+   lexical root configuration, candidate per-root/configuration digests,
+   root-count limit, and platform capability before retaining source data.
 2. Sort configured roots by scope priority (`repository`, then
    `administrator`) and unsigned UTF-8 `configured_root_id`.
 3. Open and capture each configured root identity through the capability
    implementation. Missing, unreadable, wrong-type, link/reparse, or alias
    roots fail the complete refresh, except the explicit Linux mount or Windows
    drive-volume boundary above. The opened root's own mount/volume becomes the
-   descendant boundary.
+   descendant boundary. Exact enumerated component spellings are validated for
+   every root; only after all roots pass are the already computed candidate
+   per-root fingerprints and complete configuration digest admitted into the
+   prepared source identity.
 4. Traverse breadth-first. Root depth is `0`; a child directory increments
    depth once. Sort each directory's raw entry names by normalized unsigned
    UTF-8 bytes before considering them. Names that are not strict UTF-8/NFC,
-   contain a separator/NUL/control, or produce a relative path over 4,096 bytes
-   fail; they are never lossily decoded. Count an entry before filtering it.
+   contain a separator/NUL/path-control code point, or produce a relative path
+   over 4,096 bytes fail; they are never lossily decoded. Count an entry before
+   filtering it.
 5. Hidden entries use no special rule: a leading dot is an ordinary name.
    Only an exact case-sensitive filename `SKILL.md` is a candidate; other
    regular files are counted and ignored. Every directory is traversed unless
@@ -950,7 +1087,7 @@ reservation.
 The binding ID is SHA-256 of canonical UTF-8 JSON over exactly:
 
 ```json
-{"configured_root_id":"repo-skills","name":"example","project_root":"C:/workspace","schema_version":1,"scope":"repository","source_relative_path":"skills/example/SKILL.md","version":"1.2.3"}
+{"configured_root_id":"repo-skills","name":"example","project_root":"/workspace","schema_version":1,"scope":"repository","source_relative_path":"skills/example/SKILL.md","version":"1.2.3"}
 ```
 
 Administrator identity uses `"project_root":null`. Configuration digest and
@@ -1264,9 +1401,11 @@ accepted test. At minimum it proves:
 - frozen/slots immutability, tuple-only collections, direct-construction and
   storage-rehydration validation, equality, repr safety, and every byte limit;
 - exact root/name/path/digest/timestamp grammars and root-configuration digest
-  goldens, per-root scope/path digest goldens, complete ordered build-root
-  manifest reconstruction, and persisted root-ID reuse rejection (including an
-  empty root) without plaintext administrator paths;
+  goldens, Linux and Windows canonical absolute-path UTF-8 byte goldens,
+  per-root scope/path digest goldens stable across close/reopen and process
+  restart, complete ordered build-root manifest reconstruction, and persisted
+  root-ID reuse rejection (including an empty root) without plaintext
+  administrator paths;
 - LF, CRLF, and CR input normalize to the same accepted source identity while
   BOM, invalid UTF-8, NUL, non-NFC metadata, and over-limit raw or normalized
   bytes fail;
@@ -1292,12 +1431,39 @@ accepted test. At minimum it proves:
   under randomized enumeration;
 - boundaries at 32/33 roots, 1,024/1,025 directories, 4,096/4,097 entries,
   256/257 candidates, depth 8/9, file 65,536/65,537 bytes, and path 4,096/4,097
-  bytes;
+  bytes, with the path-byte boundary exercised separately for repository,
+  Linux administrator/project, and Windows administrator/project forms using
+  both ASCII and multibyte NFC components;
 - repository containment, absolute/drive/UNC/backslash/empty/`.`/`..`/NFC
   escapes, Linux project-root parent symlink/rename/reopen races, case-fold
   collisions, aliases, hard links, and duplicate physical identity;
+- Linux administrator-path cases for `/`, trailing/repeated separators,
+  empty/dot components, NFC, case, and raw enumerated-name equality; Windows
+  cases for uppercase/lowercase drives, `C:\` volume root, native/forward and
+  trailing/repeated separators, empty/dot components, UNC/device/extended/NT/
+  volume-GUID paths, ADS, DOS device basenames, NFC, component case, 8.3
+  aliases, and exact enumerated-name equality;
+- equivalent and noncanonical spellings reject before any digest is accepted
+  into identity or reservation;
+  pure lexical failures produce no candidate digest, enumeration aliases never
+  admit their candidate digest into identity/reservation, and accepted path
+  bytes plus per-root/configuration digests have cross-restart goldens, while
+  same-root-ID exact reuse succeeds and changed-path/scope reuse returns
+  `ROOT_ID_REUSED`;
+- Windows operation roots prove byte equality with the persisted
+  `task.workspace_root`, accept exact lexical persisted bytes for storage-only
+  reads even after the directory disappears, require exact live enumeration
+  only for refresh, reject physically equivalent caller spellings and
+  noncanonical historical stored roots without rewriting, and preserve
+  schema-1/schema-2 task/context bytes; Linux operation roots receive the
+  corresponding exact-byte tests;
 - real supported-platform symlink/no-follow behavior and capability-adapter
   tests for Linux bind/submount identity and Windows junction/reparse identity;
+- injected Windows adapter tests map mapped drives/remote-volume providers to
+  `MOUNT_BOUNDARY_REJECTED`, `SUBST`/object-manager aliases to
+  `PATH_ALIAS_COLLISION`, and missing/ambiguous proof capability to
+  `UNSUPPORTED_FILESYSTEM_SECURITY`; unavailable real fixtures are reported
+  separately rather than treated as source coverage;
 - capability absence and unsupported platforms fail before discovery with no
   unsafe fallback;
 - unreadable/missing roots and files, special files, directory mutation, root
@@ -1403,12 +1569,14 @@ change, deployment, experiment ref, or V2.3 work.
 
 ## Planning-candidate validation and branch workflow
 
-The planning candidate must have exact parent
+The planning branch history must descend from exact base
 `939c689cd71e072ff6e11e7a39582c1d511b4c51` on the existing remote branch
-`task/v2-skill-registry-plan`. If the branch is absent locally, first fetch the
-exact remote branch and create a tracking checkout; do not create a divergent
-same-name branch before checking the server. A separate worktree is optional
-for Desktop Codex and, if used, must be an explicit valid local Windows path.
+`task/v2-skill-registry-plan`. The first candidate has that exact parent;
+review-fix commits append linearly and never rewrite prior history. If the
+branch is absent locally, first fetch the exact remote branch and create a
+tracking checkout; do not create a divergent same-name branch before checking
+the server. A separate worktree is optional for Desktop Codex and, if used,
+must be an explicit valid local Windows path.
 ChatGPT Web does not need to create a worktree, and neither surface modifies
 production Coding Tools MCP sandbox policy for this task.
 
