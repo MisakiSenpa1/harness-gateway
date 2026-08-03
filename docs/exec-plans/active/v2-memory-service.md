@@ -45,8 +45,8 @@ at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` adds only the contracts,
 migration, service, search, schema-2 context, tests, and documentation frozen
 here. Permanent refs were fast-forwarded to the accepted implementation
 commit. No experiment reference or deployment was created.
-Permanent-branch merge, experiment creation, and deployment remain separate,
-unauthorized decisions. V2.2 Skills and V2.3 Recovery remain unauthorized.
+Experiment creation and deployment remain separate, unauthorized decisions.
+V2.2 Skills and V2.3 Recovery remain unauthorized.
 
 ## Required reading
 
