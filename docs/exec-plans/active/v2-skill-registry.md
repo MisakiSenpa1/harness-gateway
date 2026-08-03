@@ -1,10 +1,10 @@
 # Codex Plan: V2.2 Skill Registry
 
-Status: planning candidate
+Status: accepted
 
 Change origin: `codex-bootstrap`
 
-Plan review status: `pending-chatgpt-review`
+Plan review status: `accepted`
 
 Implementation authorized: `false`
 
@@ -20,6 +20,8 @@ Planning branch: `task/v2-skill-registry-plan`
 
 Required planning base: `939c689cd71e072ff6e11e7a39582c1d511b4c51`
 
+Accepted substantive candidate: `0f751bbdd972a9921f2d41485be7e0ce3325eba1`
+
 Accepted V2.1 implementation: `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`
 
 ## Purpose and authorization boundary
@@ -29,13 +31,15 @@ Registry on top of the accepted and closed-out V2.1 baseline. This document,
 the factual planning entries in `research/DEVLOG.md`, and the factual current
 state in `research/PROJECT_STATE.md` are the only deliverables of this task.
 
-This task does not authorize runtime code, `0003_skill_snapshots.sql`, tests,
-dependencies, deployment, an experiment reference, or V2.3. A separately
-reviewed plan and separate user authorization are required before V2.2
+ChatGPT Web accepted the substantive plan at
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1`; this closeout changes only review-
+state documentation. It does not authorize runtime code,
+`0003_skill_snapshots.sql`, tests, dependencies, deployment, an experiment
+reference, or V2.3. Separate user authorization is required before V2.2
 implementation begins.
 
-The planning candidate must preserve the exact accepted schema-1 and schema-2
-context APIs. In particular, the accepted V2.1 factory is
+The accepted plan preserves the exact accepted schema-1 and schema-2 context
+APIs. In particular, the accepted V2.1 factory is
 `ContextPacket.create_memory_context(...)`; no `create_with_memory(...)` API
 exists or is proposed.
 
@@ -1612,26 +1616,37 @@ On POSIX the discovered command may be `python3`; the handoff records the exact
 interpreter and command actually used. Environment-specific failures are
 reported, not rewritten as source success.
 
-## Planning handoff
+## Planning handoff and review closeout
 
-The documentation-only commit message is:
+The initial documentation-only candidate commit message was:
 
 ```text
 docs: plan v2.2 skill registry
 ```
 
+The documentation-only plan-review closeout commit message is:
+
+```text
+docs: close v2.2 skill registry plan review
+```
+
 It is pushed only to `task/v2-skill-registry-plan`; no merge, fast-forward of a
 permanent ref, implementation branch, experiment ref, or deployment follows.
-The handoff records exact parent/candidate hashes, changed files, validation
-commands/results, untested paths, design summary, and:
+ChatGPT Web accepted the corrected substantive candidate
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1` with no P0 or P1 findings. This
+documentation-only closeout records that decision while retaining the exact
+implementation and deployment boundaries. The handoff records exact parent/
+candidate hashes, changed files, validation commands/results, untested paths,
+design summary, and:
 
 ```text
 change_origin: codex-bootstrap
 required_base: 939c689cd71e072ff6e11e7a39582c1d511b4c51
 branch: task/v2-skill-registry-plan
 plan_scope: v2.2-skill-registry-only
-review_status: pending-chatgpt-review
-plan_review_status: pending-chatgpt-review
+review_status: accepted
+plan_review_status: accepted
+accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
 implementation_authorized: false
 implementation_present: false
 implementation_review_status: pending-chatgpt-review
@@ -1651,6 +1666,6 @@ production_impact: none
 required task-handoff audit default. Together with
 `implementation_present: false` and `implementation_authorized: false`, it
 does not assert that an implementation candidate exists. The planning commit
-is the shared source of truth for Desktop Codex and ChatGPT Web. Work stops
-after push until ChatGPT accepts the plan and the user separately authorizes
+is the shared source of truth for Desktop Codex and ChatGPT Web. ChatGPT has
+accepted the plan; work remains stopped until the user separately authorizes
 V2.2 implementation.

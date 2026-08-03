@@ -329,15 +329,21 @@ deployed: false
   Windows administrator-path bytes plus task-workspace compatibility, binds
   configured-root hashes to only that representation, expands path/digest/
   root-ID tests, and preserves a linear history from the exact accepted base.
-  It remains documentation-only and pending ChatGPT review.
+- ChatGPT Web completed the SHA-bound re-review and accepted the substantive
+  V2.2 Skill Registry plan at
+  `0f751bbdd972a9921f2d41485be7e0ce3325eba1` with no P0 or P1 findings.
+- Closed the plan review state as `accepted` through documentation only. V2.2
+  runtime code, `0003_skill_snapshots.sql`, tests, dependencies, deployment,
+  an experiment reference, and V2.3 remain absent and unauthorized.
 
 ```text
 change_origin: codex-bootstrap
 required_base: 939c689cd71e072ff6e11e7a39582c1d511b4c51
 branch: task/v2-skill-registry-plan
 plan_scope: v2.2-skill-registry-only
-review_status: pending-chatgpt-review
-plan_review_status: pending-chatgpt-review
+review_status: accepted
+plan_review_status: accepted
+accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1
 implementation_authorized: false
 implementation_present: false
 implementation_review_status: pending-chatgpt-review

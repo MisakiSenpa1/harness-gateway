@@ -137,9 +137,9 @@ fast-forward.
 This V2.1 implementation was reviewed and accepted at
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. Permanent refs were fast-forwarded
 to the accepted V2.1 baseline; no deployment or experiment reference was
-created. V2.2 documentation-only planning is authorized and pending
-substantive review; V2.2 runtime implementation and all V2.3 work remain
-unauthorized. Accepted V2.1 state is
+created. V2.2 documentation-only planning was accepted at
+`0f751bbdd972a9921f2d41485be7e0ce3325eba1`; V2.2 runtime implementation and
+all V2.3 work remain unauthorized. Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -148,14 +148,15 @@ unauthorized. Accepted V2.1 state is
 `merge_status: merged`,
 `implementation_scope: v2.1-only`, and `experiment_eligible: false`.
 
-## V2.2 Skill Registry planning candidate
+## Accepted V2.2 Skill Registry plan
 
-The documentation-only V2.2 Skill Registry plan is now prepared on
-`task/v2-skill-registry-plan` from exact accepted closeout base
-`939c689cd71e072ff6e11e7a39582c1d511b4c51`. It is pending substantive ChatGPT
-review and does not authorize implementation.
+ChatGPT Web accepted the documentation-only V2.2 Skill Registry plan at
+substantive candidate `0f751bbdd972a9921f2d41485be7e0ce3325eba1` on
+`task/v2-skill-registry-plan`, descended from exact accepted closeout base
+`939c689cd71e072ff6e11e7a39582c1d511b4c51`. Plan acceptance does not authorize
+implementation.
 
-The candidate freezes configured repository/administrator roots, bounded
+The accepted plan freezes configured repository/administrator roots, bounded
 deterministic discovery, a restricted metadata grammar, strict SemVer, finite
 declarative permissions, immutable content snapshots, explicit source
 provenance and registry builds, persistent same-version conflict detection,
@@ -175,15 +176,14 @@ unchanged.
 
 No V2.2 runtime, `0003_skill_snapshots.sql`, tests, dependency, service,
 deployment, experiment reference, or V2.3 work is present. Current planning
-state is `review_status: pending-chatgpt-review`,
-`plan_review_status: pending-chatgpt-review`,
+state is `review_status: accepted`, `plan_review_status: accepted`,
+`accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1`,
 `implementation_authorized: false`, `implementation_present: false`,
 `implementation_review_status: pending-chatgpt-review`,
-`implementation_scope: planning-only`, and `experiment_eligible: false`.
+`implementation_scope: planning-only`, `experiment_eligible: false`,
+`deployed: false`, and `v2_3_authorized: false`.
 
 ## Next action
 
-Submit the V2.2 planning candidate for substantive ChatGPT review. Stop after
-the planning handoff; do not begin implementation until ChatGPT accepts the
-plan and the user separately authorizes V2.2-only implementation. Do not begin
-V2.3, create an experiment reference, or deploy.
+Await separate user authorization for V2.2-only implementation. Do not begin
+V2.3, create an experiment reference, move a permanent ref, or deploy.
