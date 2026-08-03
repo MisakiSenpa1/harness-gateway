@@ -91,7 +91,9 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   V2.2 closeout history. The review task branch is retained under the central
   repository's no-delete policy.
 - No experiment reference was created and no production deployment occurred.
-- V2.3 recovery remains unauthorized.
+- The user authorized `v2.3-only-after-plan-acceptance` on 2026-08-04. V2.3
+  runtime work remains gated on substantive acceptance and closeout of the
+  dedicated documentation plan; no V2.3 runtime is present yet.
 - Accepted V2.1 facts are `plan_review_status: accepted`,
   `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
   `implementation_authorized: v2.1-only`,
@@ -125,7 +127,7 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993`,
   `merge_status: merged`, `implementation_scope: v2.2-only`,
   `experiment_eligible: false`, `deployed: false`, and
-  `v2_3_authorized: false`.
+  `v2_3_authorized: v2.3-only-after-plan-acceptance`.
 
 ## Non-negotiable boundaries
 

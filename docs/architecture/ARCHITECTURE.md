@@ -84,7 +84,9 @@ implementation from exact closeout base
 implementation at `79c832388e0cc13bf71db0828d980eaf8a529993` after trusted-mode
 Linux passed 232/232 with zero skips. `main`, `stable`, and `bootstrap/codex`
 carry the accepted closeout history. It remains undeployed and has no
-experiment reference; V2.3 recovery remains unauthorized.
+experiment reference. The user authorized
+`v2.3-only-after-plan-acceptance` on 2026-08-04; dedicated planning is active
+and no V2.3 runtime is present.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -316,7 +318,8 @@ accepted the V2.1 plan at substantive candidate
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. ChatGPT then accepted V2.2 at
 `79c832388e0cc13bf71db0828d980eaf8a529993`; permanent refs carry the accepted
 closeout history. The runtime remains undeployed and has no experiment
-reference. V2.3 remains unauthorized. The accepted baseline adds no MCP
+reference. V2.3 is user-authorized only after dedicated plan acceptance; no
+V2.3 runtime is present. The accepted baseline adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 

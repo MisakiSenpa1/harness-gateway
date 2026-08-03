@@ -529,3 +529,79 @@ experiment_eligible: false
 deployed: false
 v2_3_authorized: false
 ```
+
+## 2026-08-04 V2.3 Cross-session Recovery planning
+
+- The user explicitly authorized both V2.3 planning and V2.3-only
+  implementation. The accepted V2 review sequence still requires substantive
+  ChatGPT Web acceptance of a dedicated design before runtime coding.
+- Created and pushed only `task/v2-cross-session-recovery-plan` from exact
+  accepted V2.2 closeout
+  `6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3`; no permanent or experiment ref
+  moved.
+- Reran the accepted CPython 3.14.6 baseline before tracked planning changes:
+  232 tests executed in 24.604 seconds, 231 passed, and the known Windows
+  account-privilege directory-link fixture skipped. Compileall and diff checks
+  passed.
+- Audited V2.0-V2.2 provenance. No Pi or Hermes source was copied: Pi informed
+  only the narrow-waist architecture; Hermes informed durable capability
+  direction, with only V2.1 having a fixed-revision adopt/adapt/reject mapping.
+  Context algorithms, Memory revision/integrity policy, Skill filesystem
+  security, snapshots, and schema compatibility are local implementations.
+- Audited accepted exact-reference/storage surfaces. Historical Memory
+  revisions, Skill observations/snapshots, append-only events, and one-read
+  schema-3 snapshots are suitable foundations, but sequential public facade
+  calls cannot provide one recovery snapshot.
+- Closed two underspecified umbrella-plan gaps before coding: a manifest must
+  record original packet schema 1/2/3 and the complete exact omission tuple.
+  Included-item references plus a packet digest cannot reconstruct a bounded
+  packet by themselves.
+- Planned an immutable task-item snapshot keyed by task/version because the V1
+  task table stores only current status/version. Event, Memory, and Skill
+  content remains in existing immutable tables and is not duplicated.
+- Planned additive `0004_recovery.sql` with exactly four append-only tables for
+  task snapshots, manifests, ordered included-item references, and ordered
+  omissions; accepted migrations 0001-0003 remain immutable.
+- Planned explicit capture, keyset-paginated recoverable-task/manifest lists,
+  and explicit manifest-ID recovery. Capture revalidates at most 256 references
+  plus four anchors under one write transaction, with only indexed task-scoped
+  event `COUNT`/`MAX` allowed to scale with event history; recovery resolves one
+  consistent read and reconstructs the original existing packet factory.
+- Planned later-event compatibility using recorded event count/watermark: audit
+  and other events after that horizon are allowed, while missing rows, count
+  drift, and omission-anchor identity mismatches within it fail closed. Content
+  of nonincluded omitted items is outside packet-integrity claims.
+- Three independent read-only plan audits reported no P0. Their contract,
+  storage, and consistency findings were resolved by freezing all public fields,
+  duplicate-capture behavior, task-integrity precedence, bounded pagination,
+  six named indexes, twelve triggers, six exact restrictive foreign keys, and
+  complete audit-event invariants.
+- Resolved audit-sequence/digest construction order after adding the returned
+  event sequence to manifest identity: the audit payload binds the manifest ID,
+  packet identity, versions, horizon, and counts without the final manifest
+  digest; after insertion, the canonical manifest digest binds the immutable
+  audit ID and returned sequence.
+- This candidate is documentation-only. No runtime, test, migration,
+  dependency, deployment, experiment, production MCP/sandbox/system change,
+  model/Agent loop, V3, or V4 work is present.
+
+```text
+change_origin: codex-bootstrap
+required_base: 6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3
+branch: task/v2-cross-session-recovery-plan
+plan_scope: v2.3-cross-session-recovery-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: v2.3-only-after-plan-acceptance
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: planning-only
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only
+security_impact: planning-only
+dependency_impact: none
+migration_impact: none
+production_impact: none
+```

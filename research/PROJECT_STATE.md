@@ -143,7 +143,9 @@ to the accepted V2.1 baseline; no deployment or experiment reference was
 created. V2.2 documentation-only planning was accepted at
 `0f751bbdd972a9921f2d41485be7e0ce3325eba1`; the user subsequently authorized
 V2.2-only implementation, and ChatGPT Web accepted it at
-`79c832388e0cc13bf71db0828d980eaf8a529993`. All V2.3 work remains unauthorized.
+`79c832388e0cc13bf71db0828d980eaf8a529993`. On 2026-08-04 the user explicitly
+authorized V2.3 planning and V2.3-only implementation, subject to the accepted
+dedicated-plan review checkpoint. No V2.3 runtime is present yet.
 Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
@@ -232,10 +234,43 @@ Current accepted state is `review_status: accepted`,
 `accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993`,
 `merge_status: merged`, `implementation_scope: v2.2-only`,
 `experiment_eligible: false`, `deployed: false`, and
-`v2_3_authorized: false`.
+`v2_3_authorized: v2.3-only-after-plan-acceptance`.
+
+## Active V2.3 Cross-session Recovery planning
+
+The user explicitly authorized V2.3 planning and V2.3-only implementation on
+2026-08-04. Desktop Codex created and pushed only the documentation branch
+`task/v2-cross-session-recovery-plan` from exact accepted V2.2 closeout
+`6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3`. The accepted 232-test baseline
+was rerun under CPython 3.14.6: 231 passed and the one known Windows account-
+privilege directory-link fixture skipped; compileall and diff checks passed.
+
+The dedicated plan is
+`docs/exec-plans/active/v2-cross-session-recovery.md`. It corrects two
+underspecified umbrella-plan requirements before coding: recovery must persist
+the original packet schema and the complete omission tuple. It additionally
+snapshots the exact mutable task item by `(task_id, task_version)`, while event,
+Memory, and Skill content remains in the accepted immutable source tables.
+
+The proposed V2.3 slice uses manifest schema 1 and additive database schema 4.
+It does not introduce ContextPacket schema 4: accepted schema-1/2/3 constants,
+factories, services, canonical bytes, and digests remain unchanged. Explicit
+capture persists one bounded audit event, a task snapshot when first needed,
+one manifest, 1-256 included-item references, and 0-4 exact omissions. Explicit
+recovery by manifest UUID reconstructs the corresponding existing packet
+factory in one consistent read with no newest substitution, live Skill read,
+FTS, model, summary, or fallback.
+
+Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
+`implementation_authorized: v2.3-only-after-plan-acceptance`,
+`implementation_present: false`,
+`implementation_review_status: pending-chatgpt-review`,
+`merge_status: unmerged`, `experiment_eligible: false`, and `deployed: false`.
 
 ## Next action
 
-Keep V2.2 undeployed and do not create an experiment reference or begin V2.3.
-Any V2.3 plan, implementation authorization, or deployment remains a separate
-future decision.
+Complete the documentation-only V2.3 plan candidate and submit its exact commit
+to ChatGPT Web. Runtime implementation begins only after substantive plan
+acceptance and documentation closeout, using a new
+`task/v2-cross-session-recovery` branch from that exact closeout. Keep V2.2
+undeployed and do not move permanent/experiment refs or begin MCP/V3/V4 work.

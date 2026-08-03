@@ -112,8 +112,9 @@ focused Memory suite passed 82/82 and the complete offline suite passed
 `main`, `stable`, and `bootstrap/codex` were fast-forwarded to the accepted
 implementation commit. The merged historical `task/v2-memory-service` branch
 was deleted. No production deployment or experiment reference was created.
-The V2.2 plan and separately authorized implementation are accepted; V2.3
-recovery remains unauthorized. Accepted V2.1 state is
+The V2.2 plan and separately authorized implementation are accepted. The user
+authorized `v2.3-only-after-plan-acceptance` on 2026-08-04; dedicated planning
+is active and no V2.3 runtime is present. Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -162,7 +163,8 @@ under central repository policy. Accepted state is
 `accepted_implementation_commit: 79c832388e0cc13bf71db0828d980eaf8a529993`,
 `implementation_authorized: v2.2-only`, `merge_status: merged`,
 `implementation_scope: v2.2-only`, `experiment_eligible: false`,
-`deployed: false`, and `v2_3_authorized: false`.
+`deployed: false`, and
+`v2_3_authorized: v2.3-only-after-plan-acceptance`.
 
 ## Planned module boundary
 

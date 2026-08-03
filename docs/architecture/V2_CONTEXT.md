@@ -26,8 +26,9 @@ the separately authorized V2.2 Skill Registry implementation at
 version `3` with immutable `0001_core.sql`, `0002_memory.sql`, and
 `0003_skill_snapshots.sql`. Trusted-mode Linux passed 232/232 with zero skips;
 Windows executed 232 tests with 231 passing and one privilege-dependent native
-directory-link skip. It is not deployed or frozen as an experiment, and V2.3
-remains unauthorized.
+directory-link skip. It is not deployed or frozen as an experiment. The user
+authorized `v2.3-only-after-plan-acceptance` on 2026-08-04; no V2.3 runtime is
+present.
 
 ## Scope
 
