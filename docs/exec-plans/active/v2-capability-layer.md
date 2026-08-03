@@ -14,7 +14,11 @@ V2.1 plan review status: `accepted`
 
 V2.1 accepted substantive candidate: `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`
 
-V2.1 implementation review status: `pending-chatgpt-review`
+V2.1 implementation review status: `accepted`
+
+V2.1 accepted implementation commit: `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`
+
+V2.1 merge status: `merged`
 
 V2.1 implementation scope: `v2.1-only`
 
@@ -45,9 +49,9 @@ was implemented at the original planning base; V2.0 was subsequently
 authorized, implemented, reviewed, and accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
 ChatGPT accepted the substantive V2.1 plan at
 `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The user subsequently authorized
-V2.1-only implementation. The current `task/v2-memory-service` candidate is
-pending ChatGPT review; permanent-branch merge, experiment creation, and
-deployment remain separate unauthorized decisions.
+V2.1-only implementation. The historical `task/v2-memory-service` branch was
+accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` and deleted after the
+accepted fast-forward. No experiment reference or deployment was created.
 
 ## Required reading
 
@@ -93,7 +97,7 @@ The historical V2.0 branch record and future planning labels are:
 | Slice | Branch record or planning label | Required accepted input |
 | --- | --- | --- |
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
-| V2.1 | active pending-review `task/v2-memory-service` candidate | exact base `176fb0df34d743370b39af41bca9e4bed99c4b19` plus accepted V2.1 plan |
+| V2.1 | historical `task/v2-memory-service`, deleted after accepted fast-forward | accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` |
 | V2.2 | `task/v2-skill-registry` | accepted V2.1 baseline |
 | V2.3 | `task/v2-cross-session-recovery` | accepted V2.2 baseline |
 
@@ -665,7 +669,8 @@ V2 excludes:
    snapshot, and exact item/byte/candidate omission semantics are documented in
    `docs/architecture/V2_CONTEXT.md` and covered by accepted tests.
 3. **V2.0 candidate review:** completed; ChatGPT accepted the implementation,
-   and the permanent reviewed refs now point to `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
+   at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. That checkpoint remains
+   reachable after the later accepted V2.1 fast-forward.
 4. **V2.1 plan and storage checkpoint:** completed; ChatGPT accepted the
    substantive plan in `docs/exec-plans/active/v2-memory-service.md` at
    `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. V2.1-only implementation is
@@ -677,8 +682,12 @@ V2 excludes:
    boundary, no-repair behavior, and
    raw-snapshot schema-2 lexicographic prefix search, memory restart after
    required event backoff, and final-state omission reasons before coding.
-5. **V2.1 candidate review:** pending ChatGPT review of the migration, complete
-   diff, restart tests, and storage/security impact before advancing.
+5. **V2.1 candidate review:** completed; ChatGPT accepted the implementation at
+   `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` after review of the migration,
+   complete diff, restart tests, and storage/security impact. `main`, `stable`,
+   and `bootstrap/codex` were fast-forwarded to that commit, and historical
+   `task/v2-memory-service` was deleted. No experiment reference or deployment
+   was created.
 6. **V2.2 security checkpoint:** review discovery roots, restricted metadata
    grammar, SemVer, permission declarations, path containment, snapshot schema,
    and limits before coding. Freeze administrator roots as read-only inputs:
@@ -714,7 +723,7 @@ experiment_eligible: false
 implementation_authorized: false
 ```
 
-## V2.0 accepted record and V2.1 implementation candidate state
+## V2.0 accepted record and V2.1 accepted implementation state
 
 The user explicitly authorized only V2.0 implementation from reviewed baseline
 `51baa86eeae4056835e0053cda34bcaae5d28ff8`. The historical implementation
@@ -734,17 +743,21 @@ experiment_eligible: false
 The documentation-only V2.1 plan on `task/v2-memory-plan` was accepted by
 ChatGPT at substantive candidate
 `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The user subsequently authorized
-V2.1-only implementation on `task/v2-memory-service` from exact base
-`176fb0df34d743370b39af41bca9e4bed99c4b19`. The implementation candidate is
-pending ChatGPT review. It has not been merged, deployed, or frozen as an
-experiment, and no dependency was added. V2.2 and V2.3 remain unauthorized.
+V2.1-only implementation on the historical `task/v2-memory-service` branch
+from exact base `176fb0df34d743370b39af41bca9e4bed99c4b19`. The implementation
+was accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`, fast-forwarded into
+the permanent refs, and the historical branch was deleted. It remains
+undeployed and was not frozen as an experiment. No dependency was added.
+V2.2 and V2.3 remain unauthorized.
 
 ```text
 change_origin: codex-bootstrap
 plan_review_status: accepted
 accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4
 implementation_authorized: v2.1-only
-implementation_review_status: pending-chatgpt-review
+implementation_review_status: accepted
+accepted_implementation_commit: 3684f5176fa48fed7bc3a4b91db6f1e6cd120887
+merge_status: merged
 implementation_scope: v2.1-only
 experiment_eligible: false
 ```

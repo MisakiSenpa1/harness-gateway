@@ -35,8 +35,9 @@ tests and the authoritative Tokyo VPS verification passed.
 
 `task/v1-core-skeleton` remains at the accepted implementation commit and
 `experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` now
-carry the accepted V1 runtime and accepted V2.0 Context Foundation through
-`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. The V1 implementation and its
+carry the accepted V1 runtime, accepted V2.0 Context Foundation, and accepted
+V2.1 Memory Service through
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. The V1 implementation and its
 limits are documented in:
 
 ```text
@@ -46,9 +47,9 @@ docs/architecture/V1_CORE.md
 The verified upstream Coding Tools MCP V0 comparison baseline lives in the
 separate `adaptive-coding-mcp` repository at `experiment/v0`.
 
-V1.0 has not been deployed as a production service. The current accepted
-runtime has no MCP transport, Coding Tools MCP client, Tool Broker, Memory
-Service, Skill Registry, delegation, or second model loop.
+Harness Gateway has not been deployed as a production service. The current
+accepted V2.1 runtime has no MCP transport, Coding Tools MCP client, Tool
+Broker, Skill Registry, delegation, or second model loop.
 
 ## Accepted V2 capability plan
 
@@ -84,10 +85,10 @@ public compatibility constant for task/event-only packets. Existing
 `ContextPacket.create(...)` and `ContextService.build_context(task_id)` remain
 schema 1 with unchanged canonical bytes and digests. The V2.1 plan proposes
 separate memory/supported/latest schema constants plus separately named
-schema-2 factory and service operations; it does not repurpose the accepted
-constant or existing APIs.
+schema-2 factory and service operations; the accepted V2.1 implementation uses
+that path without repurposing the accepted constant or existing APIs.
 
-## Accepted V2.1 plan and pending implementation candidate
+## Accepted V2.1 Memory Service
 
 The accepted V2.1 plan is at:
 
@@ -97,24 +98,31 @@ docs/exec-plans/active/v2-memory-service.md
 
 ChatGPT accepted the substantive plan at
 `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The user subsequently authorized
-V2.1-only implementation. The pending-review candidate on
-`task/v2-memory-service`, based exactly on
-`176fb0df34d743370b39af41bca9e4bed99c4b19`, adds the five-operation Memory
-Service, additive `0002_memory.sql`, external-content FTS5 search, immutable
-revisions, and explicit schema-2 memory context while preserving schema-1
-bytes and APIs. No dependency was added.
+V2.1-only implementation from exact base
+`176fb0df34d743370b39af41bca9e4bed99c4b19`. ChatGPT reviewed and accepted the
+implementation at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
 
-The candidate has not been merged, deployed, or frozen as an experiment.
-Permanent refs remain at the accepted V2.0 baseline. V2.2 Skills and V2.3
-recovery remain unauthorized. Candidate state is
+V2.1 adds the five-operation Memory Service, additive `0002_memory.sql`,
+external-content FTS5 search, immutable revisions, and explicit schema-2 memory
+context while preserving schema-1 bytes and APIs. No dependency was added. The
+focused Memory suite passed 82/82 and the complete offline suite passed
+150/150. The accepted database schema version is `2`, with immutable migrations
+`0001_core.sql` and `0002_memory.sql`.
+
+`main`, `stable`, and `bootstrap/codex` were fast-forwarded to the accepted
+implementation commit. The merged historical `task/v2-memory-service` branch
+was deleted. No production deployment or experiment reference was created.
+V2.2 Skills and V2.3 recovery remain unauthorized. Accepted state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
-`implementation_review_status: pending-chatgpt-review`,
-`implementation_scope: v2.1-only`, and `experiment_eligible: false`.
+`implementation_review_status: accepted`,
+`accepted_implementation_commit: 3684f5176fa48fed7bc3a4b91db6f1e6cd120887`,
+`merge_status: merged`, `implementation_scope: v2.1-only`, and
+`experiment_eligible: false`.
 
-The V2.1 candidate still has no MCP transport, Coding Tools MCP client, Tool
-Broker, production deployment, code/symbol indexing,
+The accepted V2.1 runtime still has no MCP transport, Coding Tools MCP client,
+Tool Broker, production deployment, code/symbol indexing,
 embeddings/vector search, automatic context compression, delegation,
 additional model calls, Pi/Hermes Agent loops, network skill installation, or
 arbitrary plugin execution.

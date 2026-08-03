@@ -28,10 +28,9 @@ Workspace and operating-system execution
 
 This diagram represents the planned complete Harness architecture. It does not
 represent the current accepted runtime: V1.0 has no MCP server or client, and
-accepted V2.0 adds only deterministic task/event context assembly.
-An authorized V2.1-only implementation candidate exists separately on
-`task/v2-memory-service`; it is pending review and is not part of a permanent
-accepted runtime.
+accepted V2.0 adds deterministic task/event context assembly. The accepted
+V2.1 Memory Service is now part of the accepted runtime at
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -54,15 +53,15 @@ V1.0 has no MCP transport, Coding Tools MCP client, Tool Broker, Context
 Service, Memory Service, Skill Registry, delegation, or second Agent/model
 loop.
 
-## Accepted V2.0 runtime and pending-review V2.1 candidate boundary
+## Accepted V2.0 and V2.1 runtime boundary
 
 The V2 durable capability plan is documented in
 `docs/exec-plans/active/v2-capability-layer.md`. ChatGPT has reviewed and
 accepted the plan. The user subsequently authorized V2.0, and ChatGPT accepted
 the deterministic Context Foundation at
-`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. `main`, `stable`, and
-`bootstrap/codex` carry that baseline. It has 68 passing deterministic offline
-tests, schema version `1`, and only `0001_core.sql`. The historical
+`1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`. That V2.0 checkpoint has 68
+passing deterministic offline tests, schema version `1`, and only
+`0001_core.sql`. The historical
 `task/v2-context-foundation` implementation branch was deleted after the
 accepted fast-forward; the accepted commit remains reachable from those three
 permanent refs.
@@ -70,12 +69,15 @@ permanent refs.
 The V2.1 Memory Service plan in
 `docs/exec-plans/active/v2-memory-service.md` was accepted by ChatGPT at the
 substantive candidate `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The user
-subsequently authorized V2.1-only implementation. The pending-review candidate
-on `task/v2-memory-service`, based exactly on
-`176fb0df34d743370b39af41bca9e4bed99c4b19`, adds the Memory Service,
-`0002_memory.sql`, external-content FTS5, and explicit schema-2 memory context
-without a dependency change. It is not merged, deployed, or frozen as an
-experiment. V2.2 Skills and V2.3 recovery remain unauthorized.
+subsequently authorized V2.1-only implementation on the historical
+`task/v2-memory-service` branch from exact base
+`176fb0df34d743370b39af41bca9e4bed99c4b19`. ChatGPT accepted the implementation
+at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`; `main`, `stable`, and
+`bootstrap/codex` were fast-forwarded to that commit, and the historical task
+branch was deleted. The accepted runtime uses schema version `2`, immutable
+`0001_core.sql`, additive `0002_memory.sql`, and a 150-test deterministic
+offline suite. It is not deployed and no experiment reference was created.
+V2.2 Skills and V2.3 recovery remain unauthorized.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -101,7 +103,7 @@ Accepted V2.0 contracts are:
 - `ContextPacket`
 - the storage-facing `ContextSnapshot`
 
-The pending-review V2.1 candidate adds immutable memory scope, operation,
+Accepted V2.1 adds immutable memory scope, operation,
 provenance, revision, record, request/result, exact-reference, selection, and
 memory-context snapshot contracts. It keeps
 `CONTEXT_PACKET_SCHEMA_VERSION = 1` for the accepted schema-1 waist and adds a
@@ -147,8 +149,8 @@ context.
 
 The accepted `CONTEXT_PACKET_SCHEMA_VERSION = 1` constant and existing
 `ContextPacket.create(...)` and `ContextService.build_context(task_id)` paths
-remain permanently associated with task/event-only schema-1 packets. The
-pending-review V2.1 candidate adds
+remain permanently associated with task/event-only schema-1 packets. Accepted
+V2.1 adds
 `MEMORY_CONTEXT_PACKET_SCHEMA_VERSION = 2`,
 supported- and latest-version constants, a separately named memory factory, and
 `build_context_with_memory(...)`; no accepted schema-1 constant, canonical
@@ -162,8 +164,8 @@ arbitrary dynamic Python plugin loading remains out of scope.
 
 ### `memory/`
 
-No Memory Service exists in accepted V1.0 or the accepted V2.0 permanent
-baseline. The pending-review V2.1 candidate uses Hermes-inspired explicit
+No Memory Service existed in accepted V1.0 or the accepted V2.0 checkpoint.
+Accepted V2.1 uses Hermes-inspired explicit
 provenance, scoped persistence, SQLite FTS5, and deterministic filters.
 Embeddings and vector databases are not part of the accepted path.
 
@@ -171,12 +173,12 @@ The accepted V2.1 plan freezes project/task-scoped immutable identities,
 optimistic append-only revisions, bounded FTS5/CJK-compatible lexical search,
 stable filtering/order, atomic audit events, and explicit schema-2 memory
 context selection. ChatGPT accepted the substantive plan at
-`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`, but implementation is not
-yet accepted. The authorized V2.1-only candidate is pending ChatGPT review. It
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4` and the implementation at
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. It
 excludes reflection, memory Agents, embeddings, vectors, automatic writes, and
 model calls.
 
-The candidate schema-2 builder operates directly on one raw immutable snapshot;
+The accepted schema-2 builder operates directly on one raw immutable snapshot;
 it does not append memory to an already finalized schema-1 packet. It validates
 all examined events and selected memories, then chooses the lexicographically
 maximal `(included_event_count, included_memory_count)` pair. For each event
@@ -188,7 +190,7 @@ while memory newly made representable by required event backoff is recovered.
 Omission reasons describe the final pair, and unrepresentable mandatory
 metadata raises `ContextPacketTooLargeError`.
 
-The candidate external-content FTS5 index becomes search-ready only after the
+The accepted external-content FTS5 index becomes search-ready only after the
 official `integrity-check` control command with `rank = 1` compares the index
 against its current projection. The gate runs for migration, fresh/repeated
 initialization, and close/reopen verification. A bounded no-result MATCH is a
@@ -240,8 +242,8 @@ depend on store interfaces, not raw SQL from other modules.
 Accepted V2.0 adds no schema migration. It adds one deferred read transaction
 that returns the task, task-specific event count/watermark, and the first 1,001
 ordered task events as an immutable storage-facing contract. No raw SQLite
-connection escapes storage. The authorized V2.1-only candidate adds only the
-reviewed additive `0002_memory.sql`.
+connection escapes storage. Accepted V2.1 adds the reviewed additive
+`0002_memory.sql` without modifying `0001_core.sql`.
 
 The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
@@ -280,21 +282,20 @@ rules.
 The accepted V1.0 runtime boundary above is authoritative. Additional
 capabilities require separately reviewed execution plans.
 
-### V2 (accepted V2.0 runtime; V2.1 implementation candidate pending review)
+### V2 (accepted V2.0 and V2.1 runtime)
 
 - V2.0: deterministic bounded `ContextPacket` foundation over task/event inputs
 - V2.1: project/task Memory Service with SQLite FTS5/CJK lexical search
 - V2.2: deterministic local/administrator `SKILL.md` registry and snapshots
 - V2.3: exact-reference cross-session context recovery
 
-The V2 plan and V2.0 implementation have been reviewed and accepted. V2.0 is on
-the permanent reviewed baseline but is not deployed. ChatGPT accepted the V2.1
-plan at substantive candidate `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
-and the user separately authorized the V2.1-only implementation candidate.
-That candidate is pending ChatGPT review; permanent-branch merge, experiment,
-and deployment remain unauthorized. V2.2 and V2.3 remain unauthorized. The
-candidate adds no MCP transport, Coding Tools MCP client, Tool Broker,
-delegation, model call, or production deployment.
+The V2 plan and V2.0 implementation have been reviewed and accepted. ChatGPT
+accepted the V2.1 plan at substantive candidate
+`9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4` and the V2.1-only implementation at
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. Permanent refs carry that accepted
+runtime. It remains undeployed and has no experiment reference. V2.2 and V2.3
+remain unauthorized. The accepted baseline adds no MCP transport, Coding Tools
+MCP client, Tool Broker, delegation, model call, or production deployment.
 
 ### V3 (planned)
 

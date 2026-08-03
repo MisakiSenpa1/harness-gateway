@@ -262,12 +262,30 @@
   No MCP transport/client, Tool Broker, model call, delegation, V2.2, V2.3,
   background worker, automatic repair, or copied Hermes source was added.
 
+## 2026-08-03 V2.1 closeout
+
+- ChatGPT accepted the V2.1 Memory Service implementation at
+  `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
+- `main`, `stable`, and `bootstrap/codex` were fast-forwarded to the accepted
+  V2.1 baseline; historical `task/v2-memory-service` was deleted after the
+  accepted fast-forward.
+- The accepted runtime uses schema version `2`, with immutable `0001_core.sql`
+  and additive `0002_memory.sql`.
+- The complete deterministic offline suite passed 150/150, compileall passed,
+  `git diff --check` passed, the `0001_core.sql` identity check passed, and
+  `git fsck --full` completed with exit code 0.
+- No dependency, model, network, V2.2, V2.3, experiment, or deployment work
+  was introduced. This closeout change is documentation-only.
+
 ```text
 change_origin: codex-bootstrap
 plan_review_status: accepted
 accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4
 implementation_authorized: v2.1-only
-implementation_review_status: pending-chatgpt-review
+implementation_review_status: accepted
+accepted_implementation_commit: 3684f5176fa48fed7bc3a4b91db6f1e6cd120887
+merge_status: merged
 implementation_scope: v2.1-only
 experiment_eligible: false
+deployed: false
 ```

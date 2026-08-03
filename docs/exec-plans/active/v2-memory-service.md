@@ -1,6 +1,6 @@
 # Codex Plan: V2.1 Memory Service
 
-Status: implementation candidate
+Status: completed
 
 Change origin: `codex-bootstrap`
 
@@ -10,13 +10,23 @@ Accepted plan candidate: `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`
 
 Implementation authorized: `v2.1-only`
 
-Implementation review status: `pending-chatgpt-review`
+Implementation review status: `accepted`
+
+Accepted implementation commit: `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`
+
+Merge status: `merged`
 
 Implementation scope: `v2.1-only`
 
 Experiment eligible: `false`
 
-Implementation branch: `task/v2-memory-service`
+Deployed: `false`
+
+Tests passed: `150`
+
+Historical implementation branch: `task/v2-memory-service`
+
+Branch status: `deleted after accepted fast-forward`
 
 Required implementation base: `176fb0df34d743370b39af41bca9e4bed99c4b19`
 
@@ -30,9 +40,11 @@ V2.1-only implementation on `task/v2-memory-service`.
 The required base contains the accepted V1 Persistent Core and accepted V2.0
 task/event Context Foundation, schema version `1`, only `0001_core.sql`, and 68
 accepted deterministic offline tests. ChatGPT accepted the substantive V2.1
-plan at `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The authorized implementation
-candidate adds only the contracts, migration, service, search, schema-2 context,
-tests, and documentation frozen here. It remains pending ChatGPT review.
+plan at `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`. The accepted implementation
+at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` adds only the contracts,
+migration, service, search, schema-2 context, tests, and documentation frozen
+here. Permanent refs were fast-forwarded to the accepted implementation
+commit. No experiment reference or deployment was created.
 Permanent-branch merge, experiment creation, and deployment remain separate,
 unauthorized decisions. V2.2 Skills and V2.3 Recovery remain unauthorized.
 

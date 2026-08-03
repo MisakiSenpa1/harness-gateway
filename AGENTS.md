@@ -25,20 +25,20 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 - `task/v1-core-skeleton` remains at the accepted implementation commit.
 - `experiment/v1` is frozen at the accepted implementation commit and must not
   be moved.
-- `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime plus the
-  accepted V2.0 Context Foundation through
-  `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`.
+- `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime,
+  accepted V2.0 Context Foundation, and accepted V2.1 Memory Service through
+  `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
 - All 19 deterministic offline tests and the authoritative Tokyo VPS
   verification passed.
 - The dedicated `harnessgit` Ed25519 workflow is the stable Git receive path.
 - V1.0 was not deployed as a production service.
-- V1.0 has no MCP transport, Tool Broker, Context Service, Memory Service,
-  Skill Registry, delegation, or second model loop.
+- The historical V1.0 slice had no MCP transport, Tool Broker, Context Service,
+  Memory Service, Skill Registry, delegation, or second model loop.
 
 These accepted-baseline facts do not change the pending-review audit defaults
 for new `task/*` branch handoffs below.
 
-## Accepted V2.0 baseline, accepted V2.1 plan, and pending V2.1 candidate
+## Accepted V2.0 and V2.1 baseline
 
 ChatGPT accepted the V2 capability-layer plan, and the user separately
 authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
@@ -50,30 +50,37 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - The historical implementation branch `task/v2-context-foundation` was
   deleted after the accepted fast-forward. The accepted commit remains
   reachable from `main`, `stable`, and `bootstrap/codex`.
-- The accepted database schema remains version `1`; `0001_core.sql` is still
-  the only migration, and all 68 deterministic offline tests passed.
+- V2.0 retained database schema version `1` with only `0001_core.sql`; all 68
+  deterministic offline tests passed at that checkpoint.
 - `CONTEXT_PACKET_SCHEMA_VERSION = 1` remains the accepted task/event packet
   compatibility constant. Existing `ContextPacket.create(...)` and
   `ContextService.build_context(task_id)` remain schema 1; the accepted V2.1
-  implementation candidate uses separate schema-2 constants and separately
+  implementation uses separate schema-2 constants and separately
   named factory/service operations.
 - `task/v2-memory-plan` is documentation-only. ChatGPT accepted its substantive
   V2.1 Memory Service plan at
   `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`.
-- The user separately authorized V2.1-only implementation on
-  `task/v2-memory-service` from exact base
-  `176fb0df34d743370b39af41bca9e4bed99c4b19`. The candidate adds
-  `0002_memory.sql`, the five-operation Memory Service, external-content FTS5,
-  explicit schema-2 memory context, runtime code, and deterministic tests. It
-  is pending ChatGPT review.
-- Permanent refs remain at the accepted V2.0 baseline. Permanent-branch merge,
-  experiment creation, and deployment are not authorized and have not occurred.
+- The user separately authorized V2.1-only implementation on the historical
+  `task/v2-memory-service` branch from exact base
+  `176fb0df34d743370b39af41bca9e4bed99c4b19`. ChatGPT reviewed and accepted the
+  implementation at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`.
+- V2.1 adds `0002_memory.sql`, the five-operation Memory Service,
+  external-content FTS5, explicit schema-2 memory context, runtime code, and
+  deterministic tests. The focused suite passed 82/82 and the complete offline
+  suite passed 150/150.
+- `main`, `stable`, and `bootstrap/codex` were fast-forwarded to the accepted
+  V2.1 commit. The merged `task/v2-memory-service` branch was then deleted.
+- Database schema version `2` and both immutable migrations, `0001_core.sql`
+  and `0002_memory.sql`, are now the accepted baseline.
+- No experiment reference was created and no production deployment occurred.
 - V2.2 Skills and V2.3 recovery remain unauthorized.
-- Candidate handoff facts are `plan_review_status: accepted`,
+- Accepted V2.1 facts are `plan_review_status: accepted`,
   `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
   `implementation_authorized: v2.1-only`,
-  `implementation_review_status: pending-chatgpt-review`,
-  `implementation_scope: v2.1-only`, and `experiment_eligible: false`.
+  `implementation_review_status: accepted`,
+  `accepted_implementation_commit: 3684f5176fa48fed7bc3a4b91db6f1e6cd120887`,
+  `merge_status: merged`, `implementation_scope: v2.1-only`, and
+  `experiment_eligible: false`.
 
 ## Non-negotiable boundaries
 

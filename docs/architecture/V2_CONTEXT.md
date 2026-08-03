@@ -18,10 +18,13 @@ Experiment eligible: `false`
 V2.0 is accepted on `main`, `stable`, and `bootstrap/codex`. It is not deployed.
 The accepted commit remains reachable from those permanent refs after deletion
 of the historical implementation branch.
-An authorized V2.1-only implementation candidate exists on
-`task/v2-memory-service` and is pending ChatGPT review; it is not merged,
-deployed, or frozen as an experiment. V2.2 Skills and V2.3 recovery remain
-unimplemented and unauthorized.
+The accepted V2.1 Memory Service implementation is at
+`3684f5176fa48fed7bc3a4b91db6f1e6cd120887` on `main`, `stable`, and
+`bootstrap/codex`. Its historical implementation branch was deleted after the
+accepted fast-forward. The current runtime uses schema version `2`, immutable
+`0001_core.sql`, additive `0002_memory.sql`, and a 150-test deterministic
+offline suite. It is not deployed or frozen as an experiment. V2.2 Skills and
+V2.3 recovery remain unimplemented and unauthorized.
 
 ## Scope
 
@@ -123,9 +126,9 @@ unrepresentable without changing the packet schema.
 constant for this task/event-only packet and never changes meaning to denote a
 later or "latest" packet schema. Existing `ContextPacket.create(...)` and
 `ContextService.build_context(task_id)` continue to emit schema 1 with the
-accepted canonical bytes and digests. The pending-review V2.1 candidate uses
-separate explicit constants and separately named factory/service operations;
-it does not dispatch these existing APIs to schema 2.
+accepted canonical bytes and digests. Accepted V2.1 uses separate explicit
+schema-2 constants and separately named factory/service operations; it does not
+dispatch these existing APIs to schema 2.
 
 | Field | Rule |
 | --- | --- |
@@ -345,13 +348,21 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
 
 - `CONTEXT_PACKET_SCHEMA_VERSION` remains exactly `1` for accepted task/event
   packets; it is not an alias for a latest schema version.
-- Database schema version remains `1`.
-- `0001_core.sql` is unchanged and remains the only SQL migration.
+- Existing `ContextPacket.create(...)` and
+  `ContextService.build_context(task_id)` remain schema 1 with unchanged
+  canonical bytes and digests.
+- The accepted V2.0 checkpoint used database schema version `1` with only
+  `0001_core.sql`.
+- The current accepted V2.1 runtime uses database schema version `2` with
+  byte-identical `0001_core.sql` and additive `0002_memory.sql`.
+- Accepted schema-2 memory context uses separately named constants, factory,
+  parser, and `build_context_with_memory(...)` service operation.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.
 - The focused V2.0 suite contains 49 tests; the accepted complete suite contains
-  68 deterministic offline tests.
+  68 deterministic offline tests at the V2.0 checkpoint. The current accepted
+  V2.1 complete suite contains 150 deterministic offline tests.
 
 Run from the repository root:
 
