@@ -449,9 +449,14 @@ a bounded recovery manifest only after all references and omission anchors have
 been revalidated and an indexed, task-scoped at-most-1,001-event prefix proves
 exact included/omitted ranks in the write transaction. Event-row and event-
 omission-anchor failures inside that horizon use `event_horizon_mismatch`;
-Memory/Skill omission-anchor failures retain their dedicated codes. Task-list cursors bind
-project-root digest, creation time, and task; manifest-list cursors bind task and
-audit sequence, and both require durable anchor validation.
+Memory/Skill omission-anchor failures retain their dedicated codes. Persisted
+manifest/reference/omission contract or canonical manifest-digest corruption
+remains `manifest_corruption`; after a successful event-horizon proof,
+included event content-digest drift is `reference_digest_mismatch` and is
+ordered before Memory/Skill reference and omission-anchor failures. Task-list
+cursors bind project-root digest, creation time, and task; manifest-list
+cursors bind task and audit sequence, and both require durable anchor
+validation.
 
 Recovery accepts an explicit manifest identity at its public boundary. V2.3 has
 no implicit or latest-manifest operation.

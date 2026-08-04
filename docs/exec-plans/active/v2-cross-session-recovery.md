@@ -13,6 +13,11 @@ Follow-up review: `changes_requested` at
 `511c7b3a92f874718fae231bcae001833f9ce9d0`; the current linear correction
 freezes one event-horizon error classification and is pending re-review
 
+Latest follow-up review: `changes_requested` at
+`c050aa4450d57e64d631c0b084796a39104ee639`; the current linear correction
+freezes event content-digest precedence and compound-corruption tests and is
+pending re-review
+
 Implementation authorized: `v2.3-only-after-plan-acceptance` by the user on
 2026-08-04
 
@@ -591,8 +596,9 @@ manifest substitution. UUID/digest collisions also fail atomically.
 8. reconstruct the task item from the immutable task snapshot;
 9. resolve every exact event, historical Memory revision, and Skill
    observation/snapshot in reference order. Event identity and sequence have
-   already passed the horizon proof; content-digest drift is still checked
-   here;
+   already passed the horizon proof; an included event whose reconstructed
+   content digest differs from its persisted reference is classified here as
+   `reference_digest_mismatch`;
 10. resolve every remaining Memory/Skill omission anchor by identity/version/
     boundary;
 11. verify each item digest against its reference;
@@ -812,13 +818,15 @@ When multiple states are invalid in one transaction, precedence is:
 7. malformed task snapshot or illegal current/snapshot relationship;
 8. current terminal/nonrecoverable task;
 9. capture drift;
-10. manifest/reference/omission structural or digest corruption not classified
-    by the event-horizon proof;
+10. persisted manifest/reference/omission contract, row, or canonical
+     manifest-digest corruption not classified by the event-horizon proof;
 11. audit corruption;
 12. event-horizon count/rank/boundary failure;
-13. included Memory/Skill reference missing/version/scope/digest failure;
-14. Memory/Skill omission-anchor missing/scope/version failure; and
-15. final packet digest mismatch.
+13. included event content-digest mismatch after successful event-horizon
+    validation;
+14. included Memory/Skill reference missing/version/scope/digest failure;
+15. Memory/Skill omission-anchor missing/scope/version failure; and
+16. final packet digest mismatch.
 
 Operations skip inapplicable entries but never reorder the entries they use.
 Capture, list-manifests, and recover-context all map a missing
@@ -846,7 +854,7 @@ Scenario-to-code mapping is fixed:
 | included event row/identity/sequence, or event omission first-anchor identity/rank/boundary, differs inside the captured horizon | `event_horizon_mismatch` |
 | included Memory/Skill source row absent after the event-horizon proof | `reference_not_found` |
 | included Memory/Skill identity exists but version/scope differs | `reference_version_mismatch` |
-| included reconstructed item content differs | `reference_digest_mismatch` |
+| included reconstructed event/Memory/Skill content differs from its persisted reference after the applicable identity checks | `reference_digest_mismatch` |
 | Memory/Skill omission first-source row absent | `omission_anchor_missing` |
 | Memory/Skill omission first-source identity/version/scope differs | `omission_anchor_mismatch` |
 | malformed task snapshot, current version regression, same-version full-task mismatch, or unreachable higher-version state | `task_snapshot_corruption` |
@@ -963,6 +971,12 @@ during recovery, Docker, root, host administration, or production service.
   the captured horizon returns `event_horizon_mismatch`, while missing/corrupt
   Memory/Skill omission anchors use the omission-anchor codes and valid content
   changes to nonincluded omitted events remain outside packet-integrity claims;
+- after event-horizon identity/rank validation succeeds, changing an included
+  event payload without changing its persisted reference digest returns
+  `reference_digest_mismatch`;
+- when audit corruption coexists with included-event content drift,
+  `audit_corruption` wins; when event-horizon corruption coexists with that
+  content drift, `event_horizon_mismatch` wins;
 - nonterminal task transitions preserve explicit historical task bytes while a
   terminal current task is excluded/rejected;
 - equal-version full TaskRecord mismatch, newer-version timestamp regression,

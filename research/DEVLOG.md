@@ -703,3 +703,44 @@ dependency_impact: none
 migration_impact: none
 production_impact: none
 ```
+
+## 2026-08-05 V2.3 event-content-digest precedence correction
+
+- ChatGPT Web reviewed exact candidate
+  `c050aa4450d57e64d631c0b084796a39104ee639` as the single direct child of
+  `511c7b3a92f874718fae231bcae001833f9ce9d0`. It confirmed synchronized refs,
+  the established documentation-only allowlists, zero runtime/test/migration
+  changes, and trusted-mode Linux `232/232`, then returned one P1 and no P0/P2.
+- The P1 found that event content-digest drift had a scenario code
+  (`reference_digest_mismatch`) and a post-horizon recovery step, but no
+  unambiguous global precedence relative to persisted manifest/reference
+  corruption or audit/horizon corruption. The correction narrows the earlier
+  structural/canonical-digest category to `manifest_corruption`, places
+  included event content-digest failure after successful event-horizon
+  validation and before Memory/Skill reference failures, and freezes compound
+  audit/content and horizon/content outcomes.
+- This remains a linear documentation-only correction. Runtime, tests,
+  dependencies, migrations, permanent/experiment refs, deployment,
+  MCP/system state, V3, and V4 remain unchanged.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: c050aa4450d57e64d631c0b084796a39104ee639
+predecessor_decision: changes_requested
+branch: task/v2-cross-session-recovery-plan
+plan_scope: v2.3-cross-session-recovery-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: v2.3-only-after-plan-acceptance
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: planning-only
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only
+security_impact: planning-only
+dependency_impact: none
+migration_impact: none
+production_impact: none
+```

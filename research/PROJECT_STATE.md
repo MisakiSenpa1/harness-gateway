@@ -281,6 +281,17 @@ event proof succeeds. Read steps, precedence, scenario mapping, and tests now
 use that single classification. No runtime, test, dependency, or migration
 changes are present.
 
+Web then reviewed correction `c050aa4450d57e64d631c0b084796a39104ee639` and
+found one remaining P1: event content-digest drift was assigned
+`reference_digest_mismatch` after a successful event-horizon proof, but the
+global precedence list did not place that failure unambiguously and the tests
+did not freeze a compound corruption result. The current linear correction
+narrowly reserves the earlier structural/canonical-digest category for
+`manifest_corruption`, places event content-digest failure after the horizon
+and before Memory/Skill reference failures, and adds explicit event-drift and
+audit/horizon compound tests. No runtime, test, dependency, or migration
+changes are present.
+
 Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
 `implementation_authorized: v2.3-only-after-plan-acceptance`,
 `implementation_present: false`,
@@ -290,7 +301,7 @@ Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
 ## Next action
 
 Submit the linear documentation-only correction after
-`511c7b3a92f874718fae231bcae001833f9ce9d0` by exact commit SHA to ChatGPT Web.
+`c050aa4450d57e64d631c0b084796a39104ee639` by exact commit SHA to ChatGPT Web.
 Runtime implementation begins only after substantive plan acceptance and
 documentation closeout, using a new
 `task/v2-cross-session-recovery` branch from that exact closeout. Keep V2.2
