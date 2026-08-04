@@ -744,3 +744,44 @@ dependency_impact: none
 migration_impact: none
 production_impact: none
 ```
+
+## 2026-08-05 V2.3 substantive plan acceptance
+
+- ChatGPT Web accepted exact candidate
+  `650c4906fad66efd2bfd9dab457f475a684e31d9` as the single direct child of
+  `c050aa4450d57e64d631c0b084796a39104ee639`, with synchronized refs and no
+  P0/P1/P2 findings.
+- The review confirmed the four-document planning allowlist, zero runtime,
+  test, dependency, and migration changes, trusted-mode Linux `232/232`,
+  compile validation, migration identities, and fsck integrity. It accepted
+  the event-horizon-only classification for event rows/anchors, the explicit
+  event content-digest precedence, `manifest_corruption` boundaries, and the
+  audit/horizon compound outcomes.
+- The substantive V2.3 plan is accepted. This next linear commit is a
+  documentation-only closeout; implementation remains gated on closeout
+  acceptance, and no runtime, implementation branch, permanent/experiment
+  ref, deployment, MCP/system, V3, or V4 change is introduced.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
+predecessor_decision: accepted
+branch: task/v2-cross-session-recovery-plan
+plan_scope: v2.3-cross-session-recovery-only
+review_status: pending-chatgpt-review
+plan_review_status: accepted
+accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
+implementation_authorized: v2.3-only-after-plan-acceptance
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: planning-only
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only
+security_impact: planning-only
+dependency_impact: none
+migration_impact: none
+production_impact: none
+```

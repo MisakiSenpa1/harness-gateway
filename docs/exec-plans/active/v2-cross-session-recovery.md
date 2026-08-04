@@ -1,10 +1,10 @@
 # Codex Plan: V2.3 Exact-reference Cross-session Recovery
 
-Status: planning
+Status: plan accepted; closeout pending
 
 Change origin: `codex-bootstrap`
 
-Plan review status: `pending-chatgpt-review`
+Plan review status: `accepted`
 
 Predecessor plan review: `changes_requested` at
 `9808357be2007ddb2144f739acc392fd7a5ce19e`
@@ -17,6 +17,10 @@ Latest follow-up review: `changes_requested` at
 `c050aa4450d57e64d631c0b084796a39104ee639`; the current linear correction
 freezes event content-digest precedence and compound-corruption tests and is
 pending re-review
+
+Substantive plan acceptance: `accepted` at
+`650c4906fad66efd2bfd9dab457f475a684e31d9` with no P0/P1/P2 findings;
+documentation closeout is pending review
 
 Implementation authorized: `v2.3-only-after-plan-acceptance` by the user on
 2026-08-04
@@ -44,6 +48,9 @@ Required planning base: `6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3`
 Accepted V2.2 implementation: `79c832388e0cc13bf71db0828d980eaf8a529993`
 
 Accepted V2.2 closeout: `6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3`
+
+Accepted substantive V2.3 plan candidate:
+`650c4906fad66efd2bfd9dab457f475a684e31d9`
 
 ## Purpose and authorization boundary
 
@@ -1113,17 +1120,23 @@ and receive a new SHA-bound review. After acceptance, a documentation-only
 closeout records the accepted candidate. The implementation branch starts only
 from that exact closeout.
 
+The substantive plan review accepted exact candidate
+`650c4906fad66efd2bfd9dab457f475a684e31d9` with no P0, P1, or P2 findings.
+The following documentation-only closeout records that acceptance; its own
+candidate SHA remains pending the fixed-conversation closeout review.
+
 Planning handoff:
 
 ```text
 change_origin: codex-bootstrap
 required_base: 6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3
-predecessor_candidate: 511c7b3a92f874718fae231bcae001833f9ce9d0
-predecessor_decision: changes_requested
+predecessor_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
+predecessor_decision: accepted
 branch: task/v2-cross-session-recovery-plan
 plan_scope: v2.3-cross-session-recovery-only
 review_status: pending-chatgpt-review
-plan_review_status: pending-chatgpt-review
+plan_review_status: accepted
+accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
 implementation_authorized: v2.3-only-after-plan-acceptance
 implementation_present: false
 implementation_review_status: pending-chatgpt-review
@@ -1137,6 +1150,27 @@ dependency_impact: none
 migration_impact: none
 production_impact: none
 ```
+
+## Planning closeout
+
+The fixed ChatGPT Web review accepted substantive candidate
+`650c4906fad66efd2bfd9dab457f475a684e31d9` with synchronized ancestry and no
+P0/P1/P2 findings. The accepted decisions cover the bounded task-event horizon
+proof, scope-bound cursors, finite operation-task failure, event-horizon-only
+classification for event rows and anchors, and the explicit event
+content-digest precedence. This closeout changes documentation only and does
+not add runtime code, tests, dependencies, migrations, deployment, an
+experiment reference, or permanent-ref movement.
+
+The documentation-only plan closeout commit message is:
+
+```text
+docs: close v2.3 recovery plan review
+```
+
+It is pushed only to `task/v2-cross-session-recovery-plan`. The closeout SHA
+must receive a separate SHA-bound Web review before the implementation branch
+is created from it.
 
 ## Future implementation handoff
 

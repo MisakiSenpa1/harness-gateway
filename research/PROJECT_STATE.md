@@ -292,7 +292,16 @@ and before Memory/Skill reference failures, and adds explicit event-drift and
 audit/horizon compound tests. No runtime, test, dependency, or migration
 changes are present.
 
-Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
+ChatGPT Web then accepted exact candidate
+`650c4906fad66efd2bfd9dab457f475a684e31d9` as the single direct child of
+`c050aa4450d57e64d631c0b084796a39104ee639`, with no P0/P1/P2 findings. It
+confirmed the four-document planning allowlist, zero runtime/test/migration
+diff, trusted-mode Linux `232/232`, compile validation, migration identities,
+and fsck integrity. The substantive plan is accepted; the documentation-only
+closeout is the next SHA-bound review and no implementation branch exists.
+
+Current V2.3 state is `plan_review_status: accepted`,
+`accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9`,
 `implementation_authorized: v2.3-only-after-plan-acceptance`,
 `implementation_present: false`,
 `implementation_review_status: pending-chatgpt-review`,
@@ -300,9 +309,9 @@ Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
 
 ## Next action
 
-Submit the linear documentation-only correction after
-`c050aa4450d57e64d631c0b084796a39104ee639` by exact commit SHA to ChatGPT Web.
-Runtime implementation begins only after substantive plan acceptance and
-documentation closeout, using a new
+Append one linear documentation-only plan closeout commit after
+`650c4906fad66efd2bfd9dab457f475a684e31d9` and submit its exact SHA to
+ChatGPT Web. Runtime implementation begins only after that closeout is
+accepted, using a new
 `task/v2-cross-session-recovery` branch from that exact closeout. Keep V2.2
 undeployed and do not move permanent/experiment refs or begin MCP/V3/V4 work.

@@ -36,18 +36,23 @@ V2.2 implementation branch: `task/v2-skill-registry`
 
 V2.2 implementation base: `985b3e0f51d679f3de00734f15037f8f14a6cb5b`
 
-V2.3 plan review status: `pending-chatgpt-review`
+V2.3 plan review status: `accepted`
+
+V2.3 accepted substantive candidate: `650c4906fad66efd2bfd9dab457f475a684e31d9`
 
 V2.3 predecessor plan review: `changes_requested` at
 `9808357be2007ddb2144f739acc392fd7a5ce19e`; linear documentation correction
-`511c7b3a92f874718fae231bcae001833f9ce9d0` reviewed with one remaining P1
-about event-horizon versus event omission-anchor failure classification; a
-linear documentation correction is pending re-review
+`511c7b3a92f874718fae231bcae001833f9ce9d0` and follow-up
+`c050aa4450d57e64d631c0b084796a39104ee639` were reviewed with one remaining P1
+each; accepted candidate `650c4906fad66efd2bfd9dab457f475a684e31d9` resolves
+the final event content-digest precedence finding
 
 V2.3 dedicated plan: `docs/exec-plans/active/v2-cross-session-recovery.md`
 
 V2.3 implementation authorized: `v2.3-only-after-plan-acceptance` by the user
 on 2026-08-04
+
+V2.3 plan closeout review status: `pending-chatgpt-review`
 
 Experiment eligible: `false`
 
@@ -83,8 +88,9 @@ V2.2-only implementation. ChatGPT Web accepted the linear implementation at
 `79c832388e0cc13bf71db0828d980eaf8a529993`; the permanent refs carry its
 accepted closeout history. No experiment reference or deployment was created.
 The user subsequently authorized planning and V2.3-only implementation. The
-dedicated V2.3 plan remains pending substantive ChatGPT Web review, so runtime
-implementation has not begun.
+dedicated V2.3 plan was accepted at
+`650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation closeout is
+pending review, so runtime implementation has not begun.
 
 ## Required reading
 
@@ -120,8 +126,10 @@ All V2 slices preserve these decisions:
 The user explicitly authorized V2.0 after ChatGPT accepted this plan, later
 authorized V2.1-only and V2.2-only after their dedicated designs were accepted,
 and on 2026-08-04 authorized planning and V2.3-only implementation. The user-
-authorization condition for V2.3 is satisfied; runtime work still waits for
-ChatGPT Web to accept and close out the dedicated V2.3 design.
+authorization condition for V2.3 is satisfied. ChatGPT Web accepted the
+dedicated V2.3 substantive plan at
+`650c4906fad66efd2bfd9dab457f475a684e31d9`; runtime work still waits for the
+documentation closeout to be accepted.
 
 ## Slice and branch discipline
 
@@ -132,10 +140,12 @@ The historical V2.0 branch record and future planning labels are:
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
 | V2.1 | historical `task/v2-memory-service`, deleted after accepted fast-forward | accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` |
 | V2.2 | accepted review branch `task/v2-skill-registry`, retained by server no-delete policy | accepted at `79c832388e0cc13bf71db0828d980eaf8a529993` from exact plan closeout `985b3e0f51d679f3de00734f15037f8f14a6cb5b` |
-| V2.3 | planning `task/v2-cross-session-recovery-plan`; implementation `task/v2-cross-session-recovery` | exact accepted V2.3 plan closeout descended from the accepted V2.2 baseline |
+| V2.3 | accepted plan candidate `650c4906fad66efd2bfd9dab457f475a684e31d9` on planning `task/v2-cross-session-recovery-plan`; implementation `task/v2-cross-session-recovery` not yet created | exact accepted V2.3 plan closeout descended from the accepted V2.2 baseline |
 
-The V2.3 planning branch is documentation-only. The implementation branch does
-not exist until dedicated plan acceptance/closeout. The deleted V2.0/V2.1 names
+The V2.3 planning branch is documentation-only and its substantive plan is
+accepted at `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation
+closeout remains pending. The implementation branch does not exist until that
+closeout is accepted. The deleted V2.0/V2.1 names
 are historical; V2.2 remains the accepted runtime baseline and its review
 branch is retained by central repository policy.
 During implementation, Desktop Codex works only in the authorized task branch
@@ -754,15 +764,17 @@ V2 excludes:
    targeted security/write checks passed 5/5. Windows passed 231 tests with one
    privilege-dependent native link skip. Permanent refs were fast-forwarded to
    the accepted closeout history; no experiment or deployment was created.
-8. **V2.3 recovery checkpoint:** in progress on the documentation-only planning
-   branch. Review task snapshots, manifest/reference/omission schema, exact-
-   version resolution, keyset discovery, corruption matrix, two digest layers,
-   transaction bounds, and no-fallback behavior before coding. Explicit
-   manifest identity is mandatory; there is no default among multiple values.
-9. **V2.3 candidate review:** run complete offline and authoritative review,
-   record remaining limitations, and decide separately whether V2 is eligible
-   for a frozen experiment ref. Production deployment remains a separate
-   operator decision.
+8. **V2.3 recovery checkpoint:** substantive plan accepted at
+    `650c4906fad66efd2bfd9dab457f475a684e31d9`; the documentation-only closeout
+    is pending. The accepted design covers task snapshots,
+    manifest/reference/omission schema, exact-version resolution, keyset
+    discovery, corruption matrix, two digest layers, transaction bounds, and
+    no-fallback behavior. Explicit manifest identity is mandatory; there is no
+    default among multiple values.
+9. **V2.3 closeout review:** submit the exact documentation closeout SHA for
+    independent review. Only after that closeout is accepted may the
+    implementation branch be created; experiment eligibility and production
+    deployment remain separate decisions.
 
 ## Historical planning-task verification and handoff
 
@@ -810,7 +822,9 @@ the permanent refs, and the historical branch was deleted. It remains
 undeployed and was not frozen as an experiment. No dependency was added.
 The V2.2 plan was subsequently accepted and V2.2-only implementation was
 separately authorized. On 2026-08-04 the user authorized V2.3 planning and
-V2.3-only implementation, which remains gated on dedicated plan acceptance.
+V2.3-only implementation. ChatGPT Web accepted the substantive V2.3 plan at
+`650c4906fad66efd2bfd9dab457f475a684e31d9`; implementation remains gated on
+documentation closeout acceptance and no V2.3 runtime is present.
 
 ```text
 change_origin: codex-bootstrap
@@ -834,7 +848,9 @@ closeout. ChatGPT Web accepted the linear implementation at
 `79c832388e0cc13bf71db0828d980eaf8a529993`; it adds only the frozen Skill
 Registry and schema-3 context slice. `main`, `stable`, and `bootstrap/codex`
 carry the accepted closeout history. It remains undeployed and was not frozen
-as an experiment. V2.3 planning is active; no V2.3 runtime is present.
+as an experiment. V2.3 substantive planning is accepted at
+`650c4906fad66efd2bfd9dab457f475a684e31d9`; closeout review is pending and no
+V2.3 runtime is present.
 
 ```text
 change_origin: codex-bootstrap
