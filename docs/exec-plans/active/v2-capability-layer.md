@@ -38,6 +38,10 @@ V2.2 implementation base: `985b3e0f51d679f3de00734f15037f8f14a6cb5b`
 
 V2.3 plan review status: `pending-chatgpt-review`
 
+V2.3 predecessor plan review: `changes_requested` at
+`9808357be2007ddb2144f739acc392fd7a5ce19e`; linear documentation correction
+pending re-review
+
 V2.3 dedicated plan: `docs/exec-plans/active/v2-cross-session-recovery.md`
 
 V2.3 implementation authorized: `v2.3-only-after-plan-acceptance` by the user
@@ -439,17 +443,20 @@ modify, delete, install, or otherwise write skill files in those roots.
 
 V2.3 considers `created`, `active`, and `blocked` tasks recoverable and orders
 them by creation timestamp then task ID. A successful context build may append
-a bounded recovery manifest only after all references have been revalidated in
-the write transaction.
+a bounded recovery manifest only after all references and omission anchors have
+been revalidated and an indexed, task-scoped at-most-1,001-event prefix proves
+exact included/omitted ranks in the write transaction. Task-list cursors bind
+project-root digest, creation time, and task; manifest-list cursors bind task and
+audit sequence, and both require durable anchor validation.
 
-Recovery accepts an explicit manifest identity at its public boundary. If a
-future reviewed API permits the identity to be omitted, its default selection
-rule must be fully deterministic and tested for tasks with multiple manifests.
+Recovery accepts an explicit manifest identity at its public boundary. V2.3 has
+no implicit or latest-manifest operation.
 
 After process restart, recovery:
 
 1. loads the selected task and exact manifest;
-2. resolves the recorded task version and event IDs/sequences;
+2. resolves the recorded task version and proves task-scoped event prefix ranks,
+   omission counts, and candidate boundary;
 3. resolves exact memory revision versions and immutable skill snapshots;
 4. verifies each content digest and the configured workspace boundary;
 5. rebuilds using the same category and ordinal order; and

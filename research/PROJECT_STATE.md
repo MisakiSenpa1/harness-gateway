@@ -208,17 +208,18 @@ A regression with 24 unrelated task/event/build histories traces the write SQL
 and proves no global verifier, integrity/FK pragma, or unscoped history read is
 used by normal persistence.
 
-The linear review-fix implementation at
-`79c832388e0cc13bf71db0828d980eaf8a529993` was accepted with no remaining P0,
-P1, or required-change findings. Authoritative trusted-mode Linux used Python
+The accepted V2.2 closeout record states that the linear review-fix
+implementation at `79c832388e0cc13bf71db0828d980eaf8a529993` had no remaining
+P0, P1, or required-change findings. Its authoritative trusted-mode Linux run used Python
 3.12.3 with Landlock ABI 4 and passed 232/232 with zero skips; all three real
 native loader/link cases and the targeted 5/5 security/write checks passed.
 The complete deterministic Windows suite executes 232 tests on both CPython
 3.11.15 and 3.14.6: 231 pass and one native directory-link fixture skips because
 this account lacks link-creation privilege. Native Windows traversal and
 hard-link rejection pass. Compileall, migration/dependency identity, negative-
-capability scans, diff checks, and fsck pass; fsck reports only four pre-existing
-dangling blobs.
+capability scans and diff checks passed; that closeout's fsck run reported four
+then-existing dangling blobs. This is a historical checkpoint, not a claim
+about the current object store.
 
 After explicit user authorization and exact documentation closeout acceptance,
 `main`, `stable`, and `bootstrap/codex` were atomically fast-forwarded to the
@@ -261,6 +262,15 @@ recovery by manifest UUID reconstructs the corresponding existing packet
 factory in one consistent read with no newest substitution, live Skill read,
 FTS, model, summary, or fallback.
 
+ChatGPT Web reviewed documentation candidate
+`9808357be2007ddb2144f739acc392fd7a5ce19e` with synchronized repository state
+and requested three P1 corrections: prove event omission ranks against the
+task-scoped event prefix, bind every cursor to its project/task and durable
+anchor, and give operation-task absence one finite failure code. The current
+linear documentation correction freezes a bounded 1,001-row event-prefix proof,
+scope-bound/anchor-validated cursors, explicit cursor/task failures, and narrower
+provenance attribution. It changes no runtime, test, dependency, or migration.
+
 Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
 `implementation_authorized: v2.3-only-after-plan-acceptance`,
 `implementation_present: false`,
@@ -269,8 +279,9 @@ Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
 
 ## Next action
 
-Complete the documentation-only V2.3 plan candidate and submit its exact commit
-to ChatGPT Web. Runtime implementation begins only after substantive plan
-acceptance and documentation closeout, using a new
+Submit the linear documentation-only correction after
+`9808357be2007ddb2144f739acc392fd7a5ce19e` by exact commit SHA to ChatGPT Web.
+Runtime implementation begins only after substantive plan acceptance and
+documentation closeout, using a new
 `task/v2-cross-session-recovery` branch from that exact closeout. Keep V2.2
 undeployed and do not move permanent/experiment refs or begin MCP/V3/V4 work.

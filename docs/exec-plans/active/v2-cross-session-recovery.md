@@ -6,6 +6,9 @@ Change origin: `codex-bootstrap`
 
 Plan review status: `pending-chatgpt-review`
 
+Predecessor plan review: `changes_requested` at
+`9808357be2007ddb2144f739acc392fd7a5ce19e`
+
 Implementation authorized: `v2.3-only-after-plan-acceptance` by the user on
 2026-08-04
 
@@ -191,6 +194,7 @@ goldens prove exact byte identity.
 | supported packet schemas | exactly 1, 2, or 3 |
 | references per manifest | 1 through 256 |
 | omissions per manifest | 0 through 4 |
+| task-event prefix rows per capture/recovery proof | at most 1,001 |
 | one canonical task snapshot | 65,536 UTF-8 bytes |
 | task/manifest list page | 1 through 100 results |
 | task candidates examined per list page | 1,000 |
@@ -215,8 +219,12 @@ the same validation.
 ```text
 invalid_contract
 unsupported_manifest_version
+operation_task_not_found
 task_not_recoverable
 manifest_not_found
+cursor_anchor_not_found
+cursor_scope_mismatch
+cursor_anchor_mismatch
 snapshot_drift
 workspace_boundary_mismatch
 reference_not_found
@@ -224,6 +232,7 @@ reference_version_mismatch
 reference_digest_mismatch
 omission_anchor_missing
 omission_anchor_mismatch
+event_horizon_mismatch
 task_snapshot_corruption
 manifest_corruption
 audit_corruption
@@ -234,7 +243,7 @@ identity_collision
 `RecoveryError` has exact retained fields `code: RecoveryFailureCode` and
 `message: str`; `str(error)` is `"<code>: <message>"`. It retains no arbitrary
 metadata. The message is bounded and may contain only safe task/manifest/
-reference IDs needed at the call site. It never contains workspace text, task
+reference/cursor IDs or digests needed at the call site. It never contains workspace text, task
 content, event payload, Memory content, Skill Markdown, SQL, tokens, rows, or
 credentials. Original exceptions may be chained without changing these fields.
 
@@ -327,8 +336,8 @@ The exact frozen dataclass fields and order are:
 | --- | --- |
 | `RecoveryCaptureRequest` | `operation: RecoveryOperationContext`, `packet: ContextPacket` |
 | `RecoverContextRequest` | `operation: RecoveryOperationContext`, `manifest_id: str` |
-| `RecoveryTaskCursor` | `created_at: str`, `task_id: str` |
-| `RecoveryManifestCursor` | `created_event_sequence: int` |
+| `RecoveryTaskCursor` | `workspace_root_sha256: str`, `created_at: str`, `task_id: str` |
+| `RecoveryManifestCursor` | `task_id: str`, `created_event_sequence: int` |
 | `RecoverableTaskListRequest` | `project_root: str`, `after: RecoveryTaskCursor | None`, `result_limit: int` |
 | `RecoveryManifestListRequest` | `operation: RecoveryOperationContext`, `after: RecoveryManifestCursor | None`, `result_limit: int` |
 | `RecoverableTaskSummary` | `task_id: str`, `current_task_version: int`, `status: TaskStatus`, `created_at: str`, `updated_at: str` |
@@ -343,6 +352,25 @@ manifest. List tuples contain at most `result_limit` values in exact key order.
 Manifest-list `next_cursor` is `None` for an empty/final page. Task-list pages
 may be empty with a non-`None` scan cursor when the bounded candidate window
 contains no manifest-bearing task. Results expose no content or workspace text.
+
+Cursors are scoped continuation capabilities, not free key tuples. Before a
+page query, one deferred transaction validates the cursor anchor:
+
+- a task cursor's root digest must equal SHA-256 of the request's exact
+  normalized project-root bytes; its task ID must still exist in that project
+  with exactly the recorded immutable `created_at`;
+- a manifest cursor's task ID must equal the operation task, and its event
+  sequence must resolve to an existing manifest for that exact task; and
+- malformed fields fail as `invalid_contract`, a missing anchor fails as
+  `cursor_anchor_not_found`, project/task reuse fails as
+  `cursor_scope_mismatch`, and an existing anchor with a changed immutable key
+  fails as `cursor_anchor_mismatch`. None becomes an empty/final page.
+
+A task cursor remains valid if its anchor legally becomes terminal after the
+previous page: task ID/project/creation time are unchanged, the anchor is not
+returned again, and enumeration continues strictly after its key. Cursor
+validation does not promise a cross-page snapshot; restart-from-zero remains
+necessary for a newly manifest-bearing task before an earlier cursor.
 
 ## Canonical manifest identity
 
@@ -382,15 +410,48 @@ RecoveryManifest. No caller predicts or supplies an audit sequence or final
 manifest digest.
 
 Captured `event_count` is exactly the number of included event references plus
-the sum of `omitted_item_count` for every event omission. Existing packet
-invariants prove those event ranges are nonoverlapping and complete through the
-recorded watermark. Memory/Skill omissions never contribute to event count.
+the sum of `omitted_item_count` for every event omission. That arithmetic is
+necessary but not sufficient because event sequence is repository-global and
+other tasks create gaps. Storage therefore proves task-scoped ranks against the
+durable event prefix; it never trusts packet validation alone. Memory/Skill
+omissions never contribute to event count.
+
+### Task-scoped event rank and boundary proof
+
+Capture, targeted recovery, current-manifest precommit, and full readiness use
+`idx_harness_events_task_sequence` to read at most the first
+`MAX_CONTEXT_EVENT_CANDIDATES + 1` (1,001) events for the exact task and
+`sequence <= event_watermark`, ordered by sequence. Let `E` be captured
+`event_count`, `I` the included event-reference count, `C = min(E, 1000)`, and
+`prefix` that bounded result. The following all must hold:
+
+1. `prefix` length is `min(E, 1001)` and every included event reference equals
+   `prefix[0:I]` by event ID and sequence, proving the included events are the
+   task-scoped prefix rather than an arbitrary ascending subsequence.
+2. An event `item_limit` or `byte_limit` omission exists exactly when `I < C`;
+   it has count `C - I`, and its first identity/version is `prefix[I]`. For
+   packet schemas 2/3 its position is exactly `I`; schema 1 stores `NULL` but
+   validates the same internal rank.
+3. An event `candidate_limit` omission exists exactly when `E > 1000`; it has
+   count `E - 1000`, and its first identity/version is `prefix[1000]`. For
+   schemas 2/3 its position is exactly 1000; schema 1 stores `NULL` while
+   validating that boundary.
+4. No other event omission exists, `I` plus both applicable counts equals `E`,
+   and `event_watermark` is zero iff `E` is zero, otherwise the task-scoped MAX
+   sequence inside the captured horizon.
+
+Capture maps any supplied-packet disagreement with this transaction snapshot to
+`snapshot_drift`. Explicit recovery maps a persisted count/rank/boundary
+disagreement to `event_horizon_mismatch`; a missing recorded first-anchor row
+remains `omission_anchor_missing`. Non-anchor omitted content remains outside
+integrity claims.
 
 Task listing examines at most 1,000 exact-project nonterminal task candidates
 in `(created_at ASC, task_id BINARY ASC)` order, applies one indexed manifest
 `EXISTS` probe per candidate, and returns at most `result_limit` tasks. Its
-cursor is the last examined task key, which can differ from the last returned
-key; this permits bounded progress through candidates without manifests.
+cursor carries the request root digest plus the last examined task key, which
+can differ from the last returned key; this permits bounded progress through
+candidates without manifests.
 
 Task-list pages are individually deterministic but are not one cross-call
 snapshot. A task created before the cursor that receives its first manifest
@@ -399,9 +460,9 @@ This limitation is explicit and no concurrent-insert no-loss claim is made.
 
 Manifest listing names one task/project and orders by the strictly increasing
 `created_event_sequence ASC`. It reads `result_limit + 1`, returns at most 100,
-and uses the last returned event sequence as its next cursor only when an extra
-row exists. Each task or manifest page uses exactly one deferred transaction;
-neither operation chooses a manifest.
+and uses the operation task ID plus last returned event sequence as its next
+cursor only when an extra row exists. Each task or manifest page uses exactly
+one deferred transaction; neither operation chooses a manifest.
 
 Task listing validates every returned TaskRecord and performs no total-history
 count. Manifest listing
@@ -425,18 +486,21 @@ latest, fallback, new build, or write.
 1. re-read the operation task and require exact project scope;
 2. require current status `created`, `active`, or `blocked`;
 3. require current task version and complete task item to equal packet item 0;
-4. count task events and calculate the current task-specific watermark before
-   adding the audit event;
+4. count task events, calculate the current task-specific watermark, and read
+   the bounded first-at-most-1,001 task-event prefix before adding the audit
+   event;
 5. require those values to equal manifest event count/watermark;
-6. resolve included events by exact `(event_id, sequence, task_id)`;
+6. prove included event references are the exact task prefix and prove every
+   event omission's task-scoped rank/count/candidate boundary as frozen above;
 7. resolve included Memory by exact immutable `(memory_id, version)` and
    validate project/task scope, provenance, and content;
 8. resolve included Skill by exact observation/binding/snapshot and validate
    repository project scope or administrator visibility;
 9. materialize every source through the same pure code as ContextService and
    require the complete item tuple to equal the supplied packet;
-10. resolve every omission's first source identity/version and scope without
-    loading live files or selecting latest state;
+10. resolve every Memory/Skill omission's first source identity/version/scope;
+    event omission anchors were already resolved at their exact prefix ranks,
+    and no step loads live files or selects latest state;
 11. reconstruct the packet using its recorded schema/omissions and verify its
     digest;
 12. insert-or-exactly-validate the task snapshot;
@@ -444,7 +508,8 @@ latest, fallback, new build, or write.
 14. bind its returned positive sequence into the final manifest digest and
     insert manifest, contiguous reference rows, and contiguous omission rows;
 15. reconstruct only the current manifest/audit join and verify manifest and
-    packet digests, counts, ordinals, and source reachability; and
+    packet digests, counts, ordinals, event ranks/boundaries, and source
+    reachability; and
 16. commit everything or roll everything back.
 
 The audit event is intentionally the first task event after the captured
@@ -482,12 +547,13 @@ invariants:
   from the nine fields above and the corresponding manifest values.
 
 The normal write path validates at most 256 included references, four omission
-anchors, one task snapshot, one manifest, and one audit event. The indexed,
-task-scoped event `COUNT`/`MAX` used to prove the captured horizon are the only
-history-length-related aggregates permitted in capture; recovery permits the
-corresponding indexed task-scoped prefix `COUNT`. No other normal operation may
-run repository-wide readiness, integrity/FK pragmas, FTS integrity, or an
-unscoped historical scan while holding its transaction.
+anchors, one bounded 1,001-row task-event prefix, one task snapshot, one
+manifest, and one audit event. The indexed, task-scoped event `COUNT`/`MAX` used
+to prove the captured horizon are the only history-length-related aggregates
+permitted in capture; recovery permits the corresponding indexed task-scoped
+prefix `COUNT`. No other normal operation may run repository-wide readiness,
+integrity/FK pragmas, FTS integrity, or an unscoped historical scan while
+holding its transaction.
 
 A successfully captured packet cannot be captured again unchanged: its own
 audit event advances the task event horizon, so a repeat request for the stale
@@ -512,11 +578,13 @@ manifest substitution. UUID/digest collisions also fail atomically.
    verify `manifest_sha256`;
 6. load and validate the bound `recovery.manifest_created` audit event;
 7. require the count of task events with `sequence <= event_watermark` to equal
-   captured `event_count`;
+   captured `event_count`, read at most the first 1,001 such task events, and
+   re-prove every included-event rank and event-omission boundary;
 8. reconstruct the task item from the immutable task snapshot;
 9. resolve every exact event, historical Memory revision, and Skill
    observation/snapshot in reference order;
-10. resolve every omission anchor by identity/version/boundary;
+10. resolve every remaining Memory/Skill omission anchor by identity/version/
+    boundary;
 11. verify each item digest against its reference;
 12. construct one RecoverySnapshot; and
 13. commit the read transaction.
@@ -529,20 +597,22 @@ legally reached higher-version terminal task passes snapshot-integrity checks
 and then produces `task_not_recoverable`; an illegally changed same-version
 terminal status produces `task_snapshot_corruption`.
 
-The event-prefix count detects missing rows/count drift inside the captured
-horizon even when events are represented only by omissions. It does not detect
-a validly shaped content change to a nonincluded omitted event, because no
-content digest for that item is persisted and its bytes are absent from the
-packet. Global event sequences need not be contiguous because other tasks may
-occupy gaps.
+The event-prefix count plus bounded rank proof detects missing rows, skipped
+prefix events, wrong first anchors, count drift, and candidate-boundary drift
+inside the captured horizon even when events are represented only by omissions.
+It does not detect a validly shaped content change to a nonincluded omitted
+event, because no content digest for that item is persisted and its bytes are
+absent from the packet. Global event sequences need not be contiguous because
+other tasks may occupy gaps; all ranks are task-scoped.
 
 ## Omission anchor validation
 
 Omissions are authenticated packet metadata, not included content references.
-V2.3 persists their exact fields and resolves each first omitted source only to
-prove identity, version, and scope:
+V2.3 persists their exact fields and resolves each first omitted source to prove
+identity, version, scope, and the applicable bounded boundary rule:
 
-- event: exact UUID, sequence, task, and sequence at/below watermark;
+- event: exact UUID/sequence/task at the frozen task-scoped prefix rank, with
+  exact examined-range or candidate-boundary count;
 - memory: exact immutable revision and compatible project/task scope; and
 - skill: exact immutable observation/snapshot and compatible repository or
   administrator scope.
@@ -554,10 +624,10 @@ ranges, endpoints, and watermark relationships.
 
 Unreferenced omitted event/Memory/Skill content is not copied or authenticated.
 A valid content change to an omitted item cannot change recovered packet bytes
-and is outside V2.3 packet-integrity claims. First anchors authenticate only the
-recorded identity/version/scope fields, not omitted content. Missing anchors or
-identity/version/scope mismatches fail because those fields are packet
-semantics.
+and is outside V2.3 packet-integrity claims. First anchors authenticate recorded
+identity/version/scope fields and, for events, rank/count/boundary semantics,
+but not omitted content. Missing anchors or identity/version/scope/rank
+mismatches fail because those fields are packet semantics.
 
 ## SQLite schema 4
 
@@ -706,9 +776,9 @@ indexes and column order, triggers and normalized definitions, FKs/actions,
 Full recovery readiness may scan recovery history only at initialize/reopen.
 It validates task snapshot JSON/digests, manifest/reference/omission contracts,
 contiguous ordinals/counts, manifest digest, every exact audit invariant,
-included event/Memory/Skill reachability/scope/content digests, and omission-
-anchor identity/version/scope reachability without claiming omitted-content
-authentication.
+included event/Memory/Skill reachability/scope/content digests, the bounded
+task-event prefix/rank/boundary proof, and Memory/Skill omission-anchor identity/
+version/scope reachability without claiming omitted-content authentication.
 
 A task may legitimately advance beyond a snapshot. For every snapshot,
 readiness requires a current version no lower than the captured version; equal
@@ -723,16 +793,25 @@ regeneration, FTS rebuild, live filesystem fallback, or migration rewrite.
 When multiple states are invalid in one transaction, precedence is:
 
 1. invalid contract or unsupported version;
-2. operation task or manifest missing;
-3. operation-task/project mismatch;
-4. malformed task snapshot or illegal current/snapshot relationship;
-5. current terminal/nonrecoverable task;
-6. capture drift;
-7. manifest/reference/omission structural or digest corruption;
-8. audit corruption;
-9. included reference missing/version/scope/digest failure;
-10. omission-anchor missing/scope/version failure; and
-11. final packet digest mismatch.
+2. operation task missing;
+3. explicit manifest missing;
+4. cursor anchor missing;
+5. operation-task/project mismatch;
+6. cursor scope or immutable-anchor mismatch;
+7. malformed task snapshot or illegal current/snapshot relationship;
+8. current terminal/nonrecoverable task;
+9. capture drift;
+10. manifest/reference/omission structural or digest corruption;
+11. audit corruption;
+12. event-horizon count/rank/boundary failure;
+13. included reference missing/version/scope/digest failure;
+14. omission-anchor missing/scope/version failure; and
+15. final packet digest mismatch.
+
+Operations skip inapplicable entries but never reorder the entries they use.
+Capture, list-manifests, and recover-context all map a missing
+`operation_task_id` to `operation_task_not_found` before revealing manifest or
+cursor existence. List-recoverable-tasks has no operation task.
 
 Expected Recovery failures never become empty results, new builds, newest
 versions, or generic success. SQLite operational failures map to StorageError;
@@ -744,8 +823,12 @@ Scenario-to-code mapping is fixed:
 | --- | --- |
 | invalid request/cursor/field or unsupported packet at capture | `invalid_contract` |
 | unknown manifest schema | `unsupported_manifest_version` |
+| operation task absent in capture, list-manifests, or recover-context | `operation_task_not_found` |
 | legally reached higher-version terminal task | `task_not_recoverable` |
 | explicit manifest absent | `manifest_not_found` |
+| otherwise-valid cursor anchor row absent | `cursor_anchor_not_found` |
+| task cursor root or manifest cursor task differs from request scope | `cursor_scope_mismatch` |
+| existing cursor anchor has a different immutable time/key identity | `cursor_anchor_mismatch` |
 | capture task/version/event count/watermark/source changed | `snapshot_drift` |
 | operation/root/repository-skill project mismatch | `workspace_boundary_mismatch` |
 | included source row absent | `reference_not_found` |
@@ -753,6 +836,7 @@ Scenario-to-code mapping is fixed:
 | included reconstructed item content differs | `reference_digest_mismatch` |
 | omission first-source row absent | `omission_anchor_missing` |
 | omission first-source identity/version/scope differs | `omission_anchor_mismatch` |
+| recovered event prefix count/rank/candidate boundary differs | `event_horizon_mismatch` |
 | malformed task snapshot, current version regression, same-version full-task mismatch, or unreachable higher-version state | `task_snapshot_corruption` |
 | malformed manifest/reference/omission/list row or canonical manifest mismatch | `manifest_corruption` |
 | audit event missing/type/task/payload/time mismatch | `audit_corruption` |
@@ -819,7 +903,10 @@ during recovery, Docker, root, host administration, or production service.
 - event count/watermark contradictions and endpoint bounds;
 - manifest canonical JSON/digest goldens for schemas 1/2/3;
 - direct-construction digest contradictions;
-- task timestamp/UUID cursor and positive audit-sequence cursor validation; and
+- task root-digest/timestamp/UUID cursor and manifest task/positive audit-
+  sequence cursor validation;
+- exact finite missing-task, cursor-anchor, cursor-scope, cursor-key, and event-
+  horizon failures with bounded content-safe messages; and
 - bounded content-safe errors and chained causes.
 
 ### Migration and storage tests
@@ -834,10 +921,13 @@ during recovery, Docker, root, host administration, or production service.
 - task snapshot reuse and immutable update/delete rejection;
 - atomic event/manifest/reference/omission write with every injected failure;
 - current-manifest-only precommit SQL under large unrelated history;
+- bounded at-most-1,001-row task-event prefix reads with no unscoped event scan;
 - task/project and administrator/repository Skill isolation;
 - task keyset pages across timestamp ties, bounded empty scan pages, restart-
   from-zero discovery, and manifest event-sequence pages across concurrent later
   inserts;
+- cross-project/task cursor reuse, fabricated missing anchors, immutable-key
+  mismatch, and legally terminalized task-cursor continuation;
 - row/count/ordinal/schema/timestamp/digest/source corruption matrices;
 - audit corruption for identity/sequence cross-pairing, type, schema, task,
   first-after-watermark, time, parent, and exact canonical payload;
@@ -849,6 +939,10 @@ during recovery, Docker, root, host administration, or production service.
 - schema-1/2/3 packets with and without omissions capture, close, reopen, and
   recover with identical canonical JSON and packet digest;
 - all accepted item/byte/candidate omission combinations and positions;
+- interleaved global sequences and a contract-valid malicious packet that skips
+  an earlier task event before a later included event are rejected at capture;
+- included-event prefix ranks, examined-range anchor/count, and 1,000-candidate
+  boundary are re-proved after reopen for schemas 1/2/3;
 - capture rejects a valid stale packet after intervening task/event change and
   commits no fragment;
 - manifest event appears after captured watermark;
@@ -865,6 +959,8 @@ during recovery, Docker, root, host administration, or production service.
 - live Skill deletion/change is irrelevant and loader sentinels are untouched;
 - missing/corrupt Skill observation/snapshot or project mismatch fails;
 - omission-anchor failures differ from included-reference failures;
+- absent operation tasks fail distinctly for capture, list-manifests, and
+  recover-context before manifest/cursor disclosure;
 - manifest ID is mandatory, multiple manifests imply no latest, and recapturing
   the same stale packet after its audit event returns `snapshot_drift`;
 - concurrent recovery sees one complete read snapshot;

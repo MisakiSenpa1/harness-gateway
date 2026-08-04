@@ -543,11 +543,13 @@ v2_3_authorized: false
   232 tests executed in 24.604 seconds, 231 passed, and the known Windows
   account-privilege directory-link fixture skipped. Compileall and diff checks
   passed.
-- Audited V2.0-V2.2 provenance. No Pi or Hermes source was copied: Pi informed
-  only the narrow-waist architecture; Hermes informed durable capability
-  direction, with only V2.1 having a fixed-revision adopt/adapt/reject mapping.
-  Context algorithms, Memory revision/integrity policy, Skill filesystem
-  security, snapshots, and schema compatibility are local implementations.
+- The tracked provenance record (`THIRD_PARTY_NOTICES.md`, ADRs, and the V2.1
+  fixed-revision mapping) classifies V2.0-V2.2 concrete code as local: Pi
+  informed the narrow-waist architecture and Hermes informed durable capability
+  direction, with only V2.1 carrying a formal adopt/adapt/reject comparison.
+  The Codex planning audit found no contradictory source-derived record; this is
+  attributed repository/process evidence, not an independent negative proof by
+  this documentation candidate.
 - Audited accepted exact-reference/storage surfaces. Historical Memory
   revisions, Skill observations/snapshots, append-only events, and one-read
   schema-3 snapshots are suitable foundations, but sequential public facade
@@ -571,11 +573,13 @@ v2_3_authorized: false
   and other events after that horizon are allowed, while missing rows, count
   drift, and omission-anchor identity mismatches within it fail closed. Content
   of nonincluded omitted items is outside packet-integrity claims.
-- Three independent read-only plan audits reported no P0. Their contract,
-  storage, and consistency findings were resolved by freezing all public fields,
-  duplicate-capture behavior, task-integrity precedence, bounded pagination,
-  six named indexes, twelve triggers, six exact restrictive foreign keys, and
-  complete audit-event invariants.
+- The Codex planning report records parallel read-only contract, storage, and
+  consistency subreviews with no reported P0. Their findings were resolved by
+  freezing all public fields, duplicate-capture behavior, task-integrity
+  precedence, bounded pagination, six named indexes, twelve triggers, six exact
+  restrictive foreign keys, and complete audit-event invariants. Those
+  subreviews are process reports rather than artifacts independently reproduced
+  by this commit.
 - Resolved audit-sequence/digest construction order after adding the returned
   event sequence to manifest identity: the audit payload binds the manifest ID,
   packet identity, versions, horizon, and counts without the final manifest
@@ -588,6 +592,55 @@ v2_3_authorized: false
 ```text
 change_origin: codex-bootstrap
 required_base: 6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3
+branch: task/v2-cross-session-recovery-plan
+plan_scope: v2.3-cross-session-recovery-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: v2.3-only-after-plan-acceptance
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: planning-only
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only
+security_impact: planning-only
+dependency_impact: none
+migration_impact: none
+production_impact: none
+```
+
+## 2026-08-04 V2.3 plan review correction
+
+- ChatGPT Web reviewed exact documentation candidate
+  `9808357be2007ddb2144f739acc392fd7a5ce19e` against required base
+  `6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3`. It confirmed synchronized refs,
+  a direct single parent, the exact eight-document diff, zero runtime diff, and
+  an independent trusted-mode Linux 232/232 baseline, then returned
+  `decision: changes_requested` with no P0 and three P1 findings.
+- P1-01 demonstrated that global event sequences can contain other-task gaps,
+  so packet arithmetic plus COUNT/MAX and one anchor did not prove included
+  task-event prefix rank. The correction requires one indexed, bounded
+  at-most-1,001-row task-event prefix and exact included/examined/candidate
+  boundary comparisons in capture, precommit, recovery, and readiness.
+- P1-02 found that prior cursors were unscoped key tuples. Task cursors now bind
+  workspace digest/time/task; manifest cursors bind operation task/event
+  sequence. Both require durable anchor validation, finite missing/scope/key
+  failures, and explicit terminalized-anchor behavior.
+- P1-03 found no finite mapping for an absent operation task. The correction
+  adds `operation_task_not_found` and freezes its precedence for capture,
+  list-manifests, and recover-context.
+- The P2 provenance correction attributes no-copy and subreview statements to
+  tracked repository/process records and labels historical fsck object counts
+  as checkpoint facts, not current independently reproduced state.
+- This is one linear documentation-only correction. Runtime, tests,
+  dependencies, migrations 0001-0003, permanent/experiment refs, deployment,
+  MCP/system state, V3, and V4 remain unchanged.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 9808357be2007ddb2144f739acc392fd7a5ce19e
+predecessor_decision: changes_requested
 branch: task/v2-cross-session-recovery-plan
 plan_scope: v2.3-cross-session-recovery-only
 plan_review_status: pending-chatgpt-review
