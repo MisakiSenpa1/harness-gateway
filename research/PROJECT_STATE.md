@@ -271,6 +271,16 @@ linear documentation correction freezes a bounded 1,001-row event-prefix proof,
 scope-bound/anchor-validated cursors, explicit cursor/task failures, and narrower
 provenance attribution. It changes no runtime, test, dependency, or migration.
 
+Web then reviewed correction `511c7b3a92f874718fae231bcae001833f9ce9d0` and
+found one remaining P1: event-prefix failure and event omission-anchor failure
+were both specified for the same missing/misplaced event row. The new linear
+correction makes `event_horizon_mismatch` the sole code for event-row and event-
+omission-anchor failures inside the captured horizon; `omission_anchor_missing`
+and `omission_anchor_mismatch` remain only for Memory/Skill anchors after the
+event proof succeeds. Read steps, precedence, scenario mapping, and tests now
+use that single classification. No runtime, test, dependency, or migration
+changes are present.
+
 Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
 `implementation_authorized: v2.3-only-after-plan-acceptance`,
 `implementation_present: false`,
@@ -280,7 +290,7 @@ Current V2.3 state is `plan_review_status: pending-chatgpt-review`,
 ## Next action
 
 Submit the linear documentation-only correction after
-`9808357be2007ddb2144f739acc392fd7a5ce19e` by exact commit SHA to ChatGPT Web.
+`511c7b3a92f874718fae231bcae001833f9ce9d0` by exact commit SHA to ChatGPT Web.
 Runtime implementation begins only after substantive plan acceptance and
 documentation closeout, using a new
 `task/v2-cross-session-recovery` branch from that exact closeout. Keep V2.2

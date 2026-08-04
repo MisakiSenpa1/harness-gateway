@@ -9,6 +9,10 @@ Plan review status: `pending-chatgpt-review`
 Predecessor plan review: `changes_requested` at
 `9808357be2007ddb2144f739acc392fd7a5ce19e`
 
+Follow-up review: `changes_requested` at
+`511c7b3a92f874718fae231bcae001833f9ce9d0`; the current linear correction
+freezes one event-horizon error classification and is pending re-review
+
 Implementation authorized: `v2.3-only-after-plan-acceptance` by the user on
 2026-08-04
 
@@ -441,10 +445,12 @@ Capture, targeted recovery, current-manifest precommit, and full readiness use
    sequence inside the captured horizon.
 
 Capture maps any supplied-packet disagreement with this transaction snapshot to
-`snapshot_drift`. Explicit recovery maps a persisted count/rank/boundary
-disagreement to `event_horizon_mismatch`; a missing recorded first-anchor row
-remains `omission_anchor_missing`. Non-anchor omitted content remains outside
-integrity claims.
+`snapshot_drift`. Explicit recovery maps every event-row or event-omission
+identity/rank/boundary disagreement inside the captured horizon, including a
+missing recorded event first-anchor row, to `event_horizon_mismatch`. The
+`omission_anchor_missing` and `omission_anchor_mismatch` codes are reserved for
+Memory/Skill omission anchors after the event-horizon proof succeeds. Non-anchor
+omitted content remains outside integrity claims.
 
 Task listing examines at most 1,000 exact-project nonterminal task candidates
 in `(created_at ASC, task_id BINARY ASC)` order, applies one indexed manifest
@@ -579,10 +585,14 @@ manifest substitution. UUID/digest collisions also fail atomically.
 6. load and validate the bound `recovery.manifest_created` audit event;
 7. require the count of task events with `sequence <= event_watermark` to equal
    captured `event_count`, read at most the first 1,001 such task events, and
-   re-prove every included-event rank and event-omission boundary;
+   re-prove every included-event rank and event-omission boundary. Any missing
+   or identity-mismatched event row or event omission anchor inside this
+   horizon is classified here as `event_horizon_mismatch`;
 8. reconstruct the task item from the immutable task snapshot;
 9. resolve every exact event, historical Memory revision, and Skill
-   observation/snapshot in reference order;
+   observation/snapshot in reference order. Event identity and sequence have
+   already passed the horizon proof; content-digest drift is still checked
+   here;
 10. resolve every remaining Memory/Skill omission anchor by identity/version/
     boundary;
 11. verify each item digest against its reference;
@@ -777,8 +787,9 @@ Full recovery readiness may scan recovery history only at initialize/reopen.
 It validates task snapshot JSON/digests, manifest/reference/omission contracts,
 contiguous ordinals/counts, manifest digest, every exact audit invariant,
 included event/Memory/Skill reachability/scope/content digests, the bounded
-task-event prefix/rank/boundary proof, and Memory/Skill omission-anchor identity/
-version/scope reachability without claiming omitted-content authentication.
+task-event prefix/rank/boundary proof (including event-row and event-anchor
+classification), and Memory/Skill omission-anchor identity/version/scope
+reachability without claiming omitted-content authentication.
 
 A task may legitimately advance beyond a snapshot. For every snapshot,
 readiness requires a current version no lower than the captured version; equal
@@ -801,11 +812,12 @@ When multiple states are invalid in one transaction, precedence is:
 7. malformed task snapshot or illegal current/snapshot relationship;
 8. current terminal/nonrecoverable task;
 9. capture drift;
-10. manifest/reference/omission structural or digest corruption;
+10. manifest/reference/omission structural or digest corruption not classified
+    by the event-horizon proof;
 11. audit corruption;
 12. event-horizon count/rank/boundary failure;
-13. included reference missing/version/scope/digest failure;
-14. omission-anchor missing/scope/version failure; and
+13. included Memory/Skill reference missing/version/scope/digest failure;
+14. Memory/Skill omission-anchor missing/scope/version failure; and
 15. final packet digest mismatch.
 
 Operations skip inapplicable entries but never reorder the entries they use.
@@ -831,12 +843,12 @@ Scenario-to-code mapping is fixed:
 | existing cursor anchor has a different immutable time/key identity | `cursor_anchor_mismatch` |
 | capture task/version/event count/watermark/source changed | `snapshot_drift` |
 | operation/root/repository-skill project mismatch | `workspace_boundary_mismatch` |
-| included source row absent | `reference_not_found` |
-| included source identity exists but version/sequence differs | `reference_version_mismatch` |
+| included event row/identity/sequence, or event omission first-anchor identity/rank/boundary, differs inside the captured horizon | `event_horizon_mismatch` |
+| included Memory/Skill source row absent after the event-horizon proof | `reference_not_found` |
+| included Memory/Skill identity exists but version/scope differs | `reference_version_mismatch` |
 | included reconstructed item content differs | `reference_digest_mismatch` |
-| omission first-source row absent | `omission_anchor_missing` |
-| omission first-source identity/version/scope differs | `omission_anchor_mismatch` |
-| recovered event prefix count/rank/candidate boundary differs | `event_horizon_mismatch` |
+| Memory/Skill omission first-source row absent | `omission_anchor_missing` |
+| Memory/Skill omission first-source identity/version/scope differs | `omission_anchor_mismatch` |
 | malformed task snapshot, current version regression, same-version full-task mismatch, or unreachable higher-version state | `task_snapshot_corruption` |
 | malformed manifest/reference/omission/list row or canonical manifest mismatch | `manifest_corruption` |
 | audit event missing/type/task/payload/time mismatch | `audit_corruption` |
@@ -947,9 +959,10 @@ during recovery, Docker, root, host administration, or production service.
   commits no fragment;
 - manifest event appears after captured watermark;
 - later events do not alter old recovery;
-- missing row/count drift or omitted-anchor identity mismatch inside the
-  captured horizon fails, while valid content changes to nonincluded omitted
-  events are explicitly outside packet-integrity claims;
+- missing row/count drift or event omitted-anchor identity/rank mismatch inside
+  the captured horizon returns `event_horizon_mismatch`, while missing/corrupt
+  Memory/Skill omission anchors use the omission-anchor codes and valid content
+  changes to nonincluded omitted events remain outside packet-integrity claims;
 - nonterminal task transitions preserve explicit historical task bytes while a
   terminal current task is excluded/rejected;
 - equal-version full TaskRecord mismatch, newer-version timestamp regression,
@@ -958,7 +971,7 @@ during recovery, Docker, root, host administration, or production service.
   revision fails without newest fallback;
 - live Skill deletion/change is irrelevant and loader sentinels are untouched;
 - missing/corrupt Skill observation/snapshot or project mismatch fails;
-- omission-anchor failures differ from included-reference failures;
+- Memory/Skill omission-anchor failures differ from included-reference failures;
 - absent operation tasks fail distinctly for capture, list-manifests, and
   recover-context before manifest/cursor disclosure;
 - manifest ID is mandatory, multiple manifests imply no latest, and recapturing
@@ -1091,6 +1104,8 @@ Planning handoff:
 ```text
 change_origin: codex-bootstrap
 required_base: 6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3
+predecessor_candidate: 511c7b3a92f874718fae231bcae001833f9ce9d0
+predecessor_decision: changes_requested
 branch: task/v2-cross-session-recovery-plan
 plan_scope: v2.3-cross-session-recovery-only
 review_status: pending-chatgpt-review

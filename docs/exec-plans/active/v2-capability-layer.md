@@ -40,7 +40,9 @@ V2.3 plan review status: `pending-chatgpt-review`
 
 V2.3 predecessor plan review: `changes_requested` at
 `9808357be2007ddb2144f739acc392fd7a5ce19e`; linear documentation correction
-pending re-review
+`511c7b3a92f874718fae231bcae001833f9ce9d0` reviewed with one remaining P1
+about event-horizon versus event omission-anchor failure classification; a
+linear documentation correction is pending re-review
 
 V2.3 dedicated plan: `docs/exec-plans/active/v2-cross-session-recovery.md`
 
@@ -445,7 +447,9 @@ V2.3 considers `created`, `active`, and `blocked` tasks recoverable and orders
 them by creation timestamp then task ID. A successful context build may append
 a bounded recovery manifest only after all references and omission anchors have
 been revalidated and an indexed, task-scoped at-most-1,001-event prefix proves
-exact included/omitted ranks in the write transaction. Task-list cursors bind
+exact included/omitted ranks in the write transaction. Event-row and event-
+omission-anchor failures inside that horizon use `event_horizon_mismatch`;
+Memory/Skill omission-anchor failures retain their dedicated codes. Task-list cursors bind
 project-root digest, creation time, and task; manifest-list cursors bind task and
 audit sequence, and both require durable anchor validation.
 

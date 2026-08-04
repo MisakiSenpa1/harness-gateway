@@ -571,8 +571,10 @@ v2_3_authorized: false
   consistent read and reconstructs the original existing packet factory.
 - Planned later-event compatibility using recorded event count/watermark: audit
   and other events after that horizon are allowed, while missing rows, count
-  drift, and omission-anchor identity mismatches within it fail closed. Content
-  of nonincluded omitted items is outside packet-integrity claims.
+  drift, and event omission-anchor identity/rank mismatches within it fail as
+  `event_horizon_mismatch`. Memory/Skill omission-anchor failures remain
+  distinct. Content of nonincluded omitted items is outside packet-integrity
+  claims.
 - The Codex planning report records parallel read-only contract, storage, and
   consistency subreviews with no reported P0. Their findings were resolved by
   freezing all public fields, duplicate-capture behavior, task-integrity
@@ -640,6 +642,49 @@ production_impact: none
 ```text
 change_origin: codex-bootstrap
 predecessor_candidate: 9808357be2007ddb2144f739acc392fd7a5ce19e
+predecessor_decision: changes_requested
+branch: task/v2-cross-session-recovery-plan
+plan_scope: v2.3-cross-session-recovery-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: v2.3-only-after-plan-acceptance
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: planning-only
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only
+security_impact: planning-only
+dependency_impact: none
+migration_impact: none
+production_impact: none
+```
+
+## 2026-08-05 V2.3 event-horizon classification correction
+
+- ChatGPT Web reviewed exact candidate
+  `511c7b3a92f874718fae231bcae001833f9ce9d0` as the single direct child of
+  `9808357be2007ddb2144f739acc392fd7a5ce19e`. It confirmed synchronized refs,
+  the four-document correction diff, zero runtime/test/migration changes, and
+  trusted-mode Linux `232/232`, then returned one P1 and no P0/P2.
+- The P1 found two required codes for one durable state: the event-prefix proof
+  could classify a missing or misplaced event first anchor as
+  `event_horizon_mismatch`, while another paragraph retained
+  `omission_anchor_missing`/`omission_anchor_mismatch` and placed those codes
+  after the horizon failure. The correction chooses one rule: event-row and
+  event-omission anchor failures inside the captured horizon are always
+  `event_horizon_mismatch`; the omission-anchor codes apply only to Memory/Skill
+  anchors after the event proof succeeds.
+- Recovery read steps, readiness scope, precedence, scenario mapping, and
+  corruption tests are synchronized to that rule. This remains a linear
+  documentation-only correction; runtime, tests, dependencies, migrations,
+  permanent/experiment refs, deployment, MCP/system state, V3, and V4 remain
+  unchanged.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 511c7b3a92f874718fae231bcae001833f9ce9d0
 predecessor_decision: changes_requested
 branch: task/v2-cross-session-recovery-plan
 plan_scope: v2.3-cross-session-recovery-only
