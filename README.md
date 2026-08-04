@@ -113,8 +113,9 @@ focused Memory suite passed 82/82 and the complete offline suite passed
 implementation commit. The merged historical `task/v2-memory-service` branch
 was deleted. No production deployment or experiment reference was created.
 The V2.2 plan and separately authorized implementation are accepted. The user
-authorized `v2.3-only-after-plan-acceptance` on 2026-08-04; dedicated planning
-is active and no V2.3 runtime is present. Accepted V2.1 state is
+authorized V2.3-only implementation after the accepted documentation closeout
+on 2026-08-04; the implementation candidate is isolated on
+`task/v2-cross-session-recovery` and pending review. Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -165,6 +166,25 @@ under central repository policy. Accepted state is
 `implementation_scope: v2.2-only`, `experiment_eligible: false`,
 `deployed: false`, and
 `v2_3_authorized: v2.3-only-after-plan-acceptance`.
+
+## V2.3 implementation candidate
+
+The V2.3 exact-reference cross-session recovery plan was substantively accepted
+at `650c4906fad66efd2bfd9dab457f475a684e31d9` and its documentation closeout
+was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The implementation
+candidate is being developed on `task/v2-cross-session-recovery` from that
+exact closeout; implementation review is pending. It adds schema 4 through
+`0004_recovery.sql`, immutable task snapshots, explicit UUID-addressed
+manifests, exact ordered references/omissions, bounded task/manifest keyset
+listing, and deterministic capture/recovery for packet schemas 1, 2, and 3.
+
+V2.3 remains model-free and does not add MCP transport, a Coding Tools MCP
+client, Tool Broker, deployment, live Skill reads, FTS recovery, automatic
+resume, a second Agent loop, or delegation. Permanent refs and experiment refs
+remain unchanged.
+
+The implementation-specific boundary and verification record are documented in
+`docs/architecture/V2_RECOVERY.md`.
 
 ## Planned module boundary
 

@@ -18,6 +18,38 @@ from uuid import uuid4
 from harness_gateway.core.contracts import (
     EVENT_SCHEMA_VERSION,
     MAX_CONTEXT_EVENT_CANDIDATES,
+    RECOVERY_MANIFEST_SCHEMA_VERSION,
+    MAX_RECOVERY_EVENT_PREFIX,
+    MAX_RECOVERY_PAGE_SIZE,
+    MAX_RECOVERY_TASK_CANDIDATES,
+    MAX_RECOVERY_TASK_SNAPSHOT_BYTES,
+    RecoveryCaptureRequest,
+    RecoveryError,
+    RecoveryFailureCode,
+    RecoveryManifest,
+    RecoveryManifestCursor,
+    RecoveryManifestListRequest,
+    RecoveryManifestListResult,
+    RecoveryManifestSummary,
+    RecoveryOperationContext,
+    RecoveryReference,
+    RecoverySnapshot,
+    RecoveryTaskCursor,
+    RecoverableTaskListRequest,
+    RecoverableTaskListResult,
+    RecoverableTaskSummary,
+    ContextContentType,
+    ContextError,
+    ContextPacket,
+    ContextItem,
+    ContextOmission,
+    ContextOmissionReason,
+    ContextProvenance,
+    ContextSourceKind,
+    RecoverContextRequest,
+    recovery_manifest_sha256_from_parts,
+    canonicalize_context_json,
+    parse_context_packet,
     MAX_MEMORY_AUDIT_PAYLOAD_BYTES,
     MAX_MEMORY_SEARCH_CANDIDATES,
     ContextSnapshot,
@@ -82,6 +114,7 @@ from harness_gateway.core.contracts import (
     TaskNotFoundError,
     TaskRecord,
     TaskStatus,
+    TERMINAL_TASK_STATUSES,
     UpdateMemoryRequest,
     ValidationError,
     memory_content_sha256,
@@ -93,7 +126,14 @@ from harness_gateway.core.contracts import (
     validate_skill_root_id,
     validate_skill_sha256,
 )
-from harness_gateway.core.events import canonicalize_event_payload
+from harness_gateway.core.events import canonicalize_event_payload, utc_timestamp
+from harness_gateway.core.context_sources import (
+    event_context_item,
+    memory_context_item,
+    skill_context_item,
+    task_context_item,
+)
+from harness_gateway.core.tasks import TASK_TRANSITIONS
 from harness_gateway.memory.search import (
     _build_memory_match_expression,
     derive_memory_search_tokens,
@@ -113,10 +153,13 @@ _MEMORY_MIGRATION_VERSION = 2
 _MEMORY_MIGRATION_NAME = "0002_memory.sql"
 _SKILL_MIGRATION_VERSION = 3
 _SKILL_MIGRATION_NAME = "0003_skill_snapshots.sql"
+_RECOVERY_MIGRATION_VERSION = 4
+_RECOVERY_MIGRATION_NAME = "0004_recovery.sql"
 _MEMORY_FTS_PROBE_TABLE = "memory_fts5_capability_probe"
 _MEMORY_CREATED_EVENT = "memory.created"
 _MEMORY_UPDATED_EVENT = "memory.updated"
 _SKILL_REGISTRY_BUILT_EVENT = "skill.registry_built"
+_RECOVERY_MANIFEST_CREATED_EVENT = "recovery.manifest_created"
 
 _MEMORY_REQUIRED_TABLE_COLUMNS = {
     "memory_records": (
@@ -886,6 +929,10 @@ class SQLiteStorage:
                             skill_schema_definitions,
                         )
                 self._skill_repository_ready = True
+            if any(migration.version == 4 for migration in migrations):
+                with self._read_transaction() as transaction:
+                    self._verify_recovery_schema_readiness(transaction)
+                    self._verify_recovery_history_readiness(transaction)
         except (MigrationError, MemoryServiceError, StorageError, ValidationError):
             self.close()
             raise
@@ -5896,6 +5943,157 @@ class SQLiteStorage:
                 MemorySearchStateFailure.FTS_CORRUPT
             )
 
+    def _verify_recovery_schema_readiness(self, connection: sqlite3.Connection) -> None:
+        """Verify the additive schema-4 object inventory before serving reads."""
+
+        tables = {
+            str(row["name"])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        expected_tables = {
+            "recovery_task_snapshots",
+            "recovery_manifests",
+            "recovery_manifest_references",
+            "recovery_manifest_omissions",
+        }
+        if not expected_tables.issubset(tables):
+            raise MigrationError("recovery migration tables are incomplete")
+        index_rows = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index'"
+        ).fetchall()
+        indexes = {str(row["name"]) for row in index_rows}
+        expected_indexes = {
+            "idx_tasks_recovery_order",
+            "ux_harness_events_recovery_identity",
+            "idx_recovery_manifests_task_sequence",
+            "idx_recovery_manifests_snapshot",
+            "idx_recovery_manifest_references_source",
+            "idx_recovery_manifest_omissions_anchor",
+        }
+        if not expected_indexes.issubset(indexes):
+            raise MigrationError("recovery migration indexes are incomplete")
+        trigger_rows = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+        ).fetchall()
+        triggers = {str(row["name"]) for row in trigger_rows}
+        expected_triggers = {
+            "recovery_task_snapshots_validate_insert",
+            "recovery_task_snapshots_prevent_update",
+            "recovery_task_snapshots_prevent_delete",
+            "recovery_manifests_validate_insert",
+            "recovery_manifests_prevent_update",
+            "recovery_manifests_prevent_delete",
+            "recovery_manifest_references_validate_insert",
+            "recovery_manifest_references_prevent_update",
+            "recovery_manifest_references_prevent_delete",
+            "recovery_manifest_omissions_validate_insert",
+            "recovery_manifest_omissions_prevent_update",
+            "recovery_manifest_omissions_prevent_delete",
+        }
+        if not expected_triggers.issubset(triggers):
+            raise MigrationError("recovery migration triggers are incomplete")
+        try:
+            foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+        except sqlite3.Error as exc:
+            raise MigrationError("recovery foreign-key readiness failed") from exc
+        if foreign_key_errors:
+            raise MigrationError("recovery foreign-key check failed")
+
+    def _verify_recovery_history_readiness(self, connection: sqlite3.Connection) -> None:
+        """Validate existing recovery rows during initialization/reopen only."""
+
+        try:
+            rows = connection.execute(
+                "SELECT * FROM recovery_manifests ORDER BY created_event_sequence"
+            ).fetchall()
+            for row in rows:
+                manifest = self._recovery_manifest_from_rows(connection, row)
+                task_row = self._recovery_task_row(connection, manifest.task_id)
+                current_task = self._task_from_row(task_row)
+                snapshot_row = connection.execute(
+                    "SELECT * FROM recovery_task_snapshots WHERE task_id = ? AND task_version = ?",
+                    (manifest.task_id, manifest.task_version),
+                ).fetchone()
+                if snapshot_row is None:
+                    raise MigrationError("recovery task snapshot is missing")
+                snapshot_task, _ = self._recovery_task_item_from_snapshot_row(
+                    snapshot_row,
+                    task_id=manifest.task_id,
+                    task_version=manifest.task_version,
+                )
+                self._validate_recovery_current_task(snapshot_task, current_task)
+                self._verify_recovery_audit(connection, manifest)
+                horizon = self._verify_recovery_event_horizon(
+                    connection,
+                    manifest,
+                    failure_code=RecoveryFailureCode.EVENT_HORIZON_MISMATCH,
+                )
+                event_by_identity = {(event.event_id, event.sequence): event for event in horizon}
+                operation = RecoveryOperationContext(
+                    operation_task_id=manifest.task_id,
+                    project_root=current_task.workspace_root,
+                    actor="recovery-readiness",
+                    trace_id="recovery-readiness",
+                )
+                snapshot_item = self._recovery_task_item_from_snapshot_row(
+                    snapshot_row,
+                    task_id=manifest.task_id,
+                    task_version=manifest.task_version,
+                )[1]
+                items: list[ContextItem] = []
+                for reference in manifest.references:
+                    if reference.source_kind is ContextSourceKind.TASK:
+                        item = snapshot_item
+                    elif reference.source_kind is ContextSourceKind.EVENT:
+                        event = event_by_identity.get((reference.source_id, reference.source_version))
+                        if event is None:
+                            raise MigrationError("recovery event reference is unreachable")
+                        item = event_context_item(event, manifest.task_id)
+                    elif reference.source_kind is ContextSourceKind.MEMORY:
+                        item = self._recovery_memory_item(connection, operation, reference)
+                    else:
+                        item = self._recovery_skill_item(connection, operation, reference)
+                    if item.provenance.content_sha256 != reference.content_sha256:
+                        raise MigrationError("recovery reference digest differs")
+                    items.append(item)
+                for omission in manifest.omissions:
+                    if omission.source_kind is ContextSourceKind.MEMORY:
+                        self._recovery_memory_item(
+                            connection,
+                            operation,
+                            RecoveryReference(0, ContextSourceKind.MEMORY, omission.first_omitted_source_id, omission.first_omitted_source_version, "0" * 64),
+                            omission=True,
+                        )
+                    elif omission.source_kind is ContextSourceKind.SKILL:
+                        self._recovery_skill_item(
+                            connection,
+                            operation,
+                            RecoveryReference(0, ContextSourceKind.SKILL, omission.first_omitted_source_id, omission.first_omitted_source_version, "0" * 64),
+                            omission=True,
+                        )
+                factory = {
+                    1: ContextPacket.create,
+                    2: ContextPacket.create_memory_context,
+                    3: ContextPacket.create_skill_context,
+                }[manifest.packet_schema_version]
+                packet = factory(
+                    task_id=manifest.task_id,
+                    task_version=manifest.task_version,
+                    event_watermark=manifest.event_watermark,
+                    items=tuple(items),
+                    omissions=manifest.omissions,
+                )
+                if packet.packet_sha256 != manifest.expected_packet_sha256:
+                    raise MigrationError("recovery packet digest differs")
+        except MigrationError:
+            raise
+        except RecoveryError as exc:
+            raise MigrationError(f"recovery history is corrupt: {exc.code.value}") from exc
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise MigrationError("recovery history validation failed") from exc
+
     def _ensure_schema_migrations_table(self) -> None:
         try:
             with self._transaction() as transaction:
@@ -6072,6 +6270,13 @@ class SQLiteStorage:
             raise MigrationError(
                 f"migration version {_SKILL_MIGRATION_VERSION:04d} must be "
                 f"named {_SKILL_MIGRATION_NAME}"
+            )
+        if len(ordered) >= _RECOVERY_MIGRATION_VERSION and (
+            ordered[_RECOVERY_MIGRATION_VERSION - 1].name != _RECOVERY_MIGRATION_NAME
+        ):
+            raise MigrationError(
+                f"migration version {_RECOVERY_MIGRATION_VERSION:04d} must be "
+                f"named {_RECOVERY_MIGRATION_NAME}"
             )
         return ordered
 
@@ -6260,6 +6465,1112 @@ class SQLiteStorage:
         except (IndexError, KeyError, TypeError) as exc:
             raise StorageError("persisted event row violates the contract") from exc
         return cls._event_from_row(row)
+
+    # ------------------------------------------------------------------
+    # V2.3 exact-reference recovery repository
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _recovery_root_digest(project_root: str) -> str:
+        return hashlib.sha256(project_root.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _recovery_error(code: RecoveryFailureCode, message: str) -> RecoveryError:
+        return RecoveryError(code, message)
+
+    @classmethod
+    def _recovery_task_item_from_row(cls, row: sqlite3.Row) -> tuple[TaskRecord, ContextItem]:
+        try:
+            task = cls._context_task_from_row(row)
+            return task, task_context_item(task)
+        except (StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                "persisted task row is corrupt",
+            ) from exc
+
+    @staticmethod
+    def _recovery_task_record_from_item(item: ContextItem) -> TaskRecord:
+        try:
+            value = item.content_value
+            if not isinstance(value, dict):
+                raise TypeError("task item is not an object")
+            expected = {
+                "created_at", "objective", "parent_task_id", "status", "task_id",
+                "title", "updated_at", "version", "workspace_root",
+            }
+            if frozenset(value) != expected:
+                raise TypeError("task item fields differ")
+            return TaskRecord(
+                task_id=str(value["task_id"]),
+                workspace_root=str(value["workspace_root"]),
+                title=str(value["title"]),
+                objective=str(value["objective"]),
+                parent_task_id=(
+                    None if value["parent_task_id"] is None else str(value["parent_task_id"])
+                ),
+                status=TaskStatus(str(value["status"])),
+                version=int(value["version"]),
+                created_at=str(value["created_at"]),
+                updated_at=str(value["updated_at"]),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                "persisted task snapshot is corrupt",
+            ) from exc
+
+    @classmethod
+    def _recovery_task_item_from_snapshot_row(
+        cls,
+        row: sqlite3.Row,
+        *,
+        task_id: str,
+        task_version: int,
+    ) -> tuple[TaskRecord, ContextItem]:
+        try:
+            canonical_json = row["canonical_task_json"]
+            content_sha256 = row["content_sha256"]
+            if not isinstance(canonical_json, str) or not isinstance(content_sha256, str):
+                raise TypeError("task snapshot columns are not text")
+            if canonicalize_context_json(json.loads(canonical_json)) != canonical_json:
+                raise ValueError("task snapshot is not canonical")
+            if hashlib.sha256(canonical_json.encode("utf-8")).hexdigest() != content_sha256:
+                raise ValueError("task snapshot digest differs")
+            item = ContextItem(
+                provenance=ContextProvenance(
+                    source_kind=ContextSourceKind.TASK,
+                    source_id=task_id,
+                    source_version=task_version,
+                    source_locator=None,
+                    content_sha256=content_sha256,
+                ),
+                content_type=ContextContentType.CANONICAL_JSON,
+                content=canonical_json,
+            )
+            task = cls._recovery_task_record_from_item(item)
+            if task.task_id != task_id or task.version != task_version:
+                raise ValueError("task snapshot identity differs")
+            return task, item
+        except RecoveryError:
+            raise
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError, ValidationError) as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                "persisted task snapshot is corrupt",
+            ) from exc
+
+    @staticmethod
+    def _recovery_status_reachable(start: TaskStatus, target: TaskStatus, delta: int) -> bool:
+        states = {start}
+        for _ in range(delta):
+            states = {
+                next_status
+                for state in states
+                for next_status in TASK_TRANSITIONS[state]
+            }
+            if not states:
+                return False
+        return target in states
+
+    @classmethod
+    def _validate_recovery_current_task(
+        cls,
+        snapshot_task: TaskRecord,
+        current_task: TaskRecord,
+    ) -> None:
+        if current_task.version < snapshot_task.version:
+            raise RecoveryError(
+                RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                "current task version regressed",
+            )
+        immutable = (
+            "task_id", "workspace_root", "title", "objective",
+            "parent_task_id", "created_at",
+        )
+        if any(getattr(current_task, field) != getattr(snapshot_task, field) for field in immutable):
+            raise RecoveryError(
+                RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                "current task immutable fields differ",
+            )
+        if current_task.version == snapshot_task.version:
+            if current_task != snapshot_task:
+                raise RecoveryError(
+                    RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                    "same-version task differs from its snapshot",
+                )
+            return
+        if current_task.updated_at < snapshot_task.updated_at:
+            raise RecoveryError(
+                RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                "current task timestamp regressed",
+            )
+        if not cls._recovery_status_reachable(
+            snapshot_task.status,
+            current_task.status,
+            current_task.version - snapshot_task.version,
+        ):
+            raise RecoveryError(
+                RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION,
+                "current task state is not reachable from its snapshot",
+            )
+
+    @classmethod
+    def _recovery_task_row(cls, connection: sqlite3.Connection, task_id: str) -> sqlite3.Row:
+        row = connection.execute(
+            """
+            SELECT task_id, workspace_root, title, objective, parent_task_id,
+                   status, version, created_at, updated_at
+            FROM tasks WHERE task_id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            raise RecoveryError(
+                RecoveryFailureCode.OPERATION_TASK_NOT_FOUND,
+                "operation task was not found",
+            )
+        return row
+
+    @classmethod
+    def _recovery_event_prefix(
+        cls,
+        connection: sqlite3.Connection,
+        *,
+        task_id: str,
+        event_watermark: int,
+        event_count: int,
+        failure_code: RecoveryFailureCode,
+    ) -> tuple[HarnessEvent, ...]:
+        aggregate = connection.execute(
+            """
+            SELECT COUNT(*) AS count, COALESCE(MAX(sequence), 0) AS watermark
+            FROM harness_events
+            WHERE task_id = ? AND sequence <= ?
+            """,
+            (task_id, event_watermark),
+        ).fetchone()
+        if aggregate is None:
+            raise RecoveryError(failure_code, "event horizon aggregate is missing")
+        try:
+            count = int(aggregate["count"])
+            watermark = int(aggregate["watermark"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RecoveryError(failure_code, "event horizon aggregate is corrupt") from exc
+        if count != event_count or ((event_count == 0) != (event_watermark == 0)):
+            raise RecoveryError(failure_code, "event horizon count differs")
+        if event_count and watermark != event_watermark:
+            raise RecoveryError(failure_code, "event horizon watermark differs")
+        rows = connection.execute(
+            """
+            SELECT sequence, event_id, task_id, event_type, actor, trace_id,
+                   parent_event_id, payload_json, occurred_at, schema_version
+            FROM harness_events
+            WHERE task_id = ? AND sequence <= ?
+            ORDER BY sequence ASC
+            LIMIT ?
+            """,
+            (task_id, event_watermark, MAX_RECOVERY_EVENT_PREFIX),
+        ).fetchall()
+        try:
+            events = tuple(cls._context_event_from_row(row) for row in rows)
+        except (StorageError, TypeError, ValueError) as exc:
+            raise RecoveryError(failure_code, "event horizon row is corrupt") from exc
+        if len(events) != min(event_count, MAX_CONTEXT_EVENT_CANDIDATES + 1):
+            raise RecoveryError(failure_code, "event horizon prefix length differs")
+        return events
+
+    @classmethod
+    def _verify_recovery_event_horizon(
+        cls,
+        connection: sqlite3.Connection,
+        manifest: RecoveryManifest,
+        *,
+        failure_code: RecoveryFailureCode,
+    ) -> tuple[HarnessEvent, ...]:
+        prefix = cls._recovery_event_prefix(
+            connection,
+            task_id=manifest.task_id,
+            event_watermark=manifest.event_watermark,
+            event_count=manifest.event_count,
+            failure_code=failure_code,
+        )
+        event_refs = tuple(
+            reference for reference in manifest.references
+            if reference.source_kind is ContextSourceKind.EVENT
+        )
+        for index, reference in enumerate(event_refs):
+            if index >= len(prefix):
+                raise RecoveryError(failure_code, "included event is outside the prefix")
+            event = prefix[index]
+            if event.event_id != reference.source_id or event.sequence != reference.source_version:
+                raise RecoveryError(failure_code, "included event rank differs")
+        included_count = len(event_refs)
+        examined_count = min(manifest.event_count, MAX_CONTEXT_EVENT_CANDIDATES)
+        range_omissions = tuple(
+            item for item in manifest.omissions
+            if item.source_kind is ContextSourceKind.EVENT
+            and item.reason in {ContextOmissionReason.ITEM_LIMIT, ContextOmissionReason.BYTE_LIMIT}
+        )
+        candidate_omissions = tuple(
+            item for item in manifest.omissions
+            if item.source_kind is ContextSourceKind.EVENT
+            and item.reason is ContextOmissionReason.CANDIDATE_LIMIT
+        )
+        if included_count < examined_count:
+            if len(range_omissions) != 1:
+                raise RecoveryError(failure_code, "event omission range is missing")
+            omission = range_omissions[0]
+            expected = prefix[included_count]
+            if (
+                omission.omitted_item_count != examined_count - included_count
+                or omission.first_omitted_source_id != expected.event_id
+                or omission.first_omitted_source_version != expected.sequence
+            ):
+                raise RecoveryError(failure_code, "event omission range differs")
+            expected_position = included_count
+            if manifest.packet_schema_version == CONTEXT_PACKET_SCHEMA_VERSION:
+                if omission.first_omitted_position is not None:
+                    raise RecoveryError(failure_code, "schema-1 event omission position differs")
+            elif omission.first_omitted_position != expected_position:
+                raise RecoveryError(failure_code, "event omission position differs")
+        elif range_omissions:
+            raise RecoveryError(failure_code, "unexpected event omission range")
+        if manifest.event_count > MAX_CONTEXT_EVENT_CANDIDATES:
+            if len(candidate_omissions) != 1:
+                raise RecoveryError(failure_code, "candidate omission is missing")
+            omission = candidate_omissions[0]
+            expected = prefix[MAX_CONTEXT_EVENT_CANDIDATES]
+            if (
+                omission.omitted_item_count != manifest.event_count - MAX_CONTEXT_EVENT_CANDIDATES
+                or omission.first_omitted_source_id != expected.event_id
+                or omission.first_omitted_source_version != expected.sequence
+            ):
+                raise RecoveryError(failure_code, "candidate omission boundary differs")
+            if manifest.packet_schema_version == CONTEXT_PACKET_SCHEMA_VERSION:
+                if omission.first_omitted_position is not None:
+                    raise RecoveryError(failure_code, "schema-1 candidate position differs")
+            elif omission.first_omitted_position != MAX_CONTEXT_EVENT_CANDIDATES:
+                raise RecoveryError(failure_code, "candidate omission position differs")
+        elif candidate_omissions:
+            raise RecoveryError(failure_code, "unexpected candidate omission")
+        if included_count + sum(item.omitted_item_count for item in (*range_omissions, *candidate_omissions)) != manifest.event_count:
+            raise RecoveryError(failure_code, "event omission arithmetic differs")
+        return prefix
+
+    @classmethod
+    def _recovery_memory_item(
+        cls,
+        connection: sqlite3.Connection,
+        operation: RecoveryOperationContext,
+        reference: RecoveryReference,
+        *,
+        omission: bool = False,
+    ) -> ContextItem:
+        try:
+            identity = cls._load_authorized_memory_identity(
+                connection,
+                MemoryOperationContext(
+                    operation_task_id=operation.operation_task_id,
+                    project_root=operation.project_root,
+                    actor=operation.actor,
+                    trace_id=operation.trace_id,
+                ),
+                reference.source_id,
+            )
+            current_revision = cls._load_memory_revision(
+                connection,
+                reference.source_id,
+                cls._require_row_integer(identity, "current_version"),
+            )
+            record = cls._memory_record_from_identity(identity, current_revision)
+            revision = cls._load_memory_revision(
+                connection,
+                reference.source_id,
+                reference.source_version,
+                missing_error=MemoryRevisionNotFoundError(
+                    reference.source_id,
+                    reference.source_version,
+                ),
+            )
+            context_revision = MemoryContextRevision(
+                project_root=record.project_root,
+                scope=record.scope,
+                scope_task_id=record.scope_task_id,
+                provenance=record.provenance,
+                revision=revision,
+            )
+            item = memory_context_item(context_revision)
+            if not omission and item.provenance.content_sha256 != reference.content_sha256:
+                raise RecoveryError(
+                    RecoveryFailureCode.REFERENCE_DIGEST_MISMATCH,
+                    "memory reference digest differs",
+                )
+            return item
+        except RecoveryError:
+            raise
+        except MemoryRevisionNotFoundError as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.OMISSION_ANCHOR_MISSING if omission else RecoveryFailureCode.REFERENCE_VERSION_MISMATCH,
+                "exact memory revision was not found",
+            ) from exc
+        except MemoryNotFoundError as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.OMISSION_ANCHOR_MISSING if omission else RecoveryFailureCode.REFERENCE_NOT_FOUND,
+                "exact memory was not found",
+            ) from exc
+        except (MemoryServiceError, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.OMISSION_ANCHOR_MISMATCH if omission else RecoveryFailureCode.REFERENCE_VERSION_MISMATCH,
+                "exact memory source is corrupt",
+            ) from exc
+
+    def _recovery_skill_item(
+        self,
+        connection: sqlite3.Connection,
+        operation: RecoveryOperationContext,
+        reference: RecoveryReference,
+        *,
+        omission: bool = False,
+    ) -> ContextItem:
+        try:
+            stored = self._load_skill_observation(connection, reference.source_id)
+            if stored.observation.scope is SkillScope.REPOSITORY:
+                if stored.observation.project_root != operation.project_root:
+                    raise RecoveryError(
+                        RecoveryFailureCode.WORKSPACE_BOUNDARY_MISMATCH,
+                        "repository skill belongs to another project",
+                    )
+            item = skill_context_item(
+                SkillRegistryEntry(
+                    descriptor=stored.descriptor,
+                    configured_root_id=stored.observation.configured_root_id,
+                    source_observation_id=stored.observation.source_observation_id,
+                )
+            )
+            if item.provenance.source_version != reference.source_version:
+                raise RecoveryError(
+                    RecoveryFailureCode.OMISSION_ANCHOR_MISMATCH if omission else RecoveryFailureCode.REFERENCE_VERSION_MISMATCH,
+                    "skill reference version differs",
+                )
+            if not omission and item.provenance.content_sha256 != reference.content_sha256:
+                raise RecoveryError(
+                    RecoveryFailureCode.REFERENCE_DIGEST_MISMATCH,
+                    "skill reference digest differs",
+                )
+            return item
+        except RecoveryError:
+            raise
+        except SkillRegistryError as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.OMISSION_ANCHOR_MISSING if omission else RecoveryFailureCode.REFERENCE_NOT_FOUND,
+                "exact skill observation was not found",
+            ) from exc
+        except (ValidationError, TypeError, ValueError) as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.OMISSION_ANCHOR_MISMATCH if omission else RecoveryFailureCode.REFERENCE_VERSION_MISMATCH,
+                "exact skill source is corrupt",
+            ) from exc
+
+    @classmethod
+    def _recovery_manifest_from_rows(
+        cls,
+        connection: sqlite3.Connection,
+        manifest_row: sqlite3.Row,
+    ) -> RecoveryManifest:
+        try:
+            manifest_id = str(manifest_row["manifest_id"])
+            version = int(manifest_row["manifest_schema_version"])
+            if version not in (1,):
+                raise RecoveryError(
+                    RecoveryFailureCode.UNSUPPORTED_MANIFEST_VERSION,
+                    "unsupported recovery manifest schema",
+                )
+            reference_rows = connection.execute(
+                """
+                SELECT ordinal, source_kind, source_id, source_version, content_sha256
+                FROM recovery_manifest_references
+                WHERE manifest_id = ? ORDER BY ordinal LIMIT 257
+                """,
+                (manifest_id,),
+            ).fetchall()
+            omission_rows = connection.execute(
+                """
+                SELECT ordinal, source_kind, reason, omitted_item_count,
+                       first_omitted_source_id, first_omitted_source_version,
+                       first_omitted_position
+                FROM recovery_manifest_omissions
+                WHERE manifest_id = ? ORDER BY ordinal LIMIT 5
+                """,
+                (manifest_id,),
+            ).fetchall()
+            references = tuple(
+                RecoveryReference(
+                    ordinal=int(row["ordinal"]),
+                    source_kind=ContextSourceKind(str(row["source_kind"])),
+                    source_id=str(row["source_id"]),
+                    source_version=int(row["source_version"]),
+                    content_sha256=str(row["content_sha256"]),
+                )
+                for row in reference_rows
+            )
+            omissions = tuple(
+                ContextOmission(
+                    source_kind=ContextSourceKind(str(row["source_kind"])),
+                    reason=ContextOmissionReason(str(row["reason"])),
+                    omitted_item_count=int(row["omitted_item_count"]),
+                    first_omitted_source_id=str(row["first_omitted_source_id"]),
+                    first_omitted_source_version=int(row["first_omitted_source_version"]),
+                    first_omitted_position=(
+                        None if row["first_omitted_position"] is None
+                        else int(row["first_omitted_position"])
+                    ),
+                )
+                for row in omission_rows
+            )
+            if len(references) != int(manifest_row["reference_count"]) or len(omissions) != int(manifest_row["omission_count"]):
+                raise ValueError("manifest child counts differ")
+            manifest = RecoveryManifest(
+                manifest_id=manifest_id,
+                manifest_schema_version=version,
+                task_id=str(manifest_row["task_id"]),
+                task_version=int(manifest_row["task_version"]),
+                workspace_root_sha256=str(manifest_row["workspace_root_sha256"]),
+                event_count=int(manifest_row["event_count"]),
+                event_watermark=int(manifest_row["event_watermark"]),
+                packet_schema_version=int(manifest_row["packet_schema_version"]),
+                references=references,
+                omissions=omissions,
+                expected_packet_sha256=str(manifest_row["expected_packet_sha256"]),
+                created_at=str(manifest_row["created_at"]),
+                created_event_id=str(manifest_row["created_event_id"]),
+                created_event_sequence=int(manifest_row["created_event_sequence"]),
+                manifest_sha256=str(manifest_row["manifest_sha256"]),
+            )
+            return manifest
+        except RecoveryError:
+            raise
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise RecoveryError(
+                RecoveryFailureCode.MANIFEST_CORRUPTION,
+                "persisted recovery manifest is corrupt",
+            ) from exc
+
+    @classmethod
+    def _recovery_manifest_row(cls, connection: sqlite3.Connection, manifest_id: str) -> sqlite3.Row:
+        row = connection.execute(
+            "SELECT * FROM recovery_manifests WHERE manifest_id = ?",
+            (manifest_id,),
+        ).fetchone()
+        if row is None:
+            raise RecoveryError(
+                RecoveryFailureCode.MANIFEST_NOT_FOUND,
+                "recovery manifest was not found",
+            )
+        return row
+
+    @staticmethod
+    def _recovery_audit_payload(manifest: RecoveryManifest) -> str:
+        return canonicalize_event_payload(
+            {
+                "event_count": manifest.event_count,
+                "event_watermark": manifest.event_watermark,
+                "manifest_id": manifest.manifest_id,
+                "manifest_schema_version": manifest.manifest_schema_version,
+                "omission_count": len(manifest.omissions),
+                "packet_schema_version": manifest.packet_schema_version,
+                "packet_sha256": manifest.expected_packet_sha256,
+                "reference_count": len(manifest.references),
+                "task_version": manifest.task_version,
+            }
+        )
+
+    @classmethod
+    def _verify_recovery_audit(
+        cls,
+        connection: sqlite3.Connection,
+        manifest: RecoveryManifest,
+    ) -> None:
+        row = connection.execute(
+            """
+            SELECT sequence, event_id, task_id, event_type, parent_event_id,
+                   payload_json, occurred_at, schema_version
+            FROM harness_events
+            WHERE sequence = ? AND event_id = ? AND task_id = ?
+            """,
+            (manifest.created_event_sequence, manifest.created_event_id, manifest.task_id),
+        ).fetchone()
+        if row is None:
+            raise RecoveryError(RecoveryFailureCode.AUDIT_CORRUPTION, "recovery audit event is missing")
+        if (
+            row["event_type"] != _RECOVERY_MANIFEST_CREATED_EVENT
+            or int(row["schema_version"]) != EVENT_SCHEMA_VERSION
+            or row["occurred_at"] != manifest.created_at
+            or row["parent_event_id"] is not None
+            or int(row["sequence"]) <= manifest.event_watermark
+            or row["payload_json"] != cls._recovery_audit_payload(manifest)
+        ):
+            raise RecoveryError(RecoveryFailureCode.AUDIT_CORRUPTION, "recovery audit event differs")
+        between = connection.execute(
+            """
+            SELECT COUNT(*) AS count FROM harness_events
+            WHERE task_id = ? AND sequence > ? AND sequence < ?
+            """,
+            (manifest.task_id, manifest.event_watermark, manifest.created_event_sequence),
+        ).fetchone()
+        if between is None or int(between["count"]) != 0:
+            raise RecoveryError(RecoveryFailureCode.AUDIT_CORRUPTION, "recovery audit event is not first after horizon")
+
+    def persist_recovery_manifest(
+        self,
+        operation: RecoveryOperationContext | RecoveryCaptureRequest,
+        packet: ContextPacket | None = None,
+        manifest_id: str | None = None,
+        created_event_id: str | None = None,
+        created_at: str | None = None,
+    ) -> RecoveryManifest:
+        """Atomically revalidate and persist one explicit packet capture."""
+
+        if isinstance(operation, RecoveryCaptureRequest):
+            request = operation
+            operation = request.operation
+            packet = request.packet
+            manifest_id = manifest_id or str(uuid4())
+            created_event_id = created_event_id or str(uuid4())
+            created_at = created_at or utc_timestamp()
+        if manifest_id is None or created_event_id is None or created_at is None:
+            raise RecoveryError(RecoveryFailureCode.INVALID_CONTRACT, "capture identity is incomplete")
+        if not isinstance(operation, RecoveryOperationContext) or not isinstance(packet, ContextPacket):
+            raise RecoveryError(RecoveryFailureCode.INVALID_CONTRACT, "capture contract is invalid")
+        try:
+            with self._transaction() as transaction:
+                task_row = self._recovery_task_row(transaction, operation.operation_task_id)
+                current_task, current_task_item = self._recovery_task_item_from_row(task_row)
+                if current_task.workspace_root != operation.project_root:
+                    raise RecoveryError(RecoveryFailureCode.WORKSPACE_BOUNDARY_MISMATCH, "operation project does not match task")
+                if current_task.status in TERMINAL_TASK_STATUSES:
+                    raise RecoveryError(RecoveryFailureCode.TASK_NOT_RECOVERABLE, "current task is terminal")
+                if packet.task_version != current_task.version or packet.items[0] != current_task_item:
+                    raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "capture task snapshot differs")
+                references = tuple(
+                    RecoveryReference(
+                        ordinal=index,
+                        source_kind=item.provenance.source_kind,
+                        source_id=item.provenance.source_id,
+                        source_version=item.provenance.source_version,
+                        content_sha256=item.provenance.content_sha256,
+                    )
+                    for index, item in enumerate(packet.items)
+                )
+                event_count = len(
+                    tuple(item for item in references if item.source_kind is ContextSourceKind.EVENT)
+                ) + sum(
+                    item.omitted_item_count
+                    for item in packet.omissions
+                    if item.source_kind is ContextSourceKind.EVENT
+                )
+                provisional_digest = recovery_manifest_sha256_from_parts(
+                    manifest_id=manifest_id,
+                    manifest_schema_version=RECOVERY_MANIFEST_SCHEMA_VERSION,
+                    task_id=packet.task_id,
+                    task_version=packet.task_version,
+                    workspace_root_sha256=self._recovery_root_digest(operation.project_root),
+                    event_count=event_count,
+                    event_watermark=packet.event_watermark,
+                    packet_schema_version=packet.packet_schema_version,
+                    references=references,
+                    omissions=packet.omissions,
+                    expected_packet_sha256=packet.packet_sha256,
+                    created_at=created_at,
+                    created_event_id=created_event_id,
+                    created_event_sequence=1,
+                )
+                provisional = RecoveryManifest(
+                    manifest_id=manifest_id,
+                    manifest_schema_version=RECOVERY_MANIFEST_SCHEMA_VERSION,
+                    task_id=packet.task_id,
+                    task_version=packet.task_version,
+                    workspace_root_sha256=self._recovery_root_digest(operation.project_root),
+                    event_count=event_count,
+                    event_watermark=packet.event_watermark,
+                    packet_schema_version=packet.packet_schema_version,
+                    references=references,
+                    omissions=packet.omissions,
+                    expected_packet_sha256=packet.packet_sha256,
+                    created_at=created_at,
+                    created_event_id=created_event_id,
+                    created_event_sequence=1,
+                    manifest_sha256=provisional_digest,
+                )
+                # The sequence and digest are assigned after the audit insert;
+                # the provisional object is only used for source checks.
+                current_aggregate = transaction.execute(
+                    """
+                    SELECT COUNT(*) AS count, COALESCE(MAX(sequence), 0) AS watermark
+                    FROM harness_events WHERE task_id = ?
+                    """,
+                    (operation.operation_task_id,),
+                ).fetchone()
+                if current_aggregate is None or int(current_aggregate["count"]) != event_count or int(current_aggregate["watermark"]) != packet.event_watermark:
+                    raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "capture event horizon changed")
+                horizon = self._recovery_event_prefix(
+                    transaction,
+                    task_id=operation.operation_task_id,
+                    event_watermark=packet.event_watermark,
+                    event_count=event_count,
+                    failure_code=RecoveryFailureCode.SNAPSHOT_DRIFT,
+                )
+                event_refs = tuple(
+                    ref for ref in references if ref.source_kind is ContextSourceKind.EVENT
+                )
+                for index, ref in enumerate(event_refs):
+                    if index >= len(horizon) or horizon[index].event_id != ref.source_id or horizon[index].sequence != ref.source_version:
+                        raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "capture event prefix differs")
+                self._verify_recovery_event_horizon(
+                    transaction,
+                    provisional,
+                    failure_code=RecoveryFailureCode.SNAPSHOT_DRIFT,
+                )
+                resolved: list[ContextItem] = [current_task_item]
+                horizon_by_identity = {(event.event_id, event.sequence): event for event in horizon}
+                for ref, item in zip(references[1:], packet.items[1:], strict=True):
+                    try:
+                        if ref.source_kind is ContextSourceKind.EVENT:
+                            event = horizon_by_identity.get((ref.source_id, ref.source_version))
+                            if event is None:
+                                raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "capture event reference is outside the prefix")
+                            expected_item = event_context_item(event, operation.operation_task_id)
+                        elif ref.source_kind is ContextSourceKind.MEMORY:
+                            expected_item = self._recovery_memory_item(transaction, operation, ref)
+                        elif ref.source_kind is ContextSourceKind.SKILL:
+                            expected_item = self._recovery_skill_item(transaction, operation, ref)
+                        else:
+                            raise RecoveryError(RecoveryFailureCode.INVALID_CONTRACT, "task reference is not first")
+                    except RecoveryError:
+                        raise
+                    except (ValidationError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                        raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "capture source is corrupt") from exc
+                    # A packet can be structurally valid while its persisted
+                    # source row has changed; capture classifies that as drift.
+                    if expected_item != item:
+                        raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "capture source content differs")
+                    resolved.append(expected_item)
+                for omission in packet.omissions:
+                    if omission.source_kind is ContextSourceKind.EVENT:
+                        continue
+                    anchor_ref = RecoveryReference(
+                        ordinal=0,
+                        source_kind=omission.source_kind,
+                        source_id=omission.first_omitted_source_id,
+                        source_version=omission.first_omitted_source_version,
+                        content_sha256="0" * 64,
+                    )
+                    if omission.source_kind is ContextSourceKind.MEMORY:
+                        self._recovery_memory_item(transaction, operation, anchor_ref, omission=True)
+                    elif omission.source_kind is ContextSourceKind.SKILL:
+                        self._recovery_skill_item(transaction, operation, anchor_ref, omission=True)
+                factory = {
+                    1: ContextPacket.create,
+                    2: ContextPacket.create_memory_context,
+                    3: ContextPacket.create_skill_context,
+                }[packet.packet_schema_version]
+                rebuilt = factory(
+                    task_id=packet.task_id,
+                    task_version=packet.task_version,
+                    event_watermark=packet.event_watermark,
+                    items=tuple(resolved),
+                    omissions=packet.omissions,
+                )
+                if rebuilt.canonical_json != packet.canonical_json:
+                    raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "capture packet bytes differ")
+                snapshot_row = transaction.execute(
+                    "SELECT canonical_task_json, content_sha256, first_captured_at FROM recovery_task_snapshots WHERE task_id = ? AND task_version = ?",
+                    (packet.task_id, packet.task_version),
+                ).fetchone()
+                if snapshot_row is None:
+                    transaction.execute(
+                        """
+                        INSERT INTO recovery_task_snapshots(
+                            task_id, task_version, canonical_task_json,
+                            content_sha256, first_captured_at
+                        ) VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (
+                            packet.task_id,
+                            packet.task_version,
+                            current_task_item.content,
+                            current_task_item.provenance.content_sha256,
+                            created_at,
+                        ),
+                    )
+                elif (
+                    snapshot_row["canonical_task_json"] != current_task_item.content
+                    or snapshot_row["content_sha256"] != current_task_item.provenance.content_sha256
+                ):
+                    raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "task snapshot differs")
+                audit_payload = canonicalize_event_payload(
+                    {
+                        "event_count": event_count,
+                        "event_watermark": packet.event_watermark,
+                        "manifest_id": manifest_id,
+                        "manifest_schema_version": RECOVERY_MANIFEST_SCHEMA_VERSION,
+                        "omission_count": len(packet.omissions),
+                        "packet_schema_version": packet.packet_schema_version,
+                        "packet_sha256": packet.packet_sha256,
+                        "reference_count": len(references),
+                        "task_version": packet.task_version,
+                    }
+                )
+                audit = self._insert_event(
+                    transaction,
+                    event_id=created_event_id,
+                    task_id=packet.task_id,
+                    event_type=_RECOVERY_MANIFEST_CREATED_EVENT,
+                    actor=operation.actor,
+                    trace_id=operation.trace_id,
+                    parent_event_id=None,
+                    payload_json=audit_payload,
+                    occurred_at=created_at,
+                    schema_version=EVENT_SCHEMA_VERSION,
+                )
+                digest = recovery_manifest_sha256_from_parts(
+                    manifest_id=manifest_id,
+                    manifest_schema_version=RECOVERY_MANIFEST_SCHEMA_VERSION,
+                    task_id=packet.task_id,
+                    task_version=packet.task_version,
+                    workspace_root_sha256=self._recovery_root_digest(operation.project_root),
+                    event_count=event_count,
+                    event_watermark=packet.event_watermark,
+                    packet_schema_version=packet.packet_schema_version,
+                    references=references,
+                    omissions=packet.omissions,
+                    expected_packet_sha256=packet.packet_sha256,
+                    created_at=created_at,
+                    created_event_id=created_event_id,
+                    created_event_sequence=audit.sequence,
+                )
+                manifest = RecoveryManifest(
+                    manifest_id=manifest_id,
+                    manifest_schema_version=RECOVERY_MANIFEST_SCHEMA_VERSION,
+                    task_id=packet.task_id,
+                    task_version=packet.task_version,
+                    workspace_root_sha256=self._recovery_root_digest(operation.project_root),
+                    event_count=event_count,
+                    event_watermark=packet.event_watermark,
+                    packet_schema_version=packet.packet_schema_version,
+                    references=references,
+                    omissions=packet.omissions,
+                    expected_packet_sha256=packet.packet_sha256,
+                    created_at=created_at,
+                    created_event_id=created_event_id,
+                    created_event_sequence=audit.sequence,
+                    manifest_sha256=digest,
+                )
+                try:
+                    transaction.execute(
+                        """
+                        INSERT INTO recovery_manifests(
+                            manifest_id, manifest_schema_version, task_id,
+                            task_version, workspace_root_sha256, event_count,
+                            event_watermark, packet_schema_version, reference_count,
+                            omission_count, expected_packet_sha256, created_at,
+                            created_event_id, created_event_sequence, manifest_sha256
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            manifest.manifest_id, manifest.manifest_schema_version,
+                            manifest.task_id, manifest.task_version,
+                            manifest.workspace_root_sha256, manifest.event_count,
+                            manifest.event_watermark, manifest.packet_schema_version,
+                            len(manifest.references), len(manifest.omissions),
+                            manifest.expected_packet_sha256, manifest.created_at,
+                            manifest.created_event_id, manifest.created_event_sequence,
+                            manifest.manifest_sha256,
+                        ),
+                    )
+                    for reference in manifest.references:
+                        transaction.execute(
+                            "INSERT INTO recovery_manifest_references(manifest_id, ordinal, source_kind, source_id, source_version, content_sha256) VALUES (?, ?, ?, ?, ?, ?)",
+                            (
+                                manifest.manifest_id, reference.ordinal,
+                                reference.source_kind.value, reference.source_id,
+                                reference.source_version, reference.content_sha256,
+                            ),
+                        )
+                    for ordinal, omission in enumerate(manifest.omissions):
+                        transaction.execute(
+                            "INSERT INTO recovery_manifest_omissions(manifest_id, ordinal, source_kind, reason, omitted_item_count, first_omitted_source_id, first_omitted_source_version, first_omitted_position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                manifest.manifest_id, ordinal, omission.source_kind.value,
+                                omission.reason.value, omission.omitted_item_count,
+                                omission.first_omitted_source_id,
+                                omission.first_omitted_source_version,
+                                omission.first_omitted_position,
+                            ),
+                        )
+                    persisted = self._recovery_manifest_from_rows(
+                        transaction,
+                        self._recovery_manifest_row(
+                            transaction,
+                            manifest.manifest_id,
+                        ),
+                    )
+                    self._verify_recovery_audit(transaction, persisted)
+                    self._verify_recovery_event_horizon(
+                        transaction,
+                        persisted,
+                        failure_code=RecoveryFailureCode.SNAPSHOT_DRIFT,
+                    )
+                    if persisted != manifest:
+                        raise RecoveryError(
+                            RecoveryFailureCode.SNAPSHOT_DRIFT,
+                            "persisted recovery manifest differs",
+                        )
+                except sqlite3.IntegrityError as exc:
+                    raise RecoveryError(RecoveryFailureCode.IDENTITY_COLLISION, "recovery identity already exists") from exc
+                return persisted
+        except RecoveryError:
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise RecoveryError(RecoveryFailureCode.IDENTITY_COLLISION, "recovery identity already exists") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("recovery capture transaction failed") from exc
+
+    def list_recoverable_tasks(
+        self,
+        request: RecoverableTaskListRequest,
+    ) -> RecoverableTaskListResult:
+        if not isinstance(request, RecoverableTaskListRequest):
+            raise RecoveryError(RecoveryFailureCode.INVALID_CONTRACT, "recoverable task list request is invalid")
+        root_digest = self._recovery_root_digest(request.project_root)
+        try:
+            with self._read_transaction() as transaction:
+                if request.after is not None:
+                    cursor = request.after
+                    if cursor.workspace_root_sha256 != root_digest:
+                        raise RecoveryError(RecoveryFailureCode.CURSOR_SCOPE_MISMATCH, "task cursor project differs")
+                    anchor = transaction.execute(
+                        "SELECT workspace_root, created_at FROM tasks WHERE task_id = ?",
+                        (cursor.task_id,),
+                    ).fetchone()
+                    if anchor is None:
+                        raise RecoveryError(RecoveryFailureCode.CURSOR_ANCHOR_NOT_FOUND, "task cursor anchor was not found")
+                    if anchor["workspace_root"] != request.project_root:
+                        raise RecoveryError(RecoveryFailureCode.CURSOR_SCOPE_MISMATCH, "task cursor anchor project differs")
+                    if anchor["created_at"] != cursor.created_at:
+                        raise RecoveryError(RecoveryFailureCode.CURSOR_ANCHOR_MISMATCH, "task cursor anchor changed")
+                    comparison = "AND (created_at > ? OR (created_at = ? AND task_id > ?))"
+                    comparison_parameters: tuple[object, ...] = (cursor.created_at, cursor.created_at, cursor.task_id)
+                else:
+                    comparison = ""
+                    comparison_parameters = ()
+                candidates = transaction.execute(
+                    f"""
+                    SELECT task_id, workspace_root, title, objective, parent_task_id,
+                           status, version, created_at, updated_at
+                    FROM tasks
+                    WHERE workspace_root = ?
+                      AND status IN ('created', 'active', 'blocked')
+                      {comparison}
+                    ORDER BY created_at ASC, task_id COLLATE BINARY ASC
+                    LIMIT ?
+                    """,
+                    (request.project_root, *comparison_parameters, MAX_RECOVERY_TASK_CANDIDATES),
+                ).fetchall()
+                found: list[RecoverableTaskSummary] = []
+                last_examined: sqlite3.Row | None = None
+                extra_found = False
+                for candidate in candidates:
+                    last_examined = candidate
+                    has_manifest = transaction.execute(
+                        "SELECT 1 FROM recovery_manifests WHERE task_id = ? LIMIT 1",
+                        (candidate["task_id"],),
+                    ).fetchone()
+                    if has_manifest is None:
+                        continue
+                    task = self._task_from_row(candidate)
+                    summary = RecoverableTaskSummary(
+                        task_id=task.task_id,
+                        current_task_version=task.version,
+                        status=task.status,
+                        created_at=task.created_at,
+                        updated_at=task.updated_at,
+                    )
+                    if len(found) < request.result_limit:
+                        found.append(summary)
+                    else:
+                        extra_found = True
+                        break
+                next_cursor = None
+                if last_examined is not None and (extra_found or len(candidates) == MAX_RECOVERY_TASK_CANDIDATES):
+                    next_cursor = RecoveryTaskCursor(root_digest, str(last_examined["created_at"]), str(last_examined["task_id"]))
+                return RecoverableTaskListResult(tuple(found), next_cursor)
+        except RecoveryError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, ValueError, TypeError) as exc:
+            raise StorageError("recoverable task list query failed") from exc
+
+    def list_recovery_manifests(
+        self,
+        request: RecoveryManifestListRequest,
+    ) -> RecoveryManifestListResult:
+        if not isinstance(request, RecoveryManifestListRequest):
+            raise RecoveryError(RecoveryFailureCode.INVALID_CONTRACT, "manifest list request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                task_row = self._recovery_task_row(transaction, request.operation.operation_task_id)
+                if task_row["workspace_root"] != request.operation.project_root:
+                    raise RecoveryError(RecoveryFailureCode.WORKSPACE_BOUNDARY_MISMATCH, "operation project does not match task")
+                after_sequence = 0
+                if request.after is not None:
+                    cursor = request.after
+                    if cursor.task_id != request.operation.operation_task_id:
+                        raise RecoveryError(RecoveryFailureCode.CURSOR_SCOPE_MISMATCH, "manifest cursor task differs")
+                    anchor = transaction.execute(
+                        "SELECT task_id FROM recovery_manifests WHERE task_id = ? AND created_event_sequence = ?",
+                        (cursor.task_id, cursor.created_event_sequence),
+                    ).fetchone()
+                    if anchor is None:
+                        raise RecoveryError(RecoveryFailureCode.CURSOR_ANCHOR_NOT_FOUND, "manifest cursor anchor was not found")
+                    after_sequence = cursor.created_event_sequence
+                rows = transaction.execute(
+                    """
+                    SELECT * FROM recovery_manifests
+                    WHERE task_id = ? AND created_event_sequence > ?
+                    ORDER BY created_event_sequence ASC
+                    LIMIT ?
+                    """,
+                    (request.operation.operation_task_id, after_sequence, request.result_limit + 1),
+                ).fetchall()
+                summaries: list[RecoveryManifestSummary] = []
+                for row in rows[:request.result_limit]:
+                    manifest = self._recovery_manifest_from_rows(transaction, row)
+                    self._verify_recovery_audit(transaction, manifest)
+                    summaries.append(
+                        RecoveryManifestSummary(
+                            manifest_id=manifest.manifest_id,
+                            task_id=manifest.task_id,
+                            task_version=manifest.task_version,
+                            packet_schema_version=manifest.packet_schema_version,
+                            expected_packet_sha256=manifest.expected_packet_sha256,
+                            reference_count=len(manifest.references),
+                            omission_count=len(manifest.omissions),
+                            created_at=manifest.created_at,
+                            created_event_sequence=manifest.created_event_sequence,
+                            manifest_sha256=manifest.manifest_sha256,
+                        )
+                    )
+                next_cursor = None
+                if len(rows) > request.result_limit and summaries:
+                    next_cursor = RecoveryManifestCursor(
+                        request.operation.operation_task_id,
+                        summaries[-1].created_event_sequence,
+                    )
+                return RecoveryManifestListResult(tuple(summaries), next_cursor)
+        except RecoveryError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, ValueError, TypeError) as exc:
+            raise StorageError("recovery manifest list query failed") from exc
+
+    def read_recovery_snapshot(
+        self,
+        request: RecoverContextRequest,
+    ) -> RecoverySnapshot:
+        if not isinstance(request, RecoverContextRequest):
+            raise RecoveryError(RecoveryFailureCode.INVALID_CONTRACT, "recover context request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                task_row = self._recovery_task_row(transaction, request.operation.operation_task_id)
+                if task_row["workspace_root"] != request.operation.project_root:
+                    raise RecoveryError(RecoveryFailureCode.WORKSPACE_BOUNDARY_MISMATCH, "operation project does not match task")
+                manifest_row = self._recovery_manifest_row(transaction, request.manifest_id)
+                if manifest_row["task_id"] != request.operation.operation_task_id:
+                    raise RecoveryError(RecoveryFailureCode.WORKSPACE_BOUNDARY_MISMATCH, "manifest belongs to another task")
+                if str(manifest_row["workspace_root_sha256"]) != self._recovery_root_digest(request.operation.project_root):
+                    raise RecoveryError(RecoveryFailureCode.WORKSPACE_BOUNDARY_MISMATCH, "manifest project digest differs")
+                snapshot_row = transaction.execute(
+                    "SELECT * FROM recovery_task_snapshots WHERE task_id = ? AND task_version = ?",
+                    (manifest_row["task_id"], manifest_row["task_version"]),
+                ).fetchone()
+                if snapshot_row is None:
+                    raise RecoveryError(RecoveryFailureCode.TASK_SNAPSHOT_CORRUPTION, "task snapshot is missing")
+                snapshot_task, snapshot_item = self._recovery_task_item_from_snapshot_row(
+                    snapshot_row,
+                    task_id=str(manifest_row["task_id"]),
+                    task_version=int(manifest_row["task_version"]),
+                )
+                current_task = self._task_from_row(task_row)
+                self._validate_recovery_current_task(snapshot_task, current_task)
+                if current_task.status in TERMINAL_TASK_STATUSES:
+                    raise RecoveryError(RecoveryFailureCode.TASK_NOT_RECOVERABLE, "current task is terminal")
+                manifest = self._recovery_manifest_from_rows(transaction, manifest_row)
+                self._verify_recovery_audit(transaction, manifest)
+                horizon = self._verify_recovery_event_horizon(
+                    transaction,
+                    manifest,
+                    failure_code=RecoveryFailureCode.EVENT_HORIZON_MISMATCH,
+                )
+                event_by_identity = {(event.event_id, event.sequence): event for event in horizon}
+                items: list[ContextItem] = []
+                for reference in manifest.references:
+                    if reference.source_kind is ContextSourceKind.TASK:
+                        item = snapshot_item
+                    elif reference.source_kind is ContextSourceKind.EVENT:
+                        event = event_by_identity.get((reference.source_id, reference.source_version))
+                        if event is None:
+                            raise RecoveryError(RecoveryFailureCode.EVENT_HORIZON_MISMATCH, "included event is missing")
+                        try:
+                            item = event_context_item(event, manifest.task_id)
+                        except (ValidationError, TypeError, ValueError) as exc:
+                            raise RecoveryError(RecoveryFailureCode.REFERENCE_DIGEST_MISMATCH, "event content differs") from exc
+                        if item.provenance.content_sha256 != reference.content_sha256:
+                            raise RecoveryError(RecoveryFailureCode.REFERENCE_DIGEST_MISMATCH, "event content differs")
+                    elif reference.source_kind is ContextSourceKind.MEMORY:
+                        item = self._recovery_memory_item(transaction, request.operation, reference)
+                    elif reference.source_kind is ContextSourceKind.SKILL:
+                        item = self._recovery_skill_item(transaction, request.operation, reference)
+                    else:
+                        raise RecoveryError(RecoveryFailureCode.MANIFEST_CORRUPTION, "unknown reference kind")
+                    if item.provenance.content_sha256 != reference.content_sha256:
+                        raise RecoveryError(RecoveryFailureCode.REFERENCE_DIGEST_MISMATCH, "reference content digest differs")
+                    items.append(item)
+                for omission in manifest.omissions:
+                    if omission.source_kind is ContextSourceKind.MEMORY:
+                        self._recovery_memory_item(
+                            transaction,
+                            request.operation,
+                            RecoveryReference(0, ContextSourceKind.MEMORY, omission.first_omitted_source_id, omission.first_omitted_source_version, "0" * 64),
+                            omission=True,
+                        )
+                    elif omission.source_kind is ContextSourceKind.SKILL:
+                        self._recovery_skill_item(
+                            transaction,
+                            request.operation,
+                            RecoveryReference(0, ContextSourceKind.SKILL, omission.first_omitted_source_id, omission.first_omitted_source_version, "0" * 64),
+                            omission=True,
+                        )
+                try:
+                    factory = {
+                        1: ContextPacket.create,
+                        2: ContextPacket.create_memory_context,
+                        3: ContextPacket.create_skill_context,
+                    }[manifest.packet_schema_version]
+                    packet = factory(
+                        task_id=manifest.task_id,
+                        task_version=manifest.task_version,
+                        event_watermark=manifest.event_watermark,
+                        items=tuple(items),
+                        omissions=manifest.omissions,
+                    )
+                except (KeyError, ValidationError, ContextError, TypeError, ValueError) as exc:
+                    raise RecoveryError(RecoveryFailureCode.PACKET_DIGEST_MISMATCH, "recovered packet validation failed") from exc
+                if packet.packet_sha256 != manifest.expected_packet_sha256:
+                    raise RecoveryError(RecoveryFailureCode.PACKET_DIGEST_MISMATCH, "recovered packet digest differs")
+                return RecoverySnapshot(manifest, current_task, tuple(items))
+        except RecoveryError:
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("recovery snapshot query failed") from exc
 
     def _require_connection(self) -> sqlite3.Connection:
         if self._connection is None:

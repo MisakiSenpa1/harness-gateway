@@ -32,6 +32,12 @@ accepted V2.0 adds deterministic task/event context assembly. The accepted
 V2.1 Memory Service and V2.2 Skill Registry are now part of the accepted runtime
 through `79c832388e0cc13bf71db0828d980eaf8a529993`.
 
+The V2.3 exact-reference recovery implementation candidate is isolated on
+`task/v2-cross-session-recovery` from documentation closeout
+`23653056b053c76496fbff68824c13fdb0d48300`; implementation review is pending.
+It adds no MCP transport or Agent behavior and is described in
+`V2_RECOVERY.md`.
+
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
 deterministic state, routing, recovery, context assembly, quotas, and
@@ -84,9 +90,10 @@ implementation from exact closeout base
 implementation at `79c832388e0cc13bf71db0828d980eaf8a529993` after trusted-mode
 Linux passed 232/232 with zero skips. `main`, `stable`, and `bootstrap/codex`
 carry the accepted closeout history. It remains undeployed and has no
-experiment reference. The user authorized
-`v2.3-only-after-plan-acceptance` on 2026-08-04; dedicated planning is active
-and no V2.3 runtime is present.
+experiment reference. The user authorized V2.3-only work on 2026-08-04 after
+dedicated plan acceptance. The documentation closeout is accepted at
+`23653056b053c76496fbff68824c13fdb0d48300`; the implementation candidate is
+isolated on `task/v2-cross-session-recovery` and pending review.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -121,6 +128,10 @@ separate explicit schema-2 memory path.
 Accepted V2.2 additively defines inert Skill descriptors, observations,
 registry builds and exact requests/results, plus a separately named schema-3
 skill-context path. It does not redirect schema-1 or schema-2 callers.
+
+V2.3 additively defines `RecoveryManifest`, exact source references,
+bounded keyset cursors, and `RecoverySnapshot`. These contracts are independent
+of ContextPacket schema numbering and route only through explicit manifest UUIDs.
 
 Future target contracts may still include:
 
@@ -318,8 +329,8 @@ accepted the V2.1 plan at substantive candidate
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. ChatGPT then accepted V2.2 at
 `79c832388e0cc13bf71db0828d980eaf8a529993`; permanent refs carry the accepted
 closeout history. The runtime remains undeployed and has no experiment
-reference. V2.3 is user-authorized only after dedicated plan acceptance; no
-V2.3 runtime is present. The accepted baseline adds no MCP
+reference. V2.3 is user-authorized after dedicated plan acceptance; no runtime
+has been merged or deployed. The isolated V2.3 candidate adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 

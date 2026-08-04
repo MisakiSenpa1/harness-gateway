@@ -6,7 +6,7 @@ Change origin: `codex-bootstrap`
 
 Review status: `accepted`
 
-Implementation authorized: `v2.3-only-after-plan-acceptance`
+Implementation authorized: `v2.3-only`
 
 V2.0 implementation status: `accepted` at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`
 
@@ -49,10 +49,15 @@ the final event content-digest precedence finding
 
 V2.3 dedicated plan: `docs/exec-plans/active/v2-cross-session-recovery.md`
 
-V2.3 implementation authorized: `v2.3-only-after-plan-acceptance` by the user
-on 2026-08-04
+V2.3 implementation authorized: `v2.3-only` by the user after the accepted
+documentation closeout on 2026-08-04
 
-V2.3 plan closeout review status: `pending-chatgpt-review`
+V2.3 plan closeout review status: `accepted` at
+`23653056b053c76496fbff68824c13fdb0d48300`
+
+V2.3 implementation branch: `task/v2-cross-session-recovery`
+
+V2.3 implementation review status: `pending-chatgpt-review`
 
 Experiment eligible: `false`
 
@@ -90,7 +95,8 @@ accepted closeout history. No experiment reference or deployment was created.
 The user subsequently authorized planning and V2.3-only implementation. The
 dedicated V2.3 plan was accepted at
 `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation closeout is
-pending review, so runtime implementation has not begun.
+accepted at `23653056b053c76496fbff68824c13fdb0d48300`; runtime implementation
+is present on the dedicated task branch and remains pending review.
 
 ## Required reading
 
@@ -140,12 +146,12 @@ The historical V2.0 branch record and future planning labels are:
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
 | V2.1 | historical `task/v2-memory-service`, deleted after accepted fast-forward | accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` |
 | V2.2 | accepted review branch `task/v2-skill-registry`, retained by server no-delete policy | accepted at `79c832388e0cc13bf71db0828d980eaf8a529993` from exact plan closeout `985b3e0f51d679f3de00734f15037f8f14a6cb5b` |
-| V2.3 | accepted plan candidate `650c4906fad66efd2bfd9dab457f475a684e31d9` on planning `task/v2-cross-session-recovery-plan`; implementation `task/v2-cross-session-recovery` not yet created | exact accepted V2.3 plan closeout descended from the accepted V2.2 baseline |
+| V2.3 | implementation candidate `task/v2-cross-session-recovery` from exact closeout `23653056b053c76496fbff68824c13fdb0d48300`; review pending | accepted substantive plan `650c4906fad66efd2bfd9dab457f475a684e31d9` |
 
 The V2.3 planning branch is documentation-only and its substantive plan is
 accepted at `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation
-closeout remains pending. The implementation branch does not exist until that
-closeout is accepted. The deleted V2.0/V2.1 names
+closeout was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The
+implementation branch now contains the isolated candidate. The deleted V2.0/V2.1 names
 are historical; V2.2 remains the accepted runtime baseline and its review
 branch is retained by central repository policy.
 During implementation, Desktop Codex works only in the authorized task branch
@@ -823,8 +829,9 @@ undeployed and was not frozen as an experiment. No dependency was added.
 The V2.2 plan was subsequently accepted and V2.2-only implementation was
 separately authorized. On 2026-08-04 the user authorized V2.3 planning and
 V2.3-only implementation. ChatGPT Web accepted the substantive V2.3 plan at
-`650c4906fad66efd2bfd9dab457f475a684e31d9`; implementation remains gated on
-documentation closeout acceptance and no V2.3 runtime is present.
+`650c4906fad66efd2bfd9dab457f475a684e31d9` and the documentation-only
+closeout at `23653056b053c76496fbff68824c13fdb0d48300`. The implementation
+candidate is isolated on `task/v2-cross-session-recovery`; review is pending.
 
 ```text
 change_origin: codex-bootstrap
@@ -849,8 +856,9 @@ closeout. ChatGPT Web accepted the linear implementation at
 Registry and schema-3 context slice. `main`, `stable`, and `bootstrap/codex`
 carry the accepted closeout history. It remains undeployed and was not frozen
 as an experiment. V2.3 substantive planning is accepted at
-`650c4906fad66efd2bfd9dab457f475a684e31d9`; closeout review is pending and no
-V2.3 runtime is present.
+`650c4906fad66efd2bfd9dab457f475a684e31d9`; the documentation closeout is
+accepted at `23653056b053c76496fbff68824c13fdb0d48300`, and the isolated
+implementation candidate is pending ChatGPT Web review.
 
 ```text
 change_origin: codex-bootstrap
@@ -865,4 +873,33 @@ implementation_scope: v2.2-only
 experiment_eligible: false
 deployed: false
 v2_3_authorized: v2.3-only-after-plan-acceptance
+```
+
+## V2.3 implementation candidate state
+
+The user-authorized V2.3-only implementation is isolated on
+`task/v2-cross-session-recovery`, created from exact closeout
+`23653056b053c76496fbff68824c13fdb0d48300`. The candidate adds only exact-
+reference cross-session recovery and additive schema 4 storage; it does not
+alter `main`, `stable`, `bootstrap/codex`, or any experiment ref. It remains
+undeployed and does not add MCP transport, a model loop, delegation, live Skill
+reads, FTS, or automatic continuation.
+
+```text
+change_origin: codex-bootstrap
+plan_review_status: accepted
+accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
+closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300
+implementation_authorized: v2.3-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+implementation_scope: v2.3-only
+merge_status: unmerged
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-4 recovery only
+storage_impact: four recovery tables, six named indexes, twelve immutable triggers
+security_impact: exact-source, bounded, fail-closed recovery validation
+dependency_impact: none
+production_impact: none
 ```

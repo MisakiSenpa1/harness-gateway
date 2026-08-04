@@ -220,7 +220,7 @@ class SkillStorageTests(unittest.TestCase):
     def test_migration_has_exact_eight_tables_and_frozen_object_inventory(self) -> None:
         storage = self._open_storage()
         try:
-            self.assertEqual(3, storage.schema_version())
+            self.assertEqual(4, storage.schema_version())
             self.assertTrue(storage._memory_search_ready)
             self.assertTrue(storage._skill_repository_ready)
         finally:
@@ -249,6 +249,7 @@ class SkillStorageTests(unittest.TestCase):
                 (1, "0001_core.sql"),
                 (2, "0002_memory.sql"),
                 (3, "0003_skill_snapshots.sql"),
+                (4, "0004_recovery.sql"),
             ],
             migrations,
         )

@@ -145,7 +145,9 @@ created. V2.2 documentation-only planning was accepted at
 V2.2-only implementation, and ChatGPT Web accepted it at
 `79c832388e0cc13bf71db0828d980eaf8a529993`. On 2026-08-04 the user explicitly
 authorized V2.3 planning and V2.3-only implementation, subject to the accepted
-dedicated-plan review checkpoint. No V2.3 runtime is present yet.
+dedicated-plan review checkpoint. The dedicated plan and documentation closeout
+are accepted; the implementation candidate is isolated on
+`task/v2-cross-session-recovery` and remains pending implementation review.
 Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
@@ -297,21 +299,26 @@ ChatGPT Web then accepted exact candidate
 `c050aa4450d57e64d631c0b084796a39104ee639`, with no P0/P1/P2 findings. It
 confirmed the four-document planning allowlist, zero runtime/test/migration
 diff, trusted-mode Linux `232/232`, compile validation, migration identities,
-and fsck integrity. The substantive plan is accepted; the documentation-only
-closeout is the next SHA-bound review and no implementation branch exists.
+and fsck integrity. The substantive plan and documentation-only closeout are
+accepted; the implementation candidate is isolated on
+`task/v2-cross-session-recovery` from the exact closeout SHA and is pending
+implementation review.
 
-Current V2.3 state is `plan_review_status: accepted`,
+Current V2.3 planning state is `plan_review_status: accepted`,
 `accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9`,
-`implementation_authorized: v2.3-only-after-plan-acceptance`,
-`implementation_present: false`,
+`closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300`,
+`implementation_authorized: v2.3-only`,
+`implementation_present: true`,
 `implementation_review_status: pending-chatgpt-review`,
-`merge_status: unmerged`, `experiment_eligible: false`, and `deployed: false`.
+`implementation_scope: v2.3-only`, `merge_status: unmerged`,
+`experiment_eligible: false`, and `deployed: false`.
 
-## Next action
+## V2.3 implementation candidate
 
-Append one linear documentation-only plan closeout commit after
-`650c4906fad66efd2bfd9dab457f475a684e31d9` and submit its exact SHA to
-ChatGPT Web. Runtime implementation begins only after that closeout is
-accepted, using a new
-`task/v2-cross-session-recovery` branch from that exact closeout. Keep V2.2
-undeployed and do not move permanent/experiment refs or begin MCP/V3/V4 work.
+The implementation branch was created from the exact accepted closeout
+`23653056b053c76496fbff68824c13fdb0d48300`. The candidate is additive schema 4
+recovery only: exact task/event/memory/skill references, bounded omissions,
+durable cursors, integrity checks, and explicit manifest recovery. It makes no
+permanent-ref, experiment, deployment, MCP/system, V3, or V4 change. The
+candidate is awaiting a scoped implementation review after its commit is
+pushed.

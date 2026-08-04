@@ -14,11 +14,11 @@ from .contracts import (
     MAX_CONTEXT_PACKET_BYTES,
     ContextContentType,
     ContextItem,
+    ContextProvenance,
     ContextOmission,
     ContextOmissionReason,
     ContextPacket,
     ContextPacketTooLargeError,
-    ContextProvenance,
     ContextSnapshot,
     ContextSnapshotError,
     ContextSnapshotFailure,
@@ -35,7 +35,15 @@ from .contracts import (
     TaskStatus,
     ValidationError,
     canonicalize_context_json,
-    canonicalize_skill_context_entry,
+)
+from .context_sources import (
+    event_context_item,
+    event_omission,
+    memory_context_item,
+    memory_omission,
+    skill_context_item,
+    skill_omission,
+    task_context_item,
 )
 from .events import (
     MAX_ACTOR_BYTES,
@@ -348,19 +356,27 @@ def _item(
     source_version: int,
     value: dict[str, object],
 ) -> ContextItem:
+    """Compatibility helper retained for existing private test fixtures."""
+
     content = canonicalize_context_json(value)
-    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     return ContextItem(
         provenance=ContextProvenance(
             source_kind=source_kind,
             source_id=source_id,
             source_version=source_version,
             source_locator=None,
-            content_sha256=digest,
+            content_sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(),
         ),
         content_type=ContextContentType.CANONICAL_JSON,
         content=content,
     )
+
+
+def _event_item(event: HarnessEvent, requested_task_id: str) -> ContextItem:
+    """Preserve ContextService snapshot error classification before materialization."""
+
+    _event_value(event, requested_task_id)
+    return event_context_item(event, requested_task_id)
 
 
 def _omission(
@@ -370,30 +386,16 @@ def _omission(
     *,
     first_omitted_position: int | None = None,
 ) -> ContextOmission:
-    return ContextOmission(
-        source_kind=ContextSourceKind.EVENT,
-        reason=reason,
-        omitted_item_count=omitted_count,
-        first_omitted_source_id=first_event.event_id,
-        first_omitted_source_version=first_event.sequence,
-        first_omitted_position=first_omitted_position,
+    return event_omission(
+        reason,
+        omitted_count,
+        first_event,
+        position=first_omitted_position,
     )
 
 
 def _memory_item(revision: MemoryContextRevision) -> ContextItem:
-    content = revision.canonical_json
-    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    return ContextItem(
-        provenance=ContextProvenance(
-            source_kind=ContextSourceKind.MEMORY,
-            source_id=revision.memory_id,
-            source_version=revision.version,
-            source_locator=None,
-            content_sha256=digest,
-        ),
-        content_type=ContextContentType.CANONICAL_JSON,
-        content=content,
-    )
+    return memory_context_item(revision)
 
 
 def _memory_omission(
@@ -402,31 +404,16 @@ def _memory_omission(
     first_revision: MemoryContextRevision,
     first_omitted_position: int,
 ) -> ContextOmission:
-    return ContextOmission(
-        source_kind=ContextSourceKind.MEMORY,
-        reason=reason,
-        omitted_item_count=omitted_count,
-        first_omitted_source_id=first_revision.memory_id,
-        first_omitted_source_version=first_revision.version,
-        first_omitted_position=first_omitted_position,
+    return memory_omission(
+        reason,
+        omitted_count,
+        first_revision,
+        first_omitted_position,
     )
 
 
 def _skill_item(entry: SkillRegistryEntry) -> ContextItem:
-    content = canonicalize_skill_context_entry(entry)
-    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    descriptor = entry.descriptor
-    return ContextItem(
-        provenance=ContextProvenance(
-            source_kind=ContextSourceKind.SKILL,
-            source_id=entry.source_observation_id,
-            source_version=descriptor.metadata_schema_version,
-            source_locator=descriptor.source_relative_path,
-            content_sha256=digest,
-        ),
-        content_type=ContextContentType.CANONICAL_JSON,
-        content=content,
-    )
+    return skill_context_item(entry)
 
 
 def _skill_omission(
@@ -435,15 +422,11 @@ def _skill_omission(
     first_entry: SkillRegistryEntry,
     first_omitted_position: int,
 ) -> ContextOmission:
-    return ContextOmission(
-        source_kind=ContextSourceKind.SKILL,
-        reason=reason,
-        omitted_item_count=omitted_count,
-        first_omitted_source_id=first_entry.source_observation_id,
-        first_omitted_source_version=(
-            first_entry.descriptor.metadata_schema_version
-        ),
-        first_omitted_position=first_omitted_position,
+    return skill_omission(
+        reason,
+        omitted_count,
+        first_entry,
+        first_omitted_position,
     )
 
 
@@ -673,26 +656,13 @@ class ContextService:
             task_id,
         )
 
-        task_item = _item(
-            ContextSourceKind.TASK,
-            task_id,
-            snapshot.task.version,
-            _task_value(snapshot.task, task_id),
-        )
+        task_item = task_context_item(snapshot.task)
         examined_count = min(
             snapshot.total_event_count,
             MAX_CONTEXT_EVENT_CANDIDATES,
         )
         examined_events = snapshot.events[:examined_count]
-        event_items = tuple(
-            _item(
-                ContextSourceKind.EVENT,
-                event.event_id,
-                event.sequence,
-                _event_value(event, task_id),
-            )
-            for event in examined_events
-        )
+        event_items = tuple(_event_item(event, task_id) for event in examined_events)
 
         initial_event_count = min(len(event_items), MAX_CONTEXT_ITEMS - 1)
         included_event_count = initial_event_count
@@ -762,26 +732,13 @@ class ContextService:
 
         task_id = request.operation.operation_task_id
         snapshot = _validate_snapshot(raw_snapshot.context, task_id)
-        task_item = _item(
-            ContextSourceKind.TASK,
-            task_id,
-            snapshot.task.version,
-            _task_value(snapshot.task, task_id),
-        )
+        task_item = task_context_item(snapshot.task)
         examined_event_count = min(
             snapshot.total_event_count,
             MAX_CONTEXT_EVENT_CANDIDATES,
         )
         examined_events = snapshot.events[:examined_event_count]
-        event_items = tuple(
-            _item(
-                ContextSourceKind.EVENT,
-                event.event_id,
-                event.sequence,
-                _event_value(event, task_id),
-            )
-            for event in examined_events
-        )
+        event_items = tuple(_event_item(event, task_id) for event in examined_events)
         memory_revisions = raw_snapshot.selected_revisions
         memory_items = tuple(
             _memory_item(revision) for revision in memory_revisions
@@ -894,26 +851,13 @@ class ContextService:
 
         task_id = request.operation.operation_task_id
         snapshot = _validate_snapshot(raw_snapshot.context, task_id)
-        task_item = _item(
-            ContextSourceKind.TASK,
-            task_id,
-            snapshot.task.version,
-            _task_value(snapshot.task, task_id),
-        )
+        task_item = task_context_item(snapshot.task)
         examined_event_count = min(
             snapshot.total_event_count,
             MAX_CONTEXT_EVENT_CANDIDATES,
         )
         examined_events = snapshot.events[:examined_event_count]
-        event_items = tuple(
-            _item(
-                ContextSourceKind.EVENT,
-                event.event_id,
-                event.sequence,
-                _event_value(event, task_id),
-            )
-            for event in examined_events
-        )
+        event_items = tuple(_event_item(event, task_id) for event in examined_events)
         memory_revisions = raw_snapshot.selected_memory_revisions
         memory_items = tuple(_memory_item(revision) for revision in memory_revisions)
         skill_entries = raw_snapshot.selected_skill_entries

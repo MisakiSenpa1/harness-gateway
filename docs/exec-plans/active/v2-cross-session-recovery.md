@@ -1,6 +1,6 @@
 # Codex Plan: V2.3 Exact-reference Cross-session Recovery
 
-Status: plan accepted; closeout pending
+Status: implementation candidate; implementation review pending
 
 Change origin: `codex-bootstrap`
 
@@ -20,18 +20,18 @@ pending re-review
 
 Substantive plan acceptance: `accepted` at
 `650c4906fad66efd2bfd9dab457f475a684e31d9` with no P0/P1/P2 findings;
-documentation closeout is pending review
+documentation closeout `23653056b053c76496fbff68824c13fdb0d48300` is accepted
 
-Implementation authorized: `v2.3-only-after-plan-acceptance` by the user on
-2026-08-04
+Implementation authorized: `v2.3-only` by the user after the accepted
+documentation closeout on 2026-08-04
 
-Implementation present: `false`
+Implementation present: `true`
 
 Implementation review status: `pending-chatgpt-review`
 
 Merge status: `unmerged`
 
-Implementation scope: `planning-only`
+Implementation scope: `v2.3-only`
 
 Experiment eligible: `false`
 
@@ -41,7 +41,7 @@ Accepted baseline tests executed: `232`
 
 Planning branch: `task/v2-cross-session-recovery-plan`
 
-Future implementation branch: `task/v2-cross-session-recovery`
+Implementation branch: `task/v2-cross-session-recovery`
 
 Required planning base: `6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3`
 
@@ -1122,8 +1122,9 @@ from that exact closeout.
 
 The substantive plan review accepted exact candidate
 `650c4906fad66efd2bfd9dab457f475a684e31d9` with no P0, P1, or P2 findings.
-The following documentation-only closeout records that acceptance; its own
-candidate SHA remains pending the fixed-conversation closeout review.
+The documentation-only closeout was accepted by the fixed conversation at
+`23653056b053c76496fbff68824c13fdb0d48300`; implementation now descends from
+that exact SHA.
 
 Planning handoff:
 
@@ -1137,15 +1138,15 @@ plan_scope: v2.3-cross-session-recovery-only
 review_status: pending-chatgpt-review
 plan_review_status: accepted
 accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
-implementation_authorized: v2.3-only-after-plan-acceptance
-implementation_present: false
+implementation_authorized: v2.3-only
+implementation_present: true
 implementation_review_status: pending-chatgpt-review
-implementation_scope: planning-only
+implementation_scope: v2.3-only
 experiment_eligible: false
 deployed: false
-runtime_impact: none
-storage_impact: planning-only
-security_impact: planning-only
+runtime_impact: additive deterministic recovery candidate
+storage_impact: additive schema 4 through 0004_recovery.sql
+security_impact: exact project scope, immutable sources, fail-closed recovery
 dependency_impact: none
 migration_impact: none
 production_impact: none
@@ -1168,16 +1169,15 @@ The documentation-only plan closeout commit message is:
 docs: close v2.3 recovery plan review
 ```
 
-It is pushed only to `task/v2-cross-session-recovery-plan`. The closeout SHA
-must receive a separate SHA-bound Web review before the implementation branch
-is created from it.
+It is pushed only to `task/v2-cross-session-recovery-plan` and was accepted by
+the fixed ChatGPT Web conversation. The implementation branch was then created
+from that exact closeout.
 
 ## Future implementation handoff
 
-After plan acceptance/closeout, create `task/v2-cross-session-recovery` from
-the exact closeout, never a stale local ref. Implement only the frozen design,
-run focused/full verification, update facts, inspect complete diff/status,
-create one scoped implementation commit, and push only that task branch.
+The implementation branch `task/v2-cross-session-recovery` was created from
+exact closeout `23653056b053c76496fbff68824c13fdb0d48300`, never a stale local
+ref. It implements only the frozen design and remains unmerged.
 
 Report exact branch/base/candidate, files/purpose, commands/results, failures/
 skips, untested paths, storage/security/compatibility impact, remaining work,

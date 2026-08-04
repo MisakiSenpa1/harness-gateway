@@ -3424,6 +3424,593 @@ def parse_context_packet(canonical_json: str) -> ContextPacket:
     )
 
 
+# V2.3 recovery contracts intentionally live in the same stable waist as the
+# accepted V1/V2 contracts.  They are independent from ContextPacket schema
+# numbering: recovery manifests describe an already-built packet and never
+# introduce a packet schema 4.
+RECOVERY_MANIFEST_SCHEMA_VERSION = 1
+SUPPORTED_RECOVERY_MANIFEST_SCHEMA_VERSIONS = (1,)
+MAX_RECOVERY_REFERENCES = MAX_CONTEXT_ITEMS
+MAX_RECOVERY_OMISSIONS = MAX_CONTEXT_OMISSIONS
+MAX_RECOVERY_EVENT_PREFIX = MAX_CONTEXT_EVENT_CANDIDATES + 1
+MAX_RECOVERY_TASK_SNAPSHOT_BYTES = 65_536
+MAX_RECOVERY_PAGE_SIZE = 100
+MAX_RECOVERY_TASK_CANDIDATES = 1_000
+MAX_RECOVERY_ERROR_MESSAGE_BYTES = 2_048
+MAX_RECOVERY_UUID_BYTES = 36
+MAX_RECOVERY_SHA256_BYTES = 64
+MAX_RECOVERY_TIMESTAMP_BYTES = 27
+MAX_RECOVERY_PROJECT_ROOT_BYTES = 4_096
+
+
+class RecoveryFailureCode(str, Enum):
+    """Finite fail-closed outcomes for exact recovery operations."""
+
+    INVALID_CONTRACT = "invalid_contract"
+    UNSUPPORTED_MANIFEST_VERSION = "unsupported_manifest_version"
+    OPERATION_TASK_NOT_FOUND = "operation_task_not_found"
+    TASK_NOT_RECOVERABLE = "task_not_recoverable"
+    MANIFEST_NOT_FOUND = "manifest_not_found"
+    CURSOR_ANCHOR_NOT_FOUND = "cursor_anchor_not_found"
+    CURSOR_SCOPE_MISMATCH = "cursor_scope_mismatch"
+    CURSOR_ANCHOR_MISMATCH = "cursor_anchor_mismatch"
+    SNAPSHOT_DRIFT = "snapshot_drift"
+    WORKSPACE_BOUNDARY_MISMATCH = "workspace_boundary_mismatch"
+    REFERENCE_NOT_FOUND = "reference_not_found"
+    REFERENCE_VERSION_MISMATCH = "reference_version_mismatch"
+    REFERENCE_DIGEST_MISMATCH = "reference_digest_mismatch"
+    OMISSION_ANCHOR_MISSING = "omission_anchor_missing"
+    OMISSION_ANCHOR_MISMATCH = "omission_anchor_mismatch"
+    EVENT_HORIZON_MISMATCH = "event_horizon_mismatch"
+    TASK_SNAPSHOT_CORRUPTION = "task_snapshot_corruption"
+    MANIFEST_CORRUPTION = "manifest_corruption"
+    AUDIT_CORRUPTION = "audit_corruption"
+    PACKET_DIGEST_MISMATCH = "packet_digest_mismatch"
+    IDENTITY_COLLISION = "identity_collision"
+
+
+class RecoveryError(HarnessGatewayError):
+    """Bounded public recovery failure with no arbitrary metadata."""
+
+    def __init__(self, code: RecoveryFailureCode | str, message: str) -> None:
+        try:
+            self.code = RecoveryFailureCode(code)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("unsupported recovery failure code") from exc
+        if not isinstance(message, str) or not message or "\x00" in message:
+            raise ValueError("recovery failure message must be nonempty text")
+        try:
+            encoded = message.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("recovery failure message must be valid UTF-8") from exc
+        if len(encoded) > MAX_RECOVERY_ERROR_MESSAGE_BYTES:
+            raise ValueError("recovery failure message exceeds its UTF-8 limit")
+        self.message = message
+        super().__init__(f"{self.code.value}: {message}")
+
+
+def _recovery_uuid(value: object, field: str) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise ValidationError(field, "must be a canonical UUID")
+    try:
+        parsed = UUID(value)
+    except (ValueError, AttributeError) as exc:
+        raise ValidationError(field, "must be a canonical UUID") from exc
+    canonical = str(parsed)
+    if value != canonical:
+        raise ValidationError(field, "must be a canonical UUID")
+    return canonical
+
+
+def _recovery_sha256(value: object, field: str) -> str:
+    if (
+        not isinstance(value, str)
+        or _LOWERCASE_SHA256_PATTERN.fullmatch(value) is None
+    ):
+        raise ValidationError(field, "must be 64 lowercase hexadecimal characters")
+    return value
+
+
+def _recovery_timestamp(value: object, field: str) -> str:
+    # Reuse the accepted fixed-microsecond UTC validator used by Memory and
+    # Skill persistence.  Recovery-owned timestamps have exactly 27 bytes.
+    return _validate_memory_timestamp(value, field)
+
+
+def _recovery_integer(
+    value: object,
+    field: str,
+    *,
+    minimum: int = 0,
+    maximum: int | None = None,
+) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < minimum
+        or (maximum is not None and value > maximum)
+    ):
+        raise ValidationError(field, "must be a bounded integer")
+    return value
+
+
+def _recovery_source_identity(
+    source_kind: ContextSourceKind,
+    source_id: object,
+    field: str,
+) -> str:
+    if not isinstance(source_kind, ContextSourceKind):
+        raise ValidationError("source_kind", "must be a ContextSourceKind")
+    if source_kind in {ContextSourceKind.TASK, ContextSourceKind.EVENT, ContextSourceKind.MEMORY}:
+        return _recovery_uuid(source_id, field)
+    return _recovery_sha256(source_id, field)
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryOperationContext:
+    """Explicit task/project attribution for capture and recovery reads."""
+
+    operation_task_id: str
+    project_root: str
+    actor: str
+    trace_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "operation_task_id",
+            _recovery_uuid(self.operation_task_id, "operation_task_id"),
+        )
+        object.__setattr__(
+            self,
+            "project_root",
+            normalize_memory_project_root(self.project_root),
+        )
+        _validate_memory_operation_text(self.actor, "actor", MAX_MEMORY_ACTOR_BYTES)
+        _validate_memory_operation_text(self.trace_id, "trace_id", MAX_MEMORY_TRACE_ID_BYTES)
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryReference:
+    """One exact included ContextItem identity and digest."""
+
+    ordinal: int
+    source_kind: ContextSourceKind
+    source_id: str
+    source_version: int
+    content_sha256: str
+
+    def __post_init__(self) -> None:
+        _recovery_integer(self.ordinal, "ordinal", maximum=MAX_RECOVERY_REFERENCES - 1)
+        if not isinstance(self.source_kind, ContextSourceKind):
+            raise ValidationError("source_kind", "must be a ContextSourceKind")
+        object.__setattr__(
+            self,
+            "source_id",
+            _recovery_source_identity(self.source_kind, self.source_id, "source_id"),
+        )
+        minimum = 1 if self.source_kind in {ContextSourceKind.EVENT, ContextSourceKind.MEMORY, ContextSourceKind.SKILL} else 0
+        _recovery_integer(self.source_version, "source_version", minimum=minimum)
+        if self.source_kind is ContextSourceKind.SKILL and self.source_version != SKILL_METADATA_SCHEMA_VERSION:
+            raise ValidationError("source_version", "skill reference version must equal metadata schema")
+        object.__setattr__(
+            self,
+            "content_sha256",
+            _recovery_sha256(self.content_sha256, "content_sha256"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryManifest:
+    """Immutable canonical identity for one captured packet."""
+
+    manifest_id: str
+    manifest_schema_version: int
+    task_id: str
+    task_version: int
+    workspace_root_sha256: str
+    event_count: int
+    event_watermark: int
+    packet_schema_version: int
+    references: tuple[RecoveryReference, ...]
+    omissions: tuple[ContextOmission, ...]
+    expected_packet_sha256: str
+    created_at: str
+    created_event_id: str
+    created_event_sequence: int
+    manifest_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "manifest_id", _recovery_uuid(self.manifest_id, "manifest_id"))
+        _recovery_integer(self.manifest_schema_version, "manifest_schema_version", maximum=1)
+        if self.manifest_schema_version not in SUPPORTED_RECOVERY_MANIFEST_SCHEMA_VERSIONS:
+            raise ValidationError("manifest_schema_version", "unsupported recovery manifest version")
+        object.__setattr__(self, "task_id", _recovery_uuid(self.task_id, "task_id"))
+        _recovery_integer(self.task_version, "task_version")
+        object.__setattr__(self, "workspace_root_sha256", _recovery_sha256(self.workspace_root_sha256, "workspace_root_sha256"))
+        _recovery_integer(self.event_count, "event_count")
+        _recovery_integer(self.event_watermark, "event_watermark")
+        if self.packet_schema_version not in SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS:
+            raise ValidationError("packet_schema_version", "unsupported context packet schema")
+        if not isinstance(self.references, tuple) or not 1 <= len(self.references) <= MAX_RECOVERY_REFERENCES:
+            raise ValidationError("references", "must contain between 1 and 256 values")
+        if tuple(reference.ordinal for reference in self.references) != tuple(range(len(self.references))):
+            raise ValidationError("references", "ordinals must be contiguous")
+        if not all(isinstance(reference, RecoveryReference) for reference in self.references):
+            raise ValidationError("references", "must contain RecoveryReference values")
+        if self.references[0].source_kind is not ContextSourceKind.TASK:
+            raise ValidationError("references", "first reference must be the task")
+        task_ref = self.references[0]
+        if task_ref.source_id != self.task_id or task_ref.source_version != self.task_version:
+            raise ValidationError("references", "task reference must match manifest task")
+        kind_order = {ContextSourceKind.TASK: 0, ContextSourceKind.EVENT: 1, ContextSourceKind.MEMORY: 2, ContextSourceKind.SKILL: 3}
+        kinds = tuple(kind_order[item.source_kind] for item in self.references)
+        if kinds != tuple(sorted(kinds)):
+            raise ValidationError("references", "references must use task/event/memory/skill order")
+        identities = {(item.source_kind, item.source_id) for item in self.references}
+        if len(identities) != len(self.references):
+            raise ValidationError("references", "reference identities must be unique")
+        if not isinstance(self.omissions, tuple) or len(self.omissions) > MAX_RECOVERY_OMISSIONS:
+            raise ValidationError("omissions", "must contain at most four values")
+        if not all(isinstance(item, ContextOmission) for item in self.omissions):
+            raise ValidationError("omissions", "must contain ContextOmission values")
+        if any(item.source_kind is ContextSourceKind.TASK for item in self.omissions):
+            raise ValidationError("omissions", "task omissions are not allowed")
+        for item in self.omissions:
+            if item.reason is ContextOmissionReason.CANDIDATE_LIMIT and item.source_kind is not ContextSourceKind.EVENT:
+                raise ValidationError("omissions", "candidate_limit is event-only")
+            if item.source_kind is ContextSourceKind.SKILL and item.first_omitted_source_version != SKILL_METADATA_SCHEMA_VERSION:
+                raise ValidationError("omissions", "skill omission version must equal metadata schema")
+        omission_kinds = tuple(kind_order[item.source_kind] for item in self.omissions)
+        if omission_kinds != tuple(sorted(omission_kinds)):
+            raise ValidationError("omissions", "omissions must use category order")
+        omission_identities = {(item.source_kind, item.first_omitted_source_id) for item in self.omissions}
+        if len(omission_identities) != len(self.omissions):
+            raise ValidationError("omissions", "omission anchors must be unique")
+        if self.packet_schema_version == CONTEXT_PACKET_SCHEMA_VERSION:
+            if any(item.first_omitted_position is not None for item in self.omissions):
+                raise ValidationError("omissions", "schema 1 omission positions must be null")
+        elif any(item.first_omitted_position is None for item in self.omissions):
+            raise ValidationError("omissions", "schema 2/3 omission positions are required")
+        event_refs = tuple(item for item in self.references if item.source_kind is ContextSourceKind.EVENT)
+        event_omissions = tuple(item for item in self.omissions if item.source_kind is ContextSourceKind.EVENT)
+        expected_event_count = len(event_refs) + sum(item.omitted_item_count for item in event_omissions)
+        if expected_event_count != self.event_count:
+            raise ValidationError("event_count", "must equal included events plus event omissions")
+        if self.event_count == 0 and self.event_watermark != 0:
+            raise ValidationError("event_watermark", "must be zero for an empty event history")
+        if self.event_count > 0 and self.event_watermark <= 0:
+            raise ValidationError("event_watermark", "must be positive for a nonempty event history")
+        object.__setattr__(self, "expected_packet_sha256", _recovery_sha256(self.expected_packet_sha256, "expected_packet_sha256"))
+        object.__setattr__(self, "created_at", _recovery_timestamp(self.created_at, "created_at"))
+        object.__setattr__(self, "created_event_id", _recovery_uuid(self.created_event_id, "created_event_id"))
+        _recovery_integer(self.created_event_sequence, "created_event_sequence", minimum=1)
+        object.__setattr__(self, "manifest_sha256", _recovery_sha256(self.manifest_sha256, "manifest_sha256"))
+        expected_digest = hashlib.sha256(
+            canonicalize_context_json(_recovery_manifest_unsigned_value(
+                manifest_id=self.manifest_id,
+                manifest_schema_version=self.manifest_schema_version,
+                task_id=self.task_id,
+                task_version=self.task_version,
+                workspace_root_sha256=self.workspace_root_sha256,
+                event_count=self.event_count,
+                event_watermark=self.event_watermark,
+                packet_schema_version=self.packet_schema_version,
+                references=self.references,
+                omissions=self.omissions,
+                expected_packet_sha256=self.expected_packet_sha256,
+                created_at=self.created_at,
+                created_event_id=self.created_event_id,
+                created_event_sequence=self.created_event_sequence,
+            )).encode("utf-8")
+        ).hexdigest()
+        if self.manifest_sha256 != expected_digest:
+            raise ValidationError("manifest_sha256", "must match the canonical manifest")
+
+
+def _recovery_manifest_unsigned_value(
+    *,
+    manifest_id: str,
+    manifest_schema_version: int,
+    task_id: str,
+    task_version: int,
+    workspace_root_sha256: str,
+    event_count: int,
+    event_watermark: int,
+    packet_schema_version: int,
+    references: tuple[RecoveryReference, ...],
+    omissions: tuple[ContextOmission, ...],
+    expected_packet_sha256: str,
+    created_at: str,
+    created_event_id: str,
+    created_event_sequence: int,
+) -> dict[str, object]:
+    return {
+        "created_at": created_at,
+        "created_event_id": created_event_id,
+        "created_event_sequence": created_event_sequence,
+        "event_count": event_count,
+        "event_watermark": event_watermark,
+        "expected_packet_sha256": expected_packet_sha256,
+        "manifest_id": manifest_id,
+        "manifest_schema_version": manifest_schema_version,
+        "omissions": [
+            {
+                "first_omitted_position": item.first_omitted_position,
+                "first_omitted_source_id": item.first_omitted_source_id,
+                "first_omitted_source_version": item.first_omitted_source_version,
+                "omitted_item_count": item.omitted_item_count,
+                "reason": item.reason.value,
+                "source_kind": item.source_kind.value,
+            }
+            for item in omissions
+        ],
+        "packet_schema_version": packet_schema_version,
+        "references": [
+            {
+                "content_sha256": item.content_sha256,
+                "ordinal": item.ordinal,
+                "source_id": item.source_id,
+                "source_kind": item.source_kind.value,
+                "source_version": item.source_version,
+            }
+            for item in references
+        ],
+        "task_id": task_id,
+        "task_version": task_version,
+        "workspace_root_sha256": workspace_root_sha256,
+    }
+
+
+def _recovery_manifest_value(manifest: RecoveryManifest) -> dict[str, object]:
+    return _recovery_manifest_unsigned_value(
+            manifest_id=manifest.manifest_id,
+            manifest_schema_version=manifest.manifest_schema_version,
+            task_id=manifest.task_id,
+            task_version=manifest.task_version,
+            workspace_root_sha256=manifest.workspace_root_sha256,
+            event_count=manifest.event_count,
+            event_watermark=manifest.event_watermark,
+            packet_schema_version=manifest.packet_schema_version,
+            references=manifest.references,
+            omissions=manifest.omissions,
+            expected_packet_sha256=manifest.expected_packet_sha256,
+            created_at=manifest.created_at,
+            created_event_id=manifest.created_event_id,
+            created_event_sequence=manifest.created_event_sequence,
+        )
+
+
+def canonicalize_recovery_manifest(manifest: RecoveryManifest) -> str:
+    """Return canonical manifest JSON without its self-referential digest."""
+
+    if not isinstance(manifest, RecoveryManifest):
+        raise ValidationError("manifest", "must be a RecoveryManifest")
+    return canonicalize_context_json(_recovery_manifest_value(manifest))
+
+
+def recovery_manifest_sha256(manifest: RecoveryManifest) -> str:
+    """Calculate the SHA-256 identity of a canonical manifest header."""
+
+    return hashlib.sha256(canonicalize_recovery_manifest(manifest).encode("utf-8")).hexdigest()
+
+
+def recovery_manifest_sha256_from_parts(
+    *,
+    manifest_id: str,
+    manifest_schema_version: int,
+    task_id: str,
+    task_version: int,
+    workspace_root_sha256: str,
+    event_count: int,
+    event_watermark: int,
+    packet_schema_version: int,
+    references: tuple[RecoveryReference, ...],
+    omissions: tuple[ContextOmission, ...],
+    expected_packet_sha256: str,
+    created_at: str,
+    created_event_id: str,
+    created_event_sequence: int,
+) -> str:
+    unsigned = canonicalize_context_json(_recovery_manifest_unsigned_value(
+        manifest_id=manifest_id,
+        manifest_schema_version=manifest_schema_version,
+        task_id=task_id,
+        task_version=task_version,
+        workspace_root_sha256=workspace_root_sha256,
+        event_count=event_count,
+        event_watermark=event_watermark,
+        packet_schema_version=packet_schema_version,
+        references=references,
+        omissions=omissions,
+        expected_packet_sha256=expected_packet_sha256,
+        created_at=created_at,
+        created_event_id=created_event_id,
+        created_event_sequence=created_event_sequence,
+    ))
+    return hashlib.sha256(unsigned.encode("utf-8")).hexdigest()
+
+
+def compute_recovery_manifest_sha256(manifest: RecoveryManifest) -> str:
+    """Compatibility alias for callers that use an explicit compute prefix."""
+
+    return recovery_manifest_sha256(manifest)
+
+
+@dataclass(frozen=True, slots=True)
+class RecoverySnapshot:
+    manifest: RecoveryManifest
+    current_task: TaskRecord
+    items: tuple[ContextItem, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.manifest, RecoveryManifest):
+            raise ValidationError("manifest", "must be a RecoveryManifest")
+        if not isinstance(self.current_task, TaskRecord):
+            raise ValidationError("current_task", "must be a TaskRecord")
+        if self.current_task.task_id != self.manifest.task_id:
+            raise ValidationError("current_task", "must match manifest task")
+        if not isinstance(self.items, tuple) or len(self.items) != len(self.manifest.references):
+            raise ValidationError("items", "must exactly match manifest references")
+        if not all(isinstance(item, ContextItem) for item in self.items):
+            raise ValidationError("items", "must contain ContextItem values")
+        for item, reference in zip(self.items, self.manifest.references, strict=True):
+            provenance = item.provenance
+            if (
+                provenance.source_kind is not reference.source_kind
+                or provenance.source_id != reference.source_id
+                or provenance.source_version != reference.source_version
+                or provenance.content_sha256 != reference.content_sha256
+            ):
+                raise ValidationError("items", "item provenance differs from its reference")
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryCaptureRequest:
+    operation: RecoveryOperationContext
+    packet: ContextPacket
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, RecoveryOperationContext):
+            raise ValidationError("operation", "must be RecoveryOperationContext")
+        if not isinstance(self.packet, ContextPacket):
+            raise ValidationError("packet", "must be a ContextPacket")
+        if self.packet.task_id != self.operation.operation_task_id:
+            raise ValidationError("packet", "must match operation task")
+
+
+@dataclass(frozen=True, slots=True)
+class RecoverContextRequest:
+    operation: RecoveryOperationContext
+    manifest_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, RecoveryOperationContext):
+            raise ValidationError("operation", "must be RecoveryOperationContext")
+        object.__setattr__(self, "manifest_id", _recovery_uuid(self.manifest_id, "manifest_id"))
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryTaskCursor:
+    workspace_root_sha256: str
+    created_at: str
+    task_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "workspace_root_sha256", _recovery_sha256(self.workspace_root_sha256, "workspace_root_sha256"))
+        object.__setattr__(self, "created_at", _recovery_timestamp(self.created_at, "created_at"))
+        object.__setattr__(self, "task_id", _recovery_uuid(self.task_id, "task_id"))
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryManifestCursor:
+    task_id: str
+    created_event_sequence: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "task_id", _recovery_uuid(self.task_id, "task_id"))
+        _recovery_integer(self.created_event_sequence, "created_event_sequence", minimum=1)
+
+
+@dataclass(frozen=True, slots=True)
+class RecoverableTaskListRequest:
+    project_root: str
+    after: RecoveryTaskCursor | None
+    result_limit: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "project_root", normalize_memory_project_root(self.project_root))
+        if self.after is not None and not isinstance(self.after, RecoveryTaskCursor):
+            raise ValidationError("after", "must be RecoveryTaskCursor or None")
+        _recovery_integer(self.result_limit, "result_limit", minimum=1, maximum=MAX_RECOVERY_PAGE_SIZE)
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryManifestListRequest:
+    operation: RecoveryOperationContext
+    after: RecoveryManifestCursor | None
+    result_limit: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation, RecoveryOperationContext):
+            raise ValidationError("operation", "must be RecoveryOperationContext")
+        if self.after is not None and not isinstance(self.after, RecoveryManifestCursor):
+            raise ValidationError("after", "must be RecoveryManifestCursor or None")
+        _recovery_integer(self.result_limit, "result_limit", minimum=1, maximum=MAX_RECOVERY_PAGE_SIZE)
+
+
+@dataclass(frozen=True, slots=True)
+class RecoverableTaskSummary:
+    task_id: str
+    current_task_version: int
+    status: TaskStatus
+    created_at: str
+    updated_at: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "task_id", _recovery_uuid(self.task_id, "task_id"))
+        _recovery_integer(self.current_task_version, "current_task_version")
+        if not isinstance(self.status, TaskStatus):
+            raise ValidationError("status", "must be a TaskStatus")
+        _recovery_timestamp(self.created_at, "created_at")
+        _recovery_timestamp(self.updated_at, "updated_at")
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryManifestSummary:
+    manifest_id: str
+    task_id: str
+    task_version: int
+    packet_schema_version: int
+    expected_packet_sha256: str
+    reference_count: int
+    omission_count: int
+    created_at: str
+    created_event_sequence: int
+    manifest_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "manifest_id", _recovery_uuid(self.manifest_id, "manifest_id"))
+        object.__setattr__(self, "task_id", _recovery_uuid(self.task_id, "task_id"))
+        _recovery_integer(self.task_version, "task_version")
+        if self.packet_schema_version not in SUPPORTED_CONTEXT_PACKET_SCHEMA_VERSIONS:
+            raise ValidationError("packet_schema_version", "unsupported context packet schema")
+        object.__setattr__(self, "expected_packet_sha256", _recovery_sha256(self.expected_packet_sha256, "expected_packet_sha256"))
+        _recovery_integer(self.reference_count, "reference_count", minimum=1, maximum=MAX_RECOVERY_REFERENCES)
+        _recovery_integer(self.omission_count, "omission_count", maximum=MAX_RECOVERY_OMISSIONS)
+        _recovery_timestamp(self.created_at, "created_at")
+        _recovery_integer(self.created_event_sequence, "created_event_sequence", minimum=1)
+        object.__setattr__(self, "manifest_sha256", _recovery_sha256(self.manifest_sha256, "manifest_sha256"))
+
+
+@dataclass(frozen=True, slots=True)
+class RecoverableTaskListResult:
+    tasks: tuple[RecoverableTaskSummary, ...]
+    next_cursor: RecoveryTaskCursor | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tasks, tuple) or len(self.tasks) > MAX_RECOVERY_PAGE_SIZE:
+            raise ValidationError("tasks", "must contain at most 100 values")
+        if not all(isinstance(item, RecoverableTaskSummary) for item in self.tasks):
+            raise ValidationError("tasks", "must contain RecoverableTaskSummary values")
+        if self.next_cursor is not None and not isinstance(self.next_cursor, RecoveryTaskCursor):
+            raise ValidationError("next_cursor", "must be RecoveryTaskCursor or None")
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryManifestListResult:
+    manifests: tuple[RecoveryManifestSummary, ...]
+    next_cursor: RecoveryManifestCursor | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.manifests, tuple) or len(self.manifests) > MAX_RECOVERY_PAGE_SIZE:
+            raise ValidationError("manifests", "must contain at most 100 values")
+        if not all(isinstance(item, RecoveryManifestSummary) for item in self.manifests):
+            raise ValidationError("manifests", "must contain RecoveryManifestSummary values")
+        if self.next_cursor is not None and not isinstance(self.next_cursor, RecoveryManifestCursor):
+            raise ValidationError("next_cursor", "must be RecoveryManifestCursor or None")
+
+
 _SKILL_IDENTIFIER_PATTERN = re.compile(
     r"^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
 )

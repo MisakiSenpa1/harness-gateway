@@ -1,0 +1,70 @@
+# V2.3 Exact-reference Recovery
+
+V2.3 adds deterministic cross-session recovery for an already-built schema-1,
+schema-2, or schema-3 `ContextPacket`. It is implemented on the candidate
+branch `task/v2-cross-session-recovery` from the accepted documentation
+closeout `23653056b053c76496fbff68824c13fdb0d48300`; implementation review is
+pending and no permanent ref or deployment has changed.
+
+## Boundary
+
+`RecoveryService` exposes four explicit operations:
+
+- `capture_context(RecoveryCaptureRequest)`
+- `list_recoverable_tasks(RecoverableTaskListRequest)`
+- `list_manifests(RecoveryManifestListRequest)`
+- `recover_context(RecoverContextRequest)`
+
+The Harness remains model-free. Capture receives a packet built by an existing
+ContextService operation; recovery requires an explicit manifest UUID and
+returns the exact packet bytes. It does not choose a latest manifest, rebuild a
+selection, call FTS, read live Skill roots, read the workspace, invoke a model,
+resume an Agent loop, or continue a task automatically.
+
+## Contracts and integrity
+
+Recovery manifests use independent `RECOVERY_MANIFEST_SCHEMA_VERSION = 1`.
+The existing ContextPacket schema versions 1, 2, and 3 and their canonical
+bytes remain unchanged. Each manifest contains the task snapshot identity,
+workspace-root digest, event count/watermark, ordered item references,
+complete omission metadata, packet digest, audit-event identity, and a
+canonical manifest SHA-256 digest.
+
+Capture revalidates the operation task, the current nonterminal TaskRecord, the
+complete task-scoped event horizon, exact immutable Memory revisions, and exact
+Skill observations/snapshots in one write transaction. The audit event is
+inserted before the final manifest digest so its SQLite sequence is bound into
+the digest without a cycle. A second capture of a stale packet observes the
+new audit event and fails with `snapshot_drift`.
+
+Recovery uses one deferred read transaction. It validates the persisted task
+snapshot and current TaskRecord transition relationship, manifest and audit
+digests, the bounded first 1,001 task-event prefix, every included event rank,
+and exact Memory/Skill source identities before reconstructing the original
+packet factory. Failure codes distinguish manifest, audit, event-horizon,
+reference, omission-anchor, task-snapshot, and packet-digest corruption.
+
+## Schema 4
+
+`0004_recovery.sql` is additive and leaves `0001_core.sql`,
+`0002_memory.sql`, and `0003_skill_snapshots.sql` byte-identical. It adds only:
+
+- `recovery_task_snapshots`
+- `recovery_manifests`
+- `recovery_manifest_references`
+- `recovery_manifest_omissions`
+
+Recovery rows are append-only with restrictive foreign keys, bounded checks,
+six named secondary indexes, and twelve immutable/insert-validation triggers.
+Only the mutable task item is duplicated. Event, Memory, and Skill content is
+resolved from existing immutable rows; no source content is copied into a
+manifest.
+
+## Verification
+
+The candidate's local CPython 3.14 run passes the complete deterministic suite
+(`239` tests, one existing Windows directory-link privilege skip),
+`python -m compileall -q src tests`, and `git diff --check`. The focused
+recovery suite covers contracts, shared materializers, capture/reopen/recover,
+stale-packet rejection, explicit manifest selection, and missing-operation-task
+errors. Authoritative Web implementation review remains the next checkpoint.

@@ -785,3 +785,39 @@ dependency_impact: none
 migration_impact: none
 production_impact: none
 ```
+
+## 2026-08-05 V2.3 implementation candidate
+
+- After the documentation-only V2.3 closeout was accepted at
+  `23653056b053c76496fbff68824c13fdb0d48300`, Desktop Codex created
+  `task/v2-cross-session-recovery` from that exact SHA under the user's
+  V2.3-only authorization.
+- The candidate implements the frozen recovery boundary: immutable task/event/
+  memory/skill source references, bounded omission records, scoped durable
+  cursors, exact manifest and audit digests, additive schema 4 storage, and
+  explicit manifest-UUID recovery. It does not add ContextPacket schema 4,
+  MCP transport, a model loop, live Skill reads, FTS, automatic continuation,
+  delegation, or deployment.
+- The focused recovery tests pass 7/7. The complete deterministic suite passes
+  239 tests with the one existing Windows directory-link privilege skip;
+  compileall and diff checks pass. The candidate remains unmerged,
+  undeployed, and pending ChatGPT Web implementation review.
+
+```text
+change_origin: codex-bootstrap
+branch: task/v2-cross-session-recovery
+base_commit: 23653056b053c76496fbff68824c13fdb0d48300
+plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
+implementation_authorized: v2.3-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+implementation_scope: v2.3-only
+merge_status: unmerged
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-4 recovery only
+storage_impact: four recovery tables, six named indexes, twelve immutable triggers
+security_impact: exact-source and bounded fail-closed validation
+dependency_impact: none
+production_impact: none
+```

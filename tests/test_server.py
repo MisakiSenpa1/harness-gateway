@@ -54,7 +54,7 @@ class HealthCommandTests(unittest.TestCase):
         )
         self.assertEqual("0.1.0", report["application_version"])
         self.assertTrue(report["database_reachable"])
-        self.assertEqual(3, report["database_schema_version"])
+        self.assertEqual(4, report["database_schema_version"])
         self.assertIn(report["journal_mode"], {"wal", "delete"})
         self.assertEqual(
             json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n",
