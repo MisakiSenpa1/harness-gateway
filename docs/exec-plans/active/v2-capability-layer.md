@@ -859,7 +859,7 @@ implementation_scope: v2.1-only
 experiment_eligible: false
 ```
 
-## V2.2 accepted implementation state
+## Historical V2.2 accepted implementation state
 
 The documentation-only V2.2 Skill Registry plan was accepted by ChatGPT at
 substantive candidate `0f751bbdd972a9921f2d41485be7e0ce3325eba1` and closed
@@ -873,9 +873,9 @@ as an experiment. V2.3 substantive planning is accepted at
 `650c4906fad66efd2bfd9dab457f475a684e31d9`; the documentation closeout is
 accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The first
 implementation candidate received six P1 and one P2 coverage finding; its
-linear fix received four additional P1 boundary findings. The current fix
-descends from `43e42e459934b5eb31194a17c41695b4ed687065` and is pending
-ChatGPT Web re-review.
+linear fix received four additional P1 boundary findings. Those are
+superseded historical checkpoints; the accepted V2.3 implementation and its
+closeout-review state are recorded in the current section above.
 
 ```text
 change_origin: codex-bootstrap
