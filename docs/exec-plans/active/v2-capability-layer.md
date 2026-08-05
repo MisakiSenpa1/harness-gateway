@@ -147,7 +147,7 @@ The historical V2.0 branch record and future planning labels are:
 | V2.0 | historical `task/v2-context-foundation`, deleted after accepted fast-forward | accepted at `1b5a089b4395dee4d04f9dbe50f89f2e8dcdf732`; commit remains reachable from `main`, `stable`, and `bootstrap/codex` |
 | V2.1 | historical `task/v2-memory-service`, deleted after accepted fast-forward | accepted at `3684f5176fa48fed7bc3a4b91db6f1e6cd120887` |
 | V2.2 | accepted review branch `task/v2-skill-registry`, retained by server no-delete policy | accepted at `79c832388e0cc13bf71db0828d980eaf8a529993` from exact plan closeout `985b3e0f51d679f3de00734f15037f8f14a6cb5b` |
-| V2.3 | implementation candidate `task/v2-cross-session-recovery` from exact closeout `23653056b053c76496fbff68824c13fdb0d48300`; review pending | accepted substantive plan `650c4906fad66efd2bfd9dab457f475a684e31d9` |
+| V2.3 | accepted review branch `task/v2-cross-session-recovery`, retained by server no-delete policy | accepted at `b4166d30e9190f98c9210266c007f0f0e37e045b` from exact plan closeout `23653056b053c76496fbff68824c13fdb0d48300` |
 
 The V2.3 planning branch is documentation-only and its substantive plan is
 accepted at `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation
@@ -772,16 +772,16 @@ V2 excludes:
    privilege-dependent native link skip. Permanent refs were fast-forwarded to
    the accepted closeout history; no experiment or deployment was created.
 8. **V2.3 recovery checkpoint:** substantive plan accepted at
-    `650c4906fad66efd2bfd9dab457f475a684e31d9`; the documentation-only closeout
-    is pending. The accepted design covers task snapshots,
+    `650c4906fad66efd2bfd9dab457f475a684e31d9`; documentation-only closeout
+    accepted at `23653056b053c76496fbff68824c13fdb0d48300`; implementation
+    `b4166d30e9190f98c9210266c007f0f0e37e045b` was accepted after the linear
+    review fixes. The accepted design and implementation cover task snapshots,
     manifest/reference/omission schema, exact-version resolution, keyset
     discovery, corruption matrix, two digest layers, transaction bounds, and
     no-fallback behavior. Explicit manifest identity is mandatory; there is no
-    default among multiple values.
-9. **V2.3 closeout review:** submit the exact documentation closeout SHA for
-    independent review. Only after that closeout is accepted may the
-    implementation branch be created; experiment eligibility and production
-    deployment remain separate decisions.
+    default among multiple values. Permanent refs carry the accepted closeout
+    history; experiment eligibility and production deployment remain separate
+    decisions.
 
 ## Historical planning-task verification and handoff
 

@@ -309,23 +309,25 @@ Current V2.3 planning state is `plan_review_status: accepted`,
 `closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300`,
 `implementation_authorized: v2.3-only`,
 `implementation_present: true`,
-`implementation_review_status: pending-chatgpt-review`,
-`implementation_scope: v2.3-only`, `merge_status: unmerged`,
+`implementation_review_status: accepted`,
+`accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
+`implementation_scope: v2.3-only`, `merge_status: merged`,
 `experiment_eligible: false`, and `deployed: false`.
 
-## V2.3 implementation candidate
+## Accepted V2.3 implementation
 
 The implementation branch was created from the exact accepted closeout
 `23653056b053c76496fbff68824c13fdb0d48300`. The first candidate
 `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` was reviewed by ChatGPT Web with no
 P0 findings and six P1 plus one P2 coverage finding. Its linear fix
 `43e42e459934b5eb31194a17c41695b4ed687065` received four additional P1
-boundary findings. The current linear fix candidate descends from that SHA and
+boundary findings. The final linear fix candidate descends from that SHA and
 remains additive schema-4 recovery only:
 exact task/event/memory/skill references, bounded omissions, durable cursors,
 integrity checks, and explicit manifest recovery. It adds atomic schema-4
 migration/readiness, exact recovery-object readiness, stronger insert guards,
 monotonic snapshot reuse, workspace/watermark parity, orphan detection, and a
-23-case focused recovery matrix. The fix is pending implementation re-review
-and makes no permanent-ref, experiment,
+23-case focused recovery matrix. ChatGPT Web accepted the final candidate
+`b4166d30e9190f98c9210266c007f0f0e37e045b` with no P0/P1/P2 findings. The
+accepted closeout history is carried by the permanent refs; no experiment,
 deployment, MCP/system, V3, or V4 change.

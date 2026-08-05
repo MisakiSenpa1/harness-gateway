@@ -30,13 +30,10 @@ This diagram represents the planned complete Harness architecture. It does not
 represent the current accepted runtime: V1.0 has no MCP server or client, and
 accepted V2.0 adds deterministic task/event context assembly. The accepted
 V2.1 Memory Service and V2.2 Skill Registry are now part of the accepted runtime
-through `79c832388e0cc13bf71db0828d980eaf8a529993`.
-
-The V2.3 exact-reference recovery implementation candidate is isolated on
-`task/v2-cross-session-recovery` from documentation closeout
-`23653056b053c76496fbff68824c13fdb0d48300`; implementation review is pending.
-It adds no MCP transport or Agent behavior and is described in
-`V2_RECOVERY.md`.
+through `79c832388e0cc13bf71db0828d980eaf8a529993`. The accepted V2.3
+exact-reference recovery implementation is
+`b4166d30e9190f98c9210266c007f0f0e37e045b` and is described in `V2_RECOVERY.md`.
+It adds no MCP transport or Agent behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -92,11 +89,10 @@ Linux passed 232/232 with zero skips. `main`, `stable`, and `bootstrap/codex`
 carry the accepted closeout history. It remains undeployed and has no
 experiment reference. The user authorized V2.3-only work on 2026-08-04 after
 dedicated plan acceptance. The documentation closeout is accepted at
-`23653056b053c76496fbff68824c13fdb0d48300`; the first implementation review
-requested six P1 fixes and a broader deterministic recovery matrix, and its
-linear fix received four additional P1 boundary findings. The current fix
-candidate descends from `43e42e459934b5eb31194a17c41695b4ed687065` on
-`task/v2-cross-session-recovery` and is pending re-review.
+`23653056b053c76496fbff68824c13fdb0d48300`; ChatGPT Web accepted the exact
+implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear
+review fixes. The accepted closeout history is carried by the permanent refs
+and remains undeployed without an experiment reference.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -245,11 +241,12 @@ refresh.
 
 ### `core/recovery.py`
 
-No cross-session context recovery service exists in accepted V1.0. The
-proposed V2.3 slice would reconstruct bounded context from exact task, event,
-memory-revision, and skill-snapshot references after process restart. Missing,
-changed, or corrupt references would fail explicitly; no model-generated
-recovery summary or best-effort substitution is planned.
+Accepted V2.3 reconstructs bounded context from exact task, event,
+memory-revision, and skill-snapshot references after process restart. It stores
+only the mutable task snapshot and resolves the other sources from their
+immutable accepted rows. Missing, changed, or corrupt references fail
+explicitly; no model-generated recovery summary or best-effort substitution is
+used.
 
 ### `tools/`
 
@@ -281,6 +278,11 @@ connection escapes storage. Accepted V2.1 adds the reviewed additive
 Accepted V2.2 adds only `0003_skill_snapshots.sql`, with eight immutable Skill
 tables and exact readiness/reachability verification. Existing migrations
 remain byte-identical, and the accepted schema is version `3`.
+
+Accepted V2.3 adds only `0004_recovery.sql`, with four append-only recovery
+tables, six named indexes, twelve immutable/insert-validation triggers, and
+exact schema/readiness verification. Existing migrations remain byte-identical;
+the accepted database schema is version `4`.
 
 The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
@@ -319,7 +321,7 @@ rules.
 The accepted V1.0 runtime boundary above is authoritative. Additional
 capabilities require separately reviewed execution plans.
 
-### V2 (accepted V2.0, V2.1, and V2.2 runtime)
+### V2 (accepted V2.0, V2.1, V2.2, and V2.3 runtime)
 
 - V2.0: deterministic bounded `ContextPacket` foundation over task/event inputs
 - V2.1: project/task Memory Service with SQLite FTS5/CJK lexical search
@@ -330,10 +332,10 @@ The V2 plan and V2.0 implementation have been reviewed and accepted. ChatGPT
 accepted the V2.1 plan at substantive candidate
 `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4` and the V2.1-only implementation at
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. ChatGPT then accepted V2.2 at
-`79c832388e0cc13bf71db0828d980eaf8a529993`; permanent refs carry the accepted
-closeout history. The runtime remains undeployed and has no experiment
-reference. V2.3 is user-authorized after dedicated plan acceptance; no runtime
-has been merged or deployed. The isolated V2.3 candidate adds no MCP
+`79c832388e0cc13bf71db0828d980eaf8a529993`; ChatGPT then accepted the V2.3
+implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b`; permanent refs
+carry the accepted closeout history. The runtime remains undeployed and has no
+experiment reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 

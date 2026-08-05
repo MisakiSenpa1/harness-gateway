@@ -27,8 +27,10 @@ version `3` with immutable `0001_core.sql`, `0002_memory.sql`, and
 `0003_skill_snapshots.sql`. Trusted-mode Linux passed 232/232 with zero skips;
 Windows executed 232 tests with 231 passing and one privilege-dependent native
 directory-link skip. It is not deployed or frozen as an experiment. The user
-authorized `v2.3-only-after-plan-acceptance` on 2026-08-04; no V2.3 runtime is
-present.
+authorized V2.3-only implementation on 2026-08-04 after plan acceptance, and
+ChatGPT Web accepted `b4166d30e9190f98c9210266c007f0f0e37e045b`. The accepted
+runtime now includes additive schema-4 recovery through `0004_recovery.sql`;
+the complete suite passed 255 tests with one existing Windows privilege skip.
 
 ## Scope
 
@@ -368,6 +370,10 @@ not expose rows, SQL, item content, or tracebacks as domain messages.
 - Accepted V2.2 uses schema version `3`, adds only
   `0003_skill_snapshots.sql`, and exposes schema-3 context only through the
   separately named skill factory/parser/service path.
+- Accepted V2.3 uses independent recovery-manifest schema `1` and database
+  schema version `4`, adds only `0004_recovery.sql`, and does not create packet
+  schema 4 or alter schema-1/2/3 factories, services, canonical bytes, or
+  digests.
 - V1 task lifecycle, optimistic versions, append-only events, restart recovery,
   and offline health behavior remain unchanged.
 - V2.0 uses only the Python standard library and existing SQLite support.

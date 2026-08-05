@@ -26,9 +26,10 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 - `experiment/v1` is frozen at the accepted implementation commit and must not
   be moved.
 - `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime,
-  accepted V2.0 Context Foundation, accepted V2.1 Memory Service, and accepted
-  V2.2 Skill Registry through
-  `79c832388e0cc13bf71db0828d980eaf8a529993`.
+  accepted V2.0 Context Foundation, accepted V2.1 Memory Service, accepted V2.2
+  Skill Registry, and accepted V2.3 recovery closeout history. The V2.3
+  implementation commit is
+  `b4166d30e9190f98c9210266c007f0f0e37e045b`.
 - All 19 deterministic offline tests and the authoritative Tokyo VPS
   verification passed.
 - The dedicated `harnessgit` Ed25519 workflow is the stable Git receive path.
@@ -39,7 +40,7 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 These accepted-baseline facts do not change the pending-review audit defaults
 for new `task/*` branch handoffs below.
 
-## Accepted V2.0, V2.1, and V2.2 baseline
+## Accepted V2.0, V2.1, V2.2, and V2.3 baseline
 
 ChatGPT accepted the V2 capability-layer plan, and the user separately
 authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
@@ -92,12 +93,12 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   repository's no-delete policy.
 - No experiment reference was created and no production deployment occurred.
 - The user authorized `v2.3-only` on 2026-08-04 after the accepted V2.3 plan
-  and documentation closeout. The isolated implementation branch
-  `task/v2-cross-session-recovery` is under Web implementation review; its
-  first candidate received six P1 and one P2 coverage finding; the first
-  linear fix then received four additional P1 boundary findings. The current
-  linear fix candidate is pending re-review. No permanent ref, experiment,
-  deployment, MCP/system change, V3, or V4 change has occurred.
+  and documentation closeout. ChatGPT Web accepted the exact implementation
+  `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear P1 fixes and
+  expanded recovery matrix. The accepted V2.3 closeout history is carried by
+  `main`, `stable`, and `bootstrap/codex`; the review branch remains under the
+  central repository's no-delete policy. No experiment reference or production
+  deployment was created.
 - Accepted V2.1 facts are `plan_review_status: accepted`,
   `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
   `implementation_authorized: v2.1-only`,
@@ -132,6 +133,29 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `merge_status: merged`, `implementation_scope: v2.2-only`,
   `experiment_eligible: false`, `deployed: false`, and
   `v2_3_authorized: v2.3-only-after-plan-acceptance`.
+
+## Accepted V2.3 Cross-session Recovery
+
+- Exact implementation base: `23653056b053c76496fbff68824c13fdb0d48300`.
+- Review branch: `task/v2-cross-session-recovery`; the central repository
+  retains it as accepted review history.
+- ChatGPT Web accepted exact implementation commit
+  `b4166d30e9190f98c9210266c007f0f0e37e045b` with no P0, P1, or P2 findings.
+- V2.3 adds deterministic exact-reference recovery for packet schemas 1, 2,
+  and 3, immutable task snapshots, bounded omissions, durable cursors, exact
+  manifest/audit digests, additive schema-4 migration `0004_recovery.sql`, and
+  explicit manifest-UUID reconstruction.
+- The focused recovery suite passed `23/23`; the complete deterministic suite
+  executed `255` tests with `254` passing and one existing Windows
+  directory-link privilege skip. Compileall, diff checks, schema/FK/readiness,
+  rollback, and fsck checks passed.
+- Accepted facts are `plan_review_status: accepted`,
+  `accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9`,
+  `implementation_authorized: v2.3-only`, `implementation_present: true`,
+  `implementation_review_status: accepted`,
+  `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
+  `merge_status: merged`, `implementation_scope: v2.3-only`,
+  `experiment_eligible: false`, and `deployed: false`.
 
 ## Non-negotiable boundaries
 

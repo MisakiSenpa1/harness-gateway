@@ -1,6 +1,6 @@
 # Codex Plan: V2.3 Exact-reference Cross-session Recovery
 
-Status: implementation review fix candidate; re-review pending
+Status: implementation accepted; closeout complete
 
 Change origin: `codex-bootstrap`
 
@@ -27,10 +27,11 @@ documentation closeout on 2026-08-04
 
 Implementation present: `true`
 
-Implementation review status: `changes-requested`; linear fix candidate pending
-ChatGPT Web re-review
+Implementation review status: `accepted`
 
-Merge status: `unmerged`
+Accepted implementation commit: `b4166d30e9190f98c9210266c007f0f0e37e045b`
+
+Merge status: `merged`
 
 Implementation scope: `v2.3-only`
 
@@ -1178,28 +1179,30 @@ from that exact closeout.
 
 The implementation branch `task/v2-cross-session-recovery` was created from
 exact closeout `23653056b053c76496fbff68824c13fdb0d48300`, never a stale local
-ref. The first implementation candidate was reviewed with no P0 findings and
-six P1 findings plus one P2 coverage finding. Its linear fix received four
-additional P1 boundary findings. The current fix preserves the exact V2.3
-boundary, makes schema-4 migration/readiness atomic, strengthens
-recovery object readiness and insert guards, fixes task cursor and snapshot-time
-invariants, imports the event packet constant, and expands deterministic
-recovery tests to 23 focused cases and 255 total offline tests. It descends
-from `43e42e459934b5eb31194a17c41695b4ed687065` and awaits a new exact-SHA
-implementation review.
+ref. The first implementation candidate and two linear fix candidates were
+reviewed by ChatGPT Web; the final candidate
+`b4166d30e9190f98c9210266c007f0f0e37e045b` was accepted with no P0, P1, or P2
+findings. It preserves the exact V2.3 boundary, makes schema-4
+migration/readiness atomic, strengthens recovery object readiness and insert
+guards, fixes task cursor and snapshot-time invariants, enforces
+workspace/watermark parity and orphan detection, and covers 23 focused recovery
+cases alongside 255 total offline tests.
 
-Report exact branch/base/candidate, files/purpose, commands/results, failures/
-skips, untested paths, storage/security/compatibility impact, remaining work,
-and:
+The accepted closeout records exact branch/base/candidate, files/purpose,
+commands/results, failures/skips, untested paths, storage/security/
+compatibility impact, remaining work, and:
 
 ```text
 change_origin: codex-bootstrap
-review_status: pending-chatgpt-review
-implementation_review_status: changes-requested
+review_status: accepted
+implementation_review_status: accepted
 implementation_scope: v2.3-only
 experiment_eligible: false
 deployed: false
 ```
 
-Then submit the exact implementation SHA for substantive Web review and stop
-before permanent refs, experiment, deployment, MCP transport, V3, or V4.
+After exact documentation closeout acceptance, `main`, `stable`, and
+`bootstrap/codex` were atomically fast-forwarded to the accepted closeout
+history. The review branch remains because the central repository prohibits
+branch deletion. No experiment reference, deployment, MCP transport, V3, or
+V4 work follows from this closeout.

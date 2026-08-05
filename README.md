@@ -36,8 +36,9 @@ tests and the authoritative Tokyo VPS verification passed.
 `task/v1-core-skeleton` remains at the accepted implementation commit and
 `experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` now
 carry the accepted V1 runtime, accepted V2.0 Context Foundation, accepted V2.1
-Memory Service, and accepted V2.2 Skill Registry through
-`79c832388e0cc13bf71db0828d980eaf8a529993`. The V1 implementation and its
+Memory Service, accepted V2.2 Skill Registry, and accepted V2.3 recovery
+closeout history. The accepted V2.3 implementation is
+`b4166d30e9190f98c9210266c007f0f0e37e045b`. The V1 implementation and its
 limits are documented in:
 
 ```text
@@ -48,7 +49,7 @@ The verified upstream Coding Tools MCP V0 comparison baseline lives in the
 separate `adaptive-coding-mcp` repository at `experiment/v0`.
 
 Harness Gateway has not been deployed as a production service. The current
-accepted V2.2 runtime has no MCP transport, Coding Tools MCP client, Tool
+accepted V2.3 runtime has no MCP transport, Coding Tools MCP client, Tool
 Broker, delegation, or second model loop.
 
 ## Accepted V2 capability plan
@@ -167,25 +168,27 @@ under central repository policy. Accepted state is
 `deployed: false`, and
 `v2_3_authorized: v2.3-only-after-plan-acceptance`.
 
-## V2.3 implementation candidate
+## Accepted V2.3 Cross-session Recovery
 
 The V2.3 exact-reference cross-session recovery plan was substantively accepted
 at `650c4906fad66efd2bfd9dab457f475a684e31d9` and its documentation closeout
-was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The implementation
-candidate is being developed on `task/v2-cross-session-recovery` from that
-exact closeout. Web's first implementation review requested six P1 fixes and
-one test-coverage expansion; the first linear fix received four additional P1
-boundary findings. The current linear fix descends from
-`43e42e459934b5eb31194a17c41695b4ed687065` and is pending re-review. It adds
-schema 4 through `0004_recovery.sql`, immutable task snapshots, explicit
-UUID-addressed manifests, exact ordered references/omissions, bounded
-task/manifest keyset listing, and deterministic capture/recovery for packet
-schemas 1, 2, and 3.
+was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. ChatGPT Web then
+accepted implementation `b4166d30e9190f98c9210266c007f0f0e37e045b` after the
+linear review fixes. It adds schema 4 through `0004_recovery.sql`, immutable
+task snapshots, explicit UUID-addressed manifests, exact ordered
+references/omissions, bounded task/manifest keyset listing, and deterministic
+capture/recovery for packet schemas 1, 2, and 3.
 
 V2.3 remains model-free and does not add MCP transport, a Coding Tools MCP
 client, Tool Broker, deployment, live Skill reads, FTS recovery, automatic
-resume, a second Agent loop, or delegation. Permanent refs and experiment refs
-remain unchanged.
+resume, a second Agent loop, or delegation. Permanent refs carry the accepted
+V2.3 closeout history; no experiment ref was created.
+
+Accepted state is `implementation_review_status: accepted`,
+`accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
+`implementation_authorized: v2.3-only`, `merge_status: merged`,
+`implementation_scope: v2.3-only`, `experiment_eligible: false`, and
+`deployed: false`.
 
 The implementation-specific boundary and verification record are documented in
 `docs/architecture/V2_RECOVERY.md`.
