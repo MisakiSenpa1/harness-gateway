@@ -371,7 +371,7 @@ implementation_review_status: pending-chatgpt-review
 experiment_eligible: false
 deployed: false
 runtime_impact: none
-storage_impact: planning-only; proposed additive schema 5 remains unimplemented
+storage_impact: planning-only; proposed additive schema 5/schema 6 gates remain unimplemented
 security_impact: planning-only; explicit bounded snapshots and no live reads
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
@@ -455,7 +455,7 @@ next_action: run baseline verification, create one scoped linear documentation c
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
 
-## V3 plan review correction 4 (current linear documentation candidate)
+## V3 plan review correction 4 (superseded historical checkpoint)
 
 ChatGPT Web reviewed predecessor candidate
 `d0dd3ea6fad17f8009673bddf92680382c694309` and returned
@@ -480,12 +480,50 @@ implementation_review_status: pending-chatgpt-review
 experiment_eligible: false
 deployed: false
 runtime_impact: none
-storage_impact: planning-only; proposed schema 5/6 remains unimplemented
+storage_impact: planning-only; proposed schema 5/schema 6 gates remain unimplemented
 security_impact: planning-only; stable pagination, closed spans, bounded impact, typed facts, and auditable payloads
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
 next_action: run baseline verification, create one scoped linear documentation commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
+```
+
+No V3 runtime or authorization, permanent-ref move, experiment, deployment,
+MCP/system change, dependency, or V4 delegation behavior is present.
+
+## V3 plan review correction 5 (current linear documentation candidate)
+
+ChatGPT Web reviewed predecessor candidate
+`acaf5bd4a2e9d9ee5fdf7ecc1837e27aca50f2ce` and returned
+`changes_requested` with no P0, three P1, and three P2 findings. The current
+linear child closes the findings by making the no-span `unsupported_syntax`
+omission representation nullable and deterministic, freezing null-first
+omission target/span ordering across indexes/cursors/anchors, and closing the
+finite code-context candidate tags plus persisted-versus-traversal relationship
+orientation. It also states graph-digest parity in terms of complete build
+identity, aligns the current schema-5/schema-6 storage summary, extends the
+verification matrix, and preserves chronological correction history.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: acaf5bd4a2e9d9ee5fdf7ecc1837e27aca50f2ce
+predecessor_decision: changes_requested
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed schema 5/schema 6 gates remain unimplemented
+security_impact: planning-only; deterministic nullable omissions, null-first pagination, typed context tags, and fixed relationship orientation
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
 ```
 
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,

@@ -197,7 +197,9 @@ span. `edge_id` is
 source_node, destination_node, source_file_id, span, certainty})`, and
 `omission_id` is
 `sha256({omission_id_schema_version:1, snapshot_manifest_sha256, file_id,
-reason, span, target_sha256})`; neither includes the generated `graph_build_id`.
+reason, span, target_sha256})`, where `span` is either the four-integer span
+tuple or JSON `null` for the exact no-span `unsupported_syntax` case defined
+below; neither includes the generated `graph_build_id`.
 All three IDs are lowercase hexadecimal SHA-256 and are identical for
 byte-identical fresh graph builds.
 
@@ -422,9 +424,11 @@ Symbol pages sort by `(file_id, start_line, start_col_utf8, end_line,
 end_col_utf8, kind, qualified_name, symbol_id)`; edge pages sort by
 `(source_file_id, start_line, start_col_utf8, end_line, end_col_utf8, kind,
 source_node_kind, source_node_id, destination_node_kind, destination_node_id,
-edge_id)`; omission pages sort
-by `(file_id, start_line, start_col_utf8, end_line, end_col_utf8, reason,
-target_sha256, omission_id)`. Symbol and edge cursors are exact base64url
+edge_id)`; omission pages sort by
+`(file_id, span_present, start_line_or_zero, start_col_or_zero,
+end_line_or_zero, end_col_or_zero, reason, target_present,
+target_sha256_or_empty, omission_id)` with null-first presence flags. Symbol
+and edge cursors are exact base64url
 encodings of sorted-key JSON. The exact symbol cursor fields are
 `{kind:"symbol", operation_task_id, snapshot_build_id, graph_build_id,
 graph_sha256, after_file_id, after_start_line, after_start_col_utf8,
@@ -436,9 +440,13 @@ after_end_line, after_end_col_utf8, after_kind, after_source_node_kind,
 after_source_node_id, after_destination_node_kind, after_destination_node_id,
 after_edge_id, anchor_edge_sha256}`. The exact omission cursor fields are
 `{kind:"omission", operation_task_id, snapshot_build_id, graph_build_id,
-graph_sha256, after_file_id, after_start_line, after_start_col_utf8,
-after_end_line, after_end_col_utf8, after_reason, after_target_sha256,
-after_omission_id, anchor_omission_sha256}`. Each anchor is the corresponding
+graph_sha256, after_file_id, after_span_present, after_start_line,
+after_start_col_utf8, after_end_line, after_end_col_utf8, after_reason,
+after_target_present, after_target_sha256, after_omission_id,
+anchor_omission_sha256}`. For a null span, all four `after_*` coordinates are
+JSON `null` and `after_span_present` is `false`; for a null target,
+`after_target_present` is `false` and `after_target_sha256` is JSON `null`.
+Each anchor is the corresponding
 persisted child-row digest at the complete `after_*` key. Scope, kind, malformed
 encoding, missing anchor, or changed anchor returns `CURSOR_SCOPE_MISMATCH` or
 `CURSOR_ANCHOR_MISMATCH`; no offset cursor is accepted.
@@ -446,7 +454,14 @@ encoding, missing anchor, or changed anchor returns `CURSOR_SCOPE_MISMATCH` or
 `file_path` and `source_file_path` are display fields only. The exact
 continuation predicate, named SQL indexes, cursor `after_*` fields, public
 tuple order, and anchor lookup all use the same file-ID-first sort tuples above;
-no implementation may substitute path order or a different ID order.
+no implementation may substitute path order or a different ID order. For
+omission pages specifically, continuation compares
+`(file_id, span_present, start_line_or_zero, start_col_or_zero,
+end_line_or_zero, end_col_or_zero, reason, target_present,
+target_sha256_or_empty, omission_id)` lexicographically, with null-first
+presence flags exactly matching the expression index and the cursor fields;
+the anchor lookup uses that same complete tuple rather than an offset or a
+database-default NULL comparison.
 
 There is at most one graph build per immutable snapshot build. If the supplied
 snapshot bytes, profile, and runtime exactly match the existing build, the
@@ -519,18 +534,31 @@ the nearest lexical scope's binding table; exactly one candidate emits a
 `references` edge, zero candidates emit `unresolved_reference`, and multiple
 candidates emit `ambiguous_reference`. The omission contract is
 `CodeGraphOmission(omission_id, graph_build_id, file_id, reason,
-start/end span, target_sha256, omission_sha256)` with finite reasons
+start_line, start_col_utf8, end_line, end_col_utf8, target_sha256,
+omission_sha256)` with finite reasons
 `unresolved_import`, `ambiguous_import`, `unresolved_reference`,
 `ambiguous_reference`, `dynamic_reference`, `reflection`,
-`generated_construct`, and `unsupported_syntax`. `target_sha256` is SHA-256 of
+`generated_construct`, and `unsupported_syntax`. The four span columns are
+nullable as one unit: every reason except `unsupported_syntax` requires a
+non-null, valid, end-exclusive span; `unsupported_syntax` uses all four JSON
+`null` values exactly when the inspected AST node has no representable span.
+No sentinel coordinate is accepted for this case. `target_sha256` is SHA-256 of
 the compact canonical JSON `{target_kind, normalized_target}` or JSON `null`
 when no target exists; `omission_sha256` hashes the complete omission envelope
-including reason and span. `normalized_target` is NFC UTF-8 without NUL: dotted
-import targets keep their source case and are prefixed with the relative-import
-level, identifiers keep Python case, and dynamic targets use the AST node-kind
-token rather than source text. It stores no raw source or target text. Omissions
-sort by file ID, span, reason, target digest, and omission ID; their ordered
-digest is included in the graph digest.
+including the nullable span and target value. `normalized_target` is NFC UTF-8
+without NUL: dotted import targets keep their source case and are prefixed with
+the relative-import level, identifiers keep Python case, and dynamic targets
+use the AST node-kind token rather than source text. It stores no raw source or
+target text. The canonical omission sort key is
+`(file_id, span_present, start_line_or_zero, start_col_or_zero,
+end_line_or_zero, end_col_or_zero, reason, target_present,
+target_sha256_or_empty, omission_id)`, where `span_present` is exactly
+`(start_line IS NOT NULL)` and `target_present` is
+exactly `(target_sha256 IS NOT NULL)`; both are `0` for null and `1` for
+non-null, null sorts first, and
+the `_or_zero`/`_or_empty` values are used only for the null branch. The same
+key is used by the public result, SQL index, cursor continuation, and anchor
+lookup; its ordered digest is included in the graph digest.
 
 An omission is emitted only for these exact syntactic cases: an import with a
 relative level, zero or multiple dotted-path file candidates, or a namespace
@@ -550,7 +578,9 @@ The same content-bound derivations apply to the persisted graph rows:
 destination_node, source_file_id, span, certainty}`, and `omission_id` is
 SHA-256 of canonical
 `{omission_id_schema_version:1, snapshot_manifest_sha256, file_id, reason,
-span, target_sha256}`. Neither derivation includes `graph_build_id`; IDs remain
+span, target_sha256}`, where `span` is either the four-integer tuple or JSON
+`null` under the `unsupported_syntax` rule above. Neither derivation includes
+`graph_build_id`; IDs remain
 stable across equivalent fresh graph builds and cannot collide across snapshot
 manifests.
 
@@ -582,7 +612,9 @@ end_col_utf8, certainty, edge_sha256)` with primary key `(graph_build_id,
 edge_id)`; endpoint triggers validate both node kinds against the same graph.
 Omission columns are `(graph_build_id, omission_id, file_id, reason,
 start_line, start_col_utf8, end_line, end_col_utf8, target_sha256,
-omission_sha256)` with primary key `(graph_build_id, omission_id)`. Foreign
+omission_sha256)` with primary key `(graph_build_id, omission_id)`. The four
+span columns are nullable only for `unsupported_syntax`, where all four are
+`NULL`; every other reason requires all four non-null and valid. Foreign
 keys and triggers reject dangling, wrong-build, duplicate, reversed-span,
 cross-task, and nonterminal-task rows.
 
@@ -594,8 +626,14 @@ start_col_utf8, end_line, end_col_utf8, kind, qualified_name, symbol_id)`,
 `idx_code_graph_edges_graph_order(graph_build_id, source_file_id, start_line,
 start_col_utf8, end_line, end_col_utf8, kind, source_node_kind,
 source_node_id, destination_node_kind, destination_node_id, edge_id)`, and
-`idx_code_graph_omissions_graph_order(graph_build_id, file_id, start_line,
-start_col_utf8, end_line, end_col_utf8, reason, target_sha256, omission_id)`.
+`idx_code_graph_omissions_graph_order(graph_build_id, file_id,
+(start_line IS NOT NULL), COALESCE(start_line,0), COALESCE(start_col_utf8,0),
+COALESCE(end_line,0), COALESCE(end_col_utf8,0), reason,
+(target_sha256 IS NOT NULL), COALESCE(target_sha256,''), omission_id)`.
+The expression keys implement the same null-first `span_sort_key` and
+`target_sort_key` used by public tuples, cursors, continuation predicates, and
+anchor lookup; no implementation may use an implicit engine-specific NULL
+ordering.
 The unique indexes are `ux_code_graph_builds_snapshot(snapshot_build_id)`,
 `ux_code_graph_builds_digest(graph_sha256)`,
 `ux_code_graph_builds_audit_event(audit_event_id)`,
@@ -637,9 +675,14 @@ snapshot manifest, parser profile, parser runtime ID, `parser_status`, all
 three ordered child digests, counts, and schema identifier. It also omits the
 generated `graph_build_id`, timestamp, audit-event ID, actor, and trace. Reopen,
 restart, and exact lookup recompute and compare these values; drift or a
-runtime/profile mismatch fails closed. Two fresh graph rows with identical
-snapshot bytes therefore have identical child and graph digests even if their
-lookup UUIDs differ.
+runtime/profile mismatch fails closed. Two fresh graph rows have identical
+child and graph digests only when their complete V3.0 build identity is the
+same: the task-bound `build_sha256`, snapshot manifest/provenance, parser
+profile/runtime, parser status, and canonical child rows must all match. Equal
+raw snapshot bytes under different operation tasks or changed provenance are
+not an idempotence claim because the V3.0 build digest is intentionally
+task-bound. Generated lookup UUIDs may differ only when that full content/build
+identity remains identical.
 
 Concretely, each child row's `symbol_sha256`, `edge_sha256`, or
 `omission_sha256` hashes its complete tagged row projection with the graph
@@ -752,15 +795,22 @@ item has all four span fields JSON `null`; a symbol item has a non-null frozen
 span. A relationship item has
 `(item_kind:"relationship", edge_id, source_node, destination_node,
 file_path, start_line, start_col_utf8, end_line, end_col_utf8, fact_json,
-fact_sha256)`. A file-span item has
+fact_sha256)`. The outer `source_node` and `destination_node` are always the
+persisted edge orientation, including for reverse-impact input; they never
+switch to traversal orientation. The fact JSON remains the sole place for the
+separate `traversal_from`, `traversal_to`, and `direction` values. A file-span
+item has
 `(item_kind:"file_span", file_id, file_path, start_line, start_col_utf8,
 end_line, end_col_utf8, fact_json, fact_sha256)` with a non-null span. Every
 `fact_json` contains only bounded indexed metadata and never raw source.
 `CodeContextCandidate` has `(candidate_kind, candidate_id, ordinal, fact_type,
 node_kind, file_path, start_line, start_col_utf8, end_line, end_col_utf8,
-fact_sha256)` with `fact_type` exactly one of `root`, `file_node`, `symbol`,
-`relationship`, or `file_span`. Node candidates use a canonical `NodeRef`; relationship
-candidates use `edge_id`; file-span candidates use
+fact_sha256)`. Both `candidate_kind` and `fact_type` are finite tagged values
+and must be the same one of exactly `root`, `file_node`, `symbol`,
+`relationship`, or `file_span`; `CodeContextOmission.first_candidate_kind`
+uses that same finite set and records the omitted candidate's tag. Node
+candidates use a canonical `NodeRef`; relationship candidates use `edge_id`;
+file-span candidates use
 `span_id = sha256({file_id, start_line, start_col_utf8, end_line,
 end_col_utf8})`. `CodeContextOmission` has `(reason, first_candidate_kind,
 first_candidate_id, first_candidate_ordinal, omitted_count, omission_sha256)`.
@@ -864,7 +914,9 @@ SHA-256, inserting the lowercase digest, and applying the final byte limit.
 Timestamps are RFC3339 UTC text generated by the storage boundary and are
 excluded from content/build/graph/packet digests. Spans are one-based line,
 zero-based UTF-8 byte-column, end-exclusive integers; invalid or inverted spans
-are rejected. Persisted `ParserStatus` is exactly `snapshot_only` for V3.0
+are rejected. The only nullable graph span is the all-null
+`unsupported_syntax` omission span defined above; it is not a coordinate
+sentinel. Persisted `ParserStatus` is exactly `snapshot_only` for V3.0
 files or `parsed` for a V3.1 graph. Parser failures are a separate finite
 `ParserFailure` enum: `UNSUPPORTED_LANGUAGE`, `PARSER_PROFILE_UNSUPPORTED`,
 `PARSER_RUNTIME_MISMATCH`, or `PARSE_FAILED`; failure rows are never persisted.
@@ -920,9 +972,11 @@ V3 implementation must cover at least:
 3. Python AST definitions/imports/relationships, one-symbol method and
    async-method normalization, exact span/qualified-name normalization,
    unsupported syntax/language, deterministic symbol/edge/omission ID
-   derivation, stable file-ID and fresh-database graph-digest fixtures,
-   target-digest fixtures, module/empty-file spans, every edge-kind relation
-   span, file-root endpoint mapping, import endpoint selection, lexical
+   derivation, stable file-ID and fresh-database graph-digest fixtures bound to
+   identical full V3.0 build identity,
+   target-digest fixtures including null-target rows, module/empty-file spans,
+   every edge-kind relation span, file-root endpoint mapping, import endpoint
+   selection, lexical
    resolution, and repeated-build digest parity;
 4. task-linked `code.snapshot_built`/`code.graph_built` audit linkage,
    exact schema-1 payload bytes, parent-event chains, payload digests,
@@ -943,7 +997,8 @@ V3 implementation must cover at least:
    write transaction;
 8. every snapshot/file/symbol/edge/omission cursor's exact JSON envelope,
    path-versus-ID order parity, scope, type-specific durable digest anchor,
-   stale anchor, malformed/canonical encoding, omission-list pagination, and
+   stale anchor, malformed/canonical encoding, omission-list pagination,
+   nullable-span/nullable-target null-first continuation and anchor parity, and
    cursor tampering;
 9. impact file/symbol roots, forward/reverse direction with incoming-edge
    ordering, cycles, edge allowlists, depth/node/edge request failures,
@@ -956,9 +1011,11 @@ V3 implementation must cover at least:
 10. code-context graph/task/digest binding, impact-versus-explicit candidate
      construction, file-node handling, tagged node/relationship/file-span item
      typing, cross-category root deduplication, candidate deduplication,
-     mandatory-root overflow, item/byte collision precedence, canonical prefix
-     fitting under adversarial item sizes, exact packet/omission fields and
-     digests, root span nullability, reverse relationship orientation,
+     finite candidate/first-omission-kind tags, mandatory-root overflow,
+     item/byte collision precedence, canonical prefix fitting under adversarial
+     item sizes, exact packet/omission fields and digests, root span
+     nullability, persisted-versus-traversal orientation parity for outer
+     relationship items and fact JSON,
      repeated-byte parity, and no-source, no-model, no-latest fallback behavior;
      and
 11. negative-capability scans proving no MCP transport, shell/subprocess,
