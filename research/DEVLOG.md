@@ -1070,3 +1070,48 @@ migration_impact: planning-only; no migration files added
 production_impact: none
 next_action: rerun baseline verification, commit one linear documentation correction, push only task/v3-capability-plan, and resubmit the exact SHA
 ```
+
+## 2026-08-05 V3 plan review correction 2 (linear documentation candidate)
+
+- ChatGPT Web reviewed exact candidate
+  `192270abce351cf7014ed58eff1687798993d497` against required base
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` and returned `changes_requested`
+  with P0=0, seven additional P1 contract/determinism findings, and two P2
+  coverage findings. The review specifically required an exact parser patch
+  boundary, unambiguous snapshot/manifest/provenance digests, closed public
+  request/result and schema/index/trigger contracts, deterministic duplicate
+  behavior, a closed AST/graph extraction model, compound impact omission
+  precedence, and deterministic context candidate construction/root overflow.
+- This linear correction freezes CPython 3.11.15 as the only V3.1 parser
+  runtime, binds its profile/runtime identity into graph IDs, defines normalized
+  provenance and exact digest envelopes, closes pagination and audit guards,
+  makes V3.0 duplicate builds idempotent, defines one-symbol method and
+  async-method normalization plus lexical/omission rules, and specifies exact
+  impact/context candidate keys, precedence, deduplication, and mandatory-root
+  failure semantics. It also extends the verification matrix for every review
+  boundary, including patch mismatch, digest parity, ID fixtures, cursors,
+  compound limits, and adversarial context fitting.
+- Source bytes are explicitly released before `BEGIN IMMEDIATE`; they remain
+  ephemeral and no runtime, test, migration, dependency, MCP/system,
+  deployment, experiment, V4, or permanent-ref change is included.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 192270abce351cf7014ed58eff1687798993d497
+predecessor_decision: changes_requested
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; schema-5/schema-6 gates remain unimplemented
+security_impact: planning-only; exact parser/runtime and no-live-read bounds
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA
+```

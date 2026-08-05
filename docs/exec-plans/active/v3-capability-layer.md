@@ -90,8 +90,9 @@ Each file descriptor contains:
 - canonical project-relative POSIX path;
 - UTF-8 byte length and SHA-256 content digest;
 - declared language/profile;
-- bounded source bytes for parsing during the build, held only for the
-  transaction and never persisted as raw code; and
+- bounded source bytes for validation and parsing before the write transaction;
+  they are released before `BEGIN IMMEDIATE` and never persisted as raw code;
+  and
 - optional caller-supplied source provenance, never a credential or token.
 
 The plan freezes these initial bounds:
@@ -120,34 +121,67 @@ MAX_LOOKUP_BYTES = 262,144
 
 `project_id` is nonblank NFC UTF-8 text of at most 256 bytes with no NUL; the
 workspace-root digest is 64 lowercase hexadecimal characters; profile IDs and
-capture-provenance IDs are NFC ASCII identifiers of at most 128 bytes; source
-provenance digests are at most `MAX_SOURCE_PROVENANCE_BYTES`. Language values
-are finite lowercase ASCII tokens of at most 32 bytes and are never guessed.
+capture-provenance IDs are NFC ASCII identifiers of at most 128 bytes; and
+source-provenance input is NFC UTF-8 text of at most
+`MAX_SOURCE_PROVENANCE_BYTES` with no NUL. Language values are finite lowercase
+ASCII tokens of at most 32 bytes and are never guessed.
 Paths are normalized and rejected for
 absolute, parent-traversal, empty, duplicate, alias, or non-NFC forms. File
 descriptors must already be in canonical project-relative POSIX path order;
 the service rejects a noncanonical order instead of sorting caller data. The
 source manifest digest binds project ID, workspace-root digest, parser profile,
 capture provenance, and every ordered descriptor (path, byte length, content
-digest, and language). A file may be indexed only when its supplied UTF-8 bytes
-match its declared digest and contain no NUL. No V3 operation reads live paths,
-follows links, invokes a subprocess, or obtains credentials.
+digest, language, and the normalized source-provenance digest). A file may be
+indexed only when its supplied UTF-8 bytes match its declared digest and contain
+no NUL. No V3 operation reads live paths, follows links, invokes a subprocess,
+or obtains credentials.
 
 V3.0 records only the declared language/profile; it does not parse source. The
 first parser profile reserved for V3.1 is exactly
-`python-ast-3.11-canonical-v1`. V3.1 accepts only CPython 3.11.x with
+`python-ast-3.11.15-canonical-v1` and is inseparable from the exact runtime
+identity `cpython-3.11.15`. V3.1 accepts only
+`sys.implementation.name == "cpython"` and
+`sys.version_info[:3] == (3, 11, 15)`; a patch, minor, or implementation
+mismatch returns finite `PARSER_RUNTIME_MISMATCH` before parsing. It calls
 `ast.parse(source_text, filename="<harness-code>", mode="exec",
-type_comments=False, feature_version=(3,11))`; another Python minor version
-returns finite `PARSER_PROFILE_UNSUPPORTED` rather than silently changing the
-grammar. Input bytes must be UTF-8 without a BOM or NUL. CRLF and CR are
-normalized to LF for parsing while the original bytes remain the declared
-content digest; symbols use one-based lines and zero-based UTF-8 byte columns,
-with end spans exclusive. AST nodes are normalized only through the frozen
-kind/name/scope/span rules below. Unsupported languages have one finite
-`UNSUPPORTED_LANGUAGE` result and produce no symbols or edges; they are not
-parsed by a guessed fallback. A mixed snapshot, an unsupported file, a parser
-failure, or any digest/bound violation rejects the entire V3.1 graph build
-before any row or audit event is committed; partial builds are never exposed.
+type_comments=False, feature_version=(3,11))` with the exact CPython 3.11.15
+standard-library implementation. The parser runtime ID and profile ID are
+stored in the graph build and included in `graph_sha256`; no later patch
+release is silently treated as equivalent. Input bytes must be UTF-8 without a
+BOM or NUL. CRLF and CR are normalized to LF for parsing while the original
+bytes remain the declared content digest; symbols use one-based lines and
+zero-based UTF-8 byte columns, with end spans exclusive. AST nodes are
+normalized only through the frozen kind/name/scope/span rules below.
+Unsupported languages have one finite `UNSUPPORTED_LANGUAGE` result and
+produce no symbols or edges; they are not parsed by a guessed fallback. A mixed
+snapshot, an unsupported file, a parser failure, or any digest/bound violation
+rejects the entire V3.1 graph build before any row or audit event is committed;
+partial builds are never exposed.
+
+### Canonical identity and provenance
+
+`source_provenance` is normalized with Unicode NFC, encoded as UTF-8, checked
+for NUL and `MAX_SOURCE_PROVENANCE_BYTES`, and then discarded. Its persisted
+value is `source_provenance_sha256 = sha256(normalized_utf8_bytes)`, or JSON
+`null` when the field is absent. `capture_provenance` is an NFC ASCII ID and is
+included directly. `snapshot_sha256` is the SHA-256 of the canonical compact
+sorted-key JSON envelope
+`{snapshot_schema_version:1, project_id, workspace_root_sha256,
+capture_provenance, parser_profile_id, files:[{path_posix, byte_length,
+content_sha256, language, source_provenance_sha256}]}`. Source bytes are never
+part of this envelope. `manifest_sha256` is exactly the supplied and
+recomputed `snapshot_sha256`; a mismatch is `DIGEST_MISMATCH`.
+
+`file_sha256` is the SHA-256 of the exact canonical compact JSON envelope
+`{file_schema_version:1, path_posix, language, parser_profile_id, byte_length,
+content_sha256, source_provenance_sha256}`. `ordered_file_sha256` is the tuple
+of those file digests in file-ordinal order. `build_sha256` is the digest of
+`{build_schema_version:5, operation_task_id, manifest_sha256,
+ordered_file_sha256, file_count, total_bytes}`. Including the operation task
+makes task-bound builds unique while leaving actor, trace, generated IDs,
+timestamps, and audit-event IDs out of content identity. The exact envelopes and
+field order above are the only accepted derivations; all digests are lowercase
+hexadecimal SHA-256.
 
 ## V3.0 bounded code index
 
@@ -176,37 +210,99 @@ The exact V3.0 contracts are frozen here. `CodeSourceSnapshot` has
 `capture_provenance`, `parser_profile_id`, an ordered tuple of
 `CodeSourceFile`, and `snapshot_sha256`. `CodeSourceFile` has `path_posix`,
 `byte_length`, `content_sha256`, `language`, `source_provenance`, and
-transaction-only `source_bytes`. `CodeSnapshotCreateRequest` adds `actor` and
-`trace_id`. `CodeSnapshotBuild` returns `build_id`, the exact scope fields,
-`manifest_sha256`, `file_count`, `total_bytes`, `created_at`, `audit_event_id`,
-and `build_sha256`. `CodeFileFact` returns the same file metadata plus
-`snapshot_build_id` and `file_sha256`; it has no parser status or symbol data.
-The list cursor contains task ID, workspace digest, an exact
-`(created_at, build_id)` key, and its persisted build-digest anchor. A cursor
-with the wrong scope, missing anchor, or changed anchor returns finite
-`CURSOR_SCOPE_MISMATCH` or `CURSOR_ANCHOR_MISMATCH`.
+transaction-only `source_bytes`. `CodeSnapshotCreateRequest` has
+`snapshot`, `actor`, and `trace_id`; `CodeSnapshotCreateResult` has `build` and
+`created` (the latter is `true` only when rows and one audit event were newly
+committed). `CodeSnapshotBuild` has `build_id`, `project_id`,
+`operation_task_id`, `workspace_root_sha256`, `capture_provenance`,
+`parser_profile_id`, `manifest_sha256`, `file_count`, `total_bytes`,
+`created_at`, `audit_event_id`, and `build_sha256`. `CodeFileFact` has
+`snapshot_build_id`, `file_ordinal`, `file_id`, `path_posix`, `language`,
+`source_provenance_sha256`, `byte_length`, `content_sha256`, `file_sha256`, and
+`parser_status` (always `snapshot_only` in V3.0); it has no symbols or raw
+source.
+
+`CodeSnapshotListRequest` has `(operation_task_id, project_id,
+workspace_root_sha256, page_size, cursor)` and its result has
+`items: tuple[CodeSnapshotBuild, ...]`, `next_cursor: str | None`,
+`returned_count`, and `result_sha256`. `CodeSnapshotLookupRequest` has
+`(operation_task_id, snapshot_build_id, expected_build_sha256)` and returns one
+`CodeSnapshotBuild`. `CodeFileListRequest` has
+`(operation_task_id, snapshot_build_id, expected_build_sha256, page_size,
+cursor)` and its result has `items: tuple[CodeFileFact, ...]`, `next_cursor`,
+`returned_count`, and `result_sha256`.
+
+Snapshot pages sort by `(created_at ASC, build_id ASC)`; file pages sort by
+`(file_ordinal ASC, file_id ASC)`. Every cursor is a base64url-without-padding
+encoding of compact sorted-key JSON. A snapshot cursor contains exactly
+`{kind:"snapshot", operation_task_id, project_id, workspace_root_sha256,
+after_created_at, after_build_id, anchor_build_sha256}`. A file cursor contains
+exactly `{kind:"file", operation_task_id, snapshot_build_id,
+anchor_build_sha256, after_file_ordinal, after_file_id}`. The anchor is the
+persisted digest of the row at the `after_*` key; missing or changed anchors,
+wrong scope/kind, malformed JSON, or noncanonical encoding return finite
+`CURSOR_ANCHOR_MISMATCH` or `CURSOR_SCOPE_MISMATCH` in that order. Page sizes
+are integers in `1..MAX_PAGE_SIZE`; list results never exceed
+`MAX_LOOKUP_ITEMS` or `MAX_LOOKUP_BYTES`.
+
+An identical create request is deterministic and idempotent. The service first
+computes `build_sha256`, then, inside the write transaction, looks up that
+unique digest. If the complete immutable build/file/audit linkage matches, it
+returns the original build with `created=false`, appends no event, and does not
+change `created_at`. A digest collision with any mismatched field is the finite
+`BUILD_IDENTITY_MISMATCH` integrity failure. Different operation tasks have
+different build digests by construction; changed source, profile, provenance,
+or scope therefore creates a distinct build rather than silently reusing one.
 
 V3.0 adds only `0005_code_snapshots.sql`, changing the database schema version
 from 4 to 5. Its exact immutable object inventory is three tables:
 `code_snapshot_builds`, `code_snapshot_files`, and
 `code_snapshot_audit_links`, plus named scope/order indexes and UPDATE/DELETE
 reject triggers. The build table columns are
-`build_id TEXT PRIMARY KEY`, `project_id TEXT`, `operation_task_id TEXT NOT
-NULL REFERENCES tasks(task_id)`, `workspace_root_sha256 TEXT`,
-`capture_provenance TEXT`, `parser_profile_id TEXT`, `manifest_sha256 TEXT`,
-`file_count INTEGER`, `total_bytes INTEGER`, `build_sha256 TEXT UNIQUE`,
-`created_at TEXT`, and `audit_event_id TEXT UNIQUE REFERENCES
+`build_id TEXT PRIMARY KEY`, `project_id TEXT NOT NULL`, `operation_task_id
+TEXT NOT NULL REFERENCES tasks(task_id)`, `workspace_root_sha256 TEXT NOT
+NULL`, `capture_provenance TEXT NOT NULL`, `parser_profile_id TEXT NOT NULL`,
+`manifest_sha256 TEXT NOT NULL`, `file_count INTEGER NOT NULL`, `total_bytes
+INTEGER NOT NULL`, `build_sha256 TEXT UNIQUE NOT NULL`, `created_at TEXT NOT
+NULL`, and `audit_event_id TEXT UNIQUE NOT NULL REFERENCES
 harness_events(event_id)`, with exact lowercase-digest, count, scope, and
 nonterminal-task checks. File columns are `(build_id, file_ordinal, file_id,
 path_posix, language, source_provenance_sha256, byte_length, content_sha256,
-file_sha256)` with primary key `(build_id, file_ordinal)`, unique
-`(build_id, file_id)`, unique `(build_id, path_posix)`, and a build foreign key.
-The audit-link columns are `(build_id PRIMARY KEY, event_id UNIQUE, task_id,
-build_sha256)` with foreign keys to the exact build, event, and task. All child
-rows have exact foreign keys and contiguous ordinals. Readiness compares the
-full DDL/index/trigger inventory, migration checksum, reachability, aggregate
-counts/digests, and cross-task audit linkage. A failed upgrade leaves schema 4
-and migrations 0001-0004 byte-identical.
+file_sha256, parser_status)` with primary key `(build_id, file_ordinal)`,
+unique `(build_id, file_id)`, unique `(build_id, path_posix)`, and a build
+foreign key. `parser_status` is `TEXT NOT NULL CHECK(parser_status =
+'snapshot_only')`. The audit-link columns are `(build_id PRIMARY KEY, event_id
+UNIQUE, task_id NOT NULL, build_sha256 NOT NULL)` with foreign keys to the exact
+build, event, and task. All child rows have exact foreign keys and contiguous
+ordinals.
+
+The exact V3.0 index names and keys are
+`idx_code_snapshot_builds_scope_order(operation_task_id, project_id,
+workspace_root_sha256, created_at, build_id)`,
+`idx_code_snapshot_files_build_order(build_id, file_ordinal, file_id)`, and
+`idx_code_snapshot_files_build_path(build_id, path_posix)`, plus the unique
+indexes `ux_code_snapshot_builds_build_digest(build_sha256)`,
+`ux_code_snapshot_builds_audit_event(audit_event_id)`,
+`ux_code_snapshot_files_build_file_id(build_id, file_id)`,
+`ux_code_snapshot_files_build_path(build_id, path_posix)`, and
+`ux_code_snapshot_audit_links_event_id(event_id)`. The exact triggers
+are `trg_code_snapshot_builds_no_update`,
+`trg_code_snapshot_builds_no_delete`, `trg_code_snapshot_files_no_update`,
+`trg_code_snapshot_files_no_delete`, `trg_code_snapshot_audit_links_no_update`,
+`trg_code_snapshot_audit_links_no_delete`,
+`trg_code_snapshot_builds_task_guard`, and
+`trg_code_snapshot_audit_links_exact_guard`. The first six abort every UPDATE or
+DELETE. `trg_code_snapshot_builds_task_guard` requires an existing nonterminal
+task, an existing `code.snapshot_built` event with the same task, actor/trace
+and payload digest, and an event ID equal to `NEW.audit_event_id`.
+`trg_code_snapshot_audit_links_exact_guard` requires the link task, event,
+build ID, and build digest to match both parent rows. The write protocol is
+therefore fixed: generate the event ID, insert the task-linked event first,
+insert build and child rows, insert the audit link, run FK/count/digest checks,
+and commit once inside `BEGIN IMMEDIATE`; any mismatch aborts the transaction.
+Readiness compares the full DDL/index/trigger inventory, migration checksum,
+reachability, aggregate counts/digests, and cross-task audit linkage. A failed
+upgrade leaves schema 4 and migrations 0001-0004 byte-identical.
 
 V3.0 validates the complete snapshot and computes all manifest/file digests in
 memory before `BEGIN IMMEDIATE`. The bounded write sequence then re-reads the
@@ -218,47 +314,79 @@ returned or persisted.
 
 The canonical V3.0 digest procedure uses the existing compact sorted-key JSON
 rules (`ensure_ascii=False`, `allow_nan=False`, `separators=(',', ':')`). The
-snapshot/manifest digest covers exact scope, profile, provenance, ordered file
-paths, lengths, languages, and content digests. A file digest covers its path,
-language, profile, length, and content digest. A build digest covers the
-manifest digest, file digest list, counts, and schema identifier. Generated
-UUIDs, timestamps, and audit-event IDs are excluded from content digests.
+snapshot/manifest digest covers the exact envelope defined above, including
+normalized provenance digests. A file digest covers its path, language,
+profile, length, content digest, and source-provenance digest. The build digest
+uses the exact task-bound envelope defined above. Generated UUIDs, timestamps,
+actor/trace values, and audit-event IDs are excluded from content digests.
 
 ## V3.1 symbols and relationships
 
 V3.1 consumes an exact V3.0 snapshot build ID plus the same caller-supplied
 snapshot bytes. It first verifies task scope, snapshot manifest/file digests,
-parser profile, and byte/count bounds in memory. It then exposes
+parser profile, exact parser runtime, and byte/count bounds in memory. It then
+exposes
 `build_code_graph(CodeGraphBuildRequest)`, `list_code_symbols(CodeSymbolListRequest)`,
 `list_code_edges(CodeEdgeListRequest)`, and `get_code_graph(CodeGraphLookupRequest)`.
 Every request/result contains the exact snapshot build ID plus exact graph build
 ID/digest; there is no latest substitution. Symbol and edge pages are bounded by
 `MAX_PAGE_SIZE`, `MAX_LOOKUP_ITEMS`, and `MAX_LOOKUP_BYTES`.
 `CodeGraphBuildRequest` has `snapshot_build_id`, the validated snapshot bytes,
-`operation_task_id`, `actor`, and `trace_id`; `CodeGraphBuild` additionally
-returns `audit_event_id` and `created_at`.
+`operation_task_id`, `actor`, and `trace_id`. `CodeGraphBuild` has
+`graph_build_id`, `snapshot_build_id`, `operation_task_id`, `parser_profile_id`,
+`parser_runtime_id`, `parser_status`, `symbol_count`, `edge_count`,
+`omission_count`, `symbol_sha256`, `edge_sha256`, `omission_sha256`,
+`graph_sha256`, `created_at`, and `audit_event_id`.
+
+`CodeSymbolListRequest` has `(operation_task_id, snapshot_build_id,
+graph_build_id, expected_graph_sha256, page_size, cursor)` and returns
+`items: tuple[CodeSymbol, ...]`, `next_cursor`, `returned_count`, and
+`result_sha256`. `CodeEdgeListRequest` has the same fields and returns the
+corresponding `CodeEdge` tuple/result fields. `CodeGraphLookupRequest` has
+`(operation_task_id, snapshot_build_id, graph_build_id,
+expected_graph_sha256)` and returns one `CodeGraphBuild` with no child rows.
+Symbol pages sort by `(file_path, start_line, start_col_utf8, end_line,
+end_col_utf8, kind, qualified_name, symbol_id)`; edge pages sort by
+`(source_file_path, start_line, start_col_utf8, end_line, end_col_utf8, kind,
+source_node_kind, source_node_id, destination_node_kind, destination_node_id,
+edge_id)`; omission pages, when exposed through a graph lookup extension, sort
+by `(file_path, start_line, start_col_utf8, end_line, end_col_utf8, reason,
+target_sha256, omission_id)`. Symbol and edge cursors are exact base64url
+encodings of sorted-key JSON containing respectively the list kind, operation
+task, snapshot build, graph build, graph digest anchor, and the complete last
+sort key. Scope, kind, malformed encoding, missing anchor, or changed anchor
+returns `CURSOR_SCOPE_MISMATCH` or `CURSOR_ANCHOR_MISMATCH`; no offset cursor is
+accepted.
+
 There is at most one graph build per immutable snapshot build. An identical
-repeat returns the first graph build and does not append a second audit event;
-changed bytes or a changed parser profile return `DIGEST_MISMATCH` or
-`PARSER_PROFILE_UNSUPPORTED` without mutation.
+changed bytes, profile, or runtime return `DIGEST_MISMATCH`,
+`PARSER_PROFILE_UNSUPPORTED`, or `PARSER_RUNTIME_MISMATCH` without mutation.
+The repeat result is a `CodeGraphBuildResult` with `(graph, created)` where
+`created=false` for the existing immutable graph and no timestamp/event changes.
 
 The exact symbol contract is `CodeSymbol(symbol_id, graph_build_id, file_id,
 kind, qualified_name, parent_symbol_id, start_line, start_col_utf8,
 end_line, end_col_utf8, symbol_sha256)`. The finite symbol kinds are `module`,
-`class`, `function`, `async_function`, `method`, `import_binding`,
-`assignment_binding`, and `parameter`. Qualified names are lexical AST names
-joined by `.`, and the parent is the nearest containing symbol or null for a
-module. `symbol_id` is SHA-256 over canonical `{snapshot_manifest_sha256,
-file_path, qualified_name, kind, start/end span}`; it never uses a generated
-UUID. Symbols sort by `(file_path, start_line, start_col_utf8, end_line,
-end_col_utf8, kind, qualified_name, symbol_id)`.
+`class`, `function`, `async_function`, `method`, `async_method`,
+`import_binding`, `assignment_binding`, and `parameter`. Qualified names are
+lexical AST names joined by `.`, and the parent is the nearest containing
+symbol or null for a module. `symbol_id` is SHA-256 over canonical
+`{snapshot_manifest_sha256, parser_runtime_id, file_path, qualified_name,
+kind, start/end span}`; it never uses a generated UUID. Symbols sort by
+`(file_path, start_line, start_col_utf8, end_line, end_col_utf8, kind,
+qualified_name, symbol_id)`.
 
 AST normalization is closed: one `module` symbol covers each file; `class`,
 `function`, and `async_function` symbols cover `ClassDef`, `FunctionDef`, and
-`AsyncFunctionDef`; a function directly under a class is additionally kind
-`method`; each `ast.arg` becomes a `parameter`; each `ast.alias` becomes an
-`import_binding`; and only simple `ast.Name` assignment targets become
-`assignment_binding`. Qualified names are formed from the lexical parent
+`AsyncFunctionDef`. Exactly one symbol is emitted per definition: a
+`FunctionDef` whose nearest enclosing definition scope is a class is a
+`method`, and an `AsyncFunctionDef` in that scope is an `async_method`; no
+second function symbol is emitted. Definitions nested under control-flow
+nodes retain the nearest lexical definition scope. Each `ast.arg` becomes a
+`parameter`; each `ast.alias` becomes an `import_binding`; and only simple
+`ast.Name` assignment targets become `assignment_binding`. Function/class
+definition names, parameters, imports, and simple assignments form the only
+lexical binding table. Qualified names are formed from the lexical parent
 stack, with no inferred types, decorators, constant evaluation, or runtime
 imports. Every emitted symbol has the source node's exact frozen span; a node
 without a representable span is an `unsupported_syntax` omission.
@@ -271,51 +399,112 @@ certainty, edge_sha256)`. The finite edge kinds and endpoint rules are:
 `certainty` is exactly `syntactic`; no heuristic confidence value is persisted.
 
 - `contains`: file or symbol to a directly nested symbol;
-- `imports`: file or import-binding symbol to an exact file node selected by
-  the canonical dotted-name rule (`foo.bar` maps to `foo/bar.py` or
-  `foo/bar/__init__.py`; exactly one candidate is required; relative imports,
-  namespace packages, and both-candidate matches are omissions);
+- `imports`: the file node containing an import statement to an exact file node
+  selected by the canonical dotted-name rule (`foo.bar` maps to `foo/bar.py`
+  or `foo/bar/__init__.py`; exactly one candidate is required; relative
+  imports, namespace packages, and both-candidate matches are omissions). An
+  import-binding symbol is never the source of an `imports` edge;
 - `defines`: file or lexical symbol to the binding symbol it creates;
 - `references`: a symbol to one unambiguous lexical binding symbol; and
-- `inherits`: a class symbol to one exact base symbol in the same snapshot.
+- `inherits`: a class symbol to one exact class-kind base symbol in the same
+  snapshot, resolved by the same lexical table; zero or multiple class
+  candidates produce the corresponding unresolved/ambiguous omission.
 
-No filesystem or module search is performed. A missing or ambiguous import,
-ambiguous lexical reference, dynamic dispatch, reflection, generated construct,
-or unsupported AST form is persisted as a `CodeGraphOmission` rather than an
-edge. The omission contract is
+No filesystem or module search is performed. A `Name` load resolves against
+the nearest lexical scope's binding table; exactly one candidate emits a
+`references` edge, zero candidates emit `unresolved_reference`, and multiple
+candidates emit `ambiguous_reference`. The omission contract is
 `CodeGraphOmission(omission_id, graph_build_id, file_id, reason,
 start/end span, target_sha256, omission_sha256)` with finite reasons
-`unresolved_import`, `ambiguous_import`, `ambiguous_reference`,
-`dynamic_reference`, `reflection`, `generated_construct`, and
-`unsupported_syntax`. It stores no raw source or target text. Omissions sort
-by file path, span, reason, target digest, and omission ID; their ordered
+`unresolved_import`, `ambiguous_import`, `unresolved_reference`,
+`ambiguous_reference`, `dynamic_reference`, `reflection`,
+`generated_construct`, and `unsupported_syntax`. `target_sha256` is SHA-256 of
+the compact canonical JSON `{target_kind, normalized_target}` or JSON `null`
+when no target exists; `omission_sha256` hashes the complete omission envelope
+including reason and span. `normalized_target` is NFC UTF-8 without NUL: dotted
+import targets keep their source case and are prefixed with the relative-import
+level, identifiers keep Python case, and dynamic targets use the AST node-kind
+token rather than source text. It stores no raw source or target text. Omissions
+sort by file path, span, reason, target digest, and omission ID; their ordered
 digest is included in the graph digest.
+
+An omission is emitted only for these exact syntactic cases: an import with a
+relative level, zero or multiple dotted-path file candidates, or a namespace
+package is `unresolved_import`/`ambiguous_import`; an unresolved or multiply
+bound `Name` load is `unresolved_reference`/`ambiguous_reference`; an
+`Attribute`, `Subscript`, or non-bare-name call target in a relation position is
+`dynamic_reference`; a bare-name call to `getattr`, `setattr`, `globals`,
+`locals`, `eval`, `exec`, or `__import__` is `reflection`; a bare-name call to
+`type`, `namedtuple`, or `make_dataclass` is `generated_construct` (reflection
+takes precedence when both match); and an inspected node with no representable
+span is `unsupported_syntax`. Other non-modeled AST nodes are ignored and do
+not create an inferred edge or omission.
+
+`edge_id` is SHA-256 of canonical
+`{graph_build_id, kind, source_node, destination_node, source_file_id, span,
+certainty}`. `omission_id` is SHA-256 of canonical
+`{graph_build_id, file_id, reason, span, target_sha256}`. The graph build ID is
+not generated from these IDs, so the IDs remain stable within one exact graph
+and cannot collide across graph builds.
 
 V3.1 adds only `0006_code_graph.sql`, changing schema 5 to schema 6. Its exact
 immutable object inventory is `code_graph_builds`, `code_graph_symbols`,
 `code_graph_edges`, and `code_graph_omissions`, with named scope/order indexes,
 UPDATE/DELETE reject triggers, and endpoint/readiness triggers that validate
 the polymorphic file/symbol node union. `code_graph_builds` columns are
-`graph_build_id TEXT PRIMARY KEY`, `snapshot_build_id TEXT UNIQUE REFERENCES
-code_snapshot_builds(build_id)`, `operation_task_id TEXT NOT NULL REFERENCES
-tasks(task_id)`, `parser_profile_id TEXT`, `symbol_count INTEGER`,
-`edge_count INTEGER`, `omission_count INTEGER`, `symbol_sha256 TEXT`,
-`edge_sha256 TEXT`, `omission_sha256 TEXT`, `graph_sha256 TEXT UNIQUE`,
-`created_at TEXT`, and `audit_event_id TEXT UNIQUE REFERENCES
-harness_events(event_id)`. Symbol columns are `(graph_build_id, symbol_id,
-file_id, kind, qualified_name, parent_symbol_id, start_line, start_col_utf8,
-end_line, end_col_utf8, symbol_sha256)` with exact graph/file foreign keys and
-primary key `(graph_build_id, symbol_id)`. Edge columns are `(graph_build_id,
-edge_id, kind, source_node_kind, source_node_id, destination_node_kind,
+`graph_build_id TEXT PRIMARY KEY`, `snapshot_build_id TEXT UNIQUE NOT NULL
+REFERENCES code_snapshot_builds(build_id)`, `operation_task_id TEXT NOT NULL
+REFERENCES tasks(task_id)`, `parser_profile_id TEXT NOT NULL`,
+`parser_runtime_id TEXT NOT NULL CHECK(parser_runtime_id = 'cpython-3.11.15')`,
+`parser_status TEXT NOT NULL CHECK(parser_status = 'parsed')`,
+`symbol_count INTEGER NOT NULL`, `edge_count INTEGER NOT NULL`,
+`omission_count INTEGER NOT NULL`, `symbol_sha256 TEXT NOT NULL`,
+`edge_sha256 TEXT NOT NULL`, `omission_sha256 TEXT NOT NULL`,
+`graph_sha256 TEXT UNIQUE NOT NULL`, `created_at TEXT NOT NULL`, and
+`audit_event_id TEXT UNIQUE NOT NULL REFERENCES harness_events(event_id)`.
+Symbol columns are `(graph_build_id, symbol_id, file_id, kind,
+qualified_name, parent_symbol_id, start_line, start_col_utf8, end_line,
+end_col_utf8, symbol_sha256)` with exact graph/file foreign keys and primary
+key `(graph_build_id, symbol_id)`. Edge columns are `(graph_build_id, edge_id,
+kind, source_node_kind, source_node_id, destination_node_kind,
 destination_node_id, source_file_id, start_line, start_col_utf8, end_line,
 end_col_utf8, certainty, edge_sha256)` with primary key `(graph_build_id,
 edge_id)`; endpoint triggers validate both node kinds against the same graph.
 Omission columns are `(graph_build_id, omission_id, file_id, reason,
 start_line, start_col_utf8, end_line, end_col_utf8, target_sha256,
 omission_sha256)` with primary key `(graph_build_id, omission_id)`. Foreign
-keys and triggers reject dangling, wrong-build, duplicate, reversed-span, and
-cross-task rows. Initialization verifies all DDL/index/trigger definitions and
-every aggregate digest before the schema is reported ready.
+keys and triggers reject dangling, wrong-build, duplicate, reversed-span,
+cross-task, and nonterminal-task rows.
+
+The exact V3.1 index names and keys are
+`idx_code_graph_builds_scope_order(operation_task_id, snapshot_build_id,
+created_at, graph_build_id)`,
+`idx_code_graph_symbols_graph_order(graph_build_id, file_id, start_line,
+start_col_utf8, end_line, end_col_utf8, kind, qualified_name, symbol_id)`,
+`idx_code_graph_edges_graph_order(graph_build_id, source_file_id, start_line,
+start_col_utf8, end_line, end_col_utf8, kind, source_node_kind,
+source_node_id, destination_node_kind, destination_node_id, edge_id)`, and
+`idx_code_graph_omissions_graph_order(graph_build_id, file_id, start_line,
+start_col_utf8, end_line, end_col_utf8, reason, target_sha256, omission_id)`.
+The unique indexes are `ux_code_graph_builds_snapshot(snapshot_build_id)`,
+`ux_code_graph_builds_digest(graph_sha256)`,
+`ux_code_graph_builds_audit_event(audit_event_id)`,
+`ux_code_graph_symbols_id(graph_build_id, symbol_id)`,
+`ux_code_graph_edges_id(graph_build_id, edge_id)`, and
+`ux_code_graph_omissions_id(graph_build_id, omission_id)`.
+The exact triggers are `trg_code_graph_builds_no_update`,
+`trg_code_graph_builds_no_delete`, `trg_code_graph_symbols_no_update`,
+`trg_code_graph_symbols_no_delete`, `trg_code_graph_edges_no_update`,
+`trg_code_graph_edges_no_delete`, `trg_code_graph_omissions_no_update`,
+`trg_code_graph_omissions_no_delete`, `trg_code_graph_builds_task_guard`,
+`trg_code_graph_endpoint_guard`, and `trg_code_graph_child_guard`.
+`trg_code_graph_builds_task_guard` requires the exact nonterminal task,
+snapshot task, parser profile/runtime, and task-linked `code.graph_built` event
+before a build row is inserted. `trg_code_graph_endpoint_guard` validates every
+file/symbol endpoint against the same graph and its exact source file;
+`trg_code_graph_child_guard` validates parent symbols, spans, counts, and
+omission/file reachability. Initialization verifies every DDL/index/trigger
+definition and every aggregate digest before the schema is reported ready.
 
 AST extraction is deterministic: parse occurs before `BEGIN IMMEDIATE`; the
 bounded transaction revalidates the task and exact V3.0 build, appends one
@@ -328,17 +517,18 @@ only when `symbol_count <= MAX_SYMBOLS_PER_BUILD`,
 
 The symbol, edge, omission, and graph digests are SHA-256 over their complete
 ordered canonical rows. The graph digest covers the exact V3.0 build digest,
-parser profile, all three ordered child digests, counts, and schema identifier;
-generated graph UUIDs, timestamps, and audit-event IDs are excluded. Reopen,
-restart, and exact lookup recompute and compare these values; drift fails
-closed.
+parser profile, parser runtime ID, `parser_status`, all three ordered child
+digests, counts, and schema identifier; generated graph UUIDs, timestamps, and
+audit-event IDs are excluded. Reopen, restart, and exact lookup recompute and
+compare these values; drift or a runtime/profile mismatch fails closed.
 
 ## V3.2 bounded impact analysis
 
-`analyze_code_impact(ImpactAnalysisRequest)` accepts one exact graph build ID,
-one to `MAX_IMPACT_ROOTS` exact `NodeRef` roots, direction (`forward` or
-`reverse`), a sorted edge-kind allowlist, and explicit depth/node/edge limits.
-The request also carries the graph digest and operation task ID. Roots are
+`analyze_code_impact(ImpactAnalysisRequest)` accepts exactly
+`(operation_task_id, graph_build_id, graph_sha256, roots, direction, edge_kinds,
+max_depth, max_nodes, max_edges)`. It requires one to `MAX_IMPACT_ROOTS` exact
+`NodeRef` roots, direction (`forward` or `reverse`), a sorted nonempty
+edge-kind allowlist, and explicit depth/node/edge limits. Roots are
 canonicalized by `(node_kind, node_id)` and duplicates are rejected. A root
 must belong to the exact graph build; a file root is a real graph node, not an
 implicit symbol expansion. `contains` and `defines` edges provide the only
@@ -349,18 +539,29 @@ node. The operation returns an immutable `ImpactResult` with exact fields:
 edge_kinds, max_depth, max_nodes, max_edges, visited_nodes, traversed_edges,
 omissions, candidate_count, result_sha256)`.
 
+`ImpactCandidate` is `(candidate_kind, candidate_id, depth)` where
+`candidate_kind` is `node` or `edge`, `candidate_id` is respectively a
+canonical `NodeRef` or edge ID, and depth is the candidate's BFS depth. Roots
+are validated inputs and are not counted as candidates. For each sorted outgoing
+edge, the edge candidate is examined first; its destination becomes one node
+candidate only when that `NodeRef` has not already been visited. Candidate keys
+are `(candidate_kind, candidate_id)`, so a node reached by several edges is
+counted once and an edge is never double-counted. `candidate_count` is the
+number of distinct candidate keys examined, including rejected keys.
+
 `visited_nodes` is ordered by `(depth, node_kind, node_id)` and
 `traversed_edges` by `(source_depth, source_node, edge_kind, edge_id)`.
-`candidate_count` is the exact number of distinct eligible node/edge candidates
-examined at the sorted frontier, including candidates represented by an
-omission; it is never a guessed total over an unbounded graph.
-`ImpactOmission` has `reason`, `first_candidate`, `omitted_count`, and an
-ordered omission digest. Its only successful-result reasons are
-`depth_limit`, `node_limit`, and `edge_limit`; each count is the number of
-distinct eligible candidates rejected at that exact frontier. The graph-wide
-row bounds (`MAX_EDGES_PER_BUILD` and `MAX_GRAPH_OMISSIONS_PER_BUILD`) make the
-frontier count a bounded scan, so no omission requires work beyond the declared
-global limits.
+`ImpactOmission` has `(reason, first_candidate, omitted_count,
+omission_sha256)`, where `first_candidate` is the lexicographically smallest
+rejected `ImpactCandidate` for that reason. There is at most one omission for
+each reason. When one candidate meets more than one bound, the fixed precedence
+is `depth_limit`, then `edge_limit`, then `node_limit`; it is assigned to the
+first applicable reason and never counted under a later reason. The operation
+processes the entire bounded adjacency representation for the exact graph in
+the canonical frontier order, so every `omitted_count` is exact and no work
+exceeds `MAX_EDGES_PER_BUILD` or `MAX_GRAPH_OMISSIONS_PER_BUILD`. Omission
+tuples are emitted in the fixed reason order `depth_limit`, `edge_limit`,
+`node_limit`.
 
 The operation never chooses a newer build, reads current files, changes tasks,
 executes code, or emits a recommendation. Cross-project roots, missing
@@ -371,27 +572,41 @@ request above those maxima returns `IMPACT_LIMIT` before traversal; hitting a
 valid bound returns a successful omission-bearing result. The queue and
 outgoing edges are ordered by depth, node kind, node ID, edge kind, and edge
 ID. Cycles are handled by a canonical visited set and cannot cause unbounded
-work. A supplied `ImpactResult` is accepted by V3.3 only when its graph build
+work. `max_depth` is an integer in `0..MAX_IMPACT_DEPTH`, and
+`max_nodes`/`max_edges` are integers in `1..MAX_IMPACT_NODES`/
+`1..MAX_IMPACT_EDGES`; `max_nodes` must be at least the number of roots. A
+limit outside those ranges, or a node limit that cannot contain the mandatory
+roots, returns `IMPACT_LIMIT` before traversal. A supplied `ImpactResult` is
+accepted by V3.3 only when its graph build
 ID, graph digest, task scope, roots, and limits exactly match the context
 request; otherwise it returns `IMPACT_RESULT_MISMATCH`.
 
 ## V3.3 mechanical bounded code context
 
-`build_code_context(CodeContextRequest)` accepts one exact graph build, the
-matching graph digest, a bounded ordered root set, an exact compatible
-`ImpactResult` or explicit symbol set, and item/byte limits. It selects only
-already-indexed symbol facts, relationship facts, file spans, and digests using
-a deterministic prefix algorithm. It emits a separate `CodeContextPacket`
-schema 1 with exact fields `(packet_schema_version, graph_build_id,
-operation_task_id, graph_sha256, roots, items, item_count, byte_count,
-candidate_count, omissions, packet_sha256)`.
+`build_code_context(CodeContextRequest)` accepts exactly
+`(operation_task_id, graph_build_id, graph_sha256, roots, impact_result,
+explicit_symbol_ids, max_items, max_bytes)`. Exactly one of `impact_result` and
+`explicit_symbol_ids` is present. The roots are nonempty, ordered `NodeRef`
+values and are always mandatory. An `impact_result` must pass the exact V3.2
+graph/task/root/limit binding; an explicit symbol set is a sorted tuple of
+symbol IDs that all belong to the graph. It selects only already-indexed symbol
+facts, relationship facts, file spans, and digests using a deterministic prefix
+algorithm. It emits a separate `CodeContextPacket` schema 1 with exact fields
+`(packet_schema_version, graph_build_id, operation_task_id, graph_sha256, roots,
+items, item_count, byte_count, candidate_count, omissions, packet_sha256)`.
 `CodeContextItem` has `(item_kind, node_kind, node_id, file_path,
 start_line, start_col_utf8, end_line, end_col_utf8, fact_json,
 fact_sha256)`; `fact_json` contains only bounded indexed metadata and never
-raw source. `CodeContextOmission` has `(reason, first_candidate_id,
-first_candidate_ordinal, omitted_count)`. The packet requires a nonempty
-mandatory root prefix, exact counts, omission ordering, and a digest recomputed
-from all wrapper/item/omission bytes.
+raw source. The finite item kinds are `root`, `symbol`, `relationship`, and
+`file_span`; a relationship item uses `edge_id`, and a file-span item uses
+`file_id`. `CodeContextCandidate` has `(candidate_kind, candidate_id,
+ordinal, node_kind, file_path, start_line, start_col_utf8, end_line,
+end_col_utf8, fact_sha256)`; a root candidate ID is its canonical `NodeRef`,
+while symbol, relationship, and file-span IDs are respectively a symbol ID,
+edge ID, and file ID. `CodeContextOmission` has `(reason, first_candidate_kind,
+first_candidate_id, first_candidate_ordinal, omitted_count, omission_sha256)`.
+The packet requires a nonempty mandatory root prefix, exact counts, omission
+ordering, and a digest recomputed from all wrapper/item/omission bytes.
 
 `CodeContextPacket` is not a new `ContextPacket` schema. Existing V2 packet
 factories, bytes, digests, and recovery manifest schema remain unchanged. V3
@@ -399,31 +614,53 @@ does not construct prompts, call a model, summarize code, embed code, or
 automatically attach the result to a task. Raw source excerpts remain caller-
 authorized and ephemeral; persisted V3 rows contain spans and digests only.
 
-The code-context candidate order is fixed as root nodes, selected symbol
-facts, relationship facts, and file-span facts, each internally ordered by
-root rank, kind, canonical path, span, and ID. The service materializes at most
-`MAX_CONTEXT_CANDIDATES` candidates and rejects a larger input with
+Candidate construction is closed. For an `ImpactResult`, root candidates are
+the roots, symbol candidates are every distinct `visited_nodes` fact, relationship
+candidates are exactly `traversed_edges`, and file-span candidates are one fact
+for every distinct file referenced by those nodes or edges. For an explicit
+symbol set, symbol candidates are exactly the requested symbols, relationship
+candidates are every edge whose source or destination is one of those symbols,
+and file-span candidates are one fact for each selected symbol's file. No other
+edge or file is inferred. Deduplication keys are respectively
+`(root, node_kind, node_id)`, `(symbol, symbol_id)`, `(relationship, edge_id)`,
+and `(file_span, file_id)`; a root key wins over a later duplicate and all
+remaining duplicates are removed before counting.
+
+The candidate order is fixed as root nodes, selected symbol facts, relationship
+facts, and file-span facts. Roots use caller rank; symbols use the graph symbol
+order; relationships use the graph edge order; file spans use canonical path,
+span, and file ID. The service materializes at most
+`MAX_CONTEXT_CANDIDATES` deduplicated candidates and rejects a larger input with
 `CONTEXT_LIMIT`. It then evaluates only canonical prefixes of that one ordered
 list, stopping at the first item/byte bound and selecting the longest fitting
 prefix. This is an O(candidate-count) bounded algorithm, not a combinatorial
-subset search. The resulting tuple `(included_root_count, included_symbol_count,
-included_edge_count, included_span_count)` is therefore lexicographically
-maximal among the allowed prefixes. Valid item/byte bounds hit successful
-`item_limit` or `byte_limit` omissions; an over-large candidate set or invalid
-request limit returns `CONTEXT_LIMIT` before selection. `CodeContextOmission`
-stores reason, first candidate ID, first candidate ordinal, and exact count;
-omissions are ordered and included in `packet_sha256`. Packet byte counts
-include the complete canonical wrapper, not a Python representation. No raw
-source bytes or semantic summary is needed to reconstruct the packet.
+subset search: canonical item bytes and wrapper-prefix byte sums are prepared
+once, and each prefix is checked in O(1). The resulting tuple
+`(included_root_count, included_symbol_count, included_edge_count,
+included_span_count)` is therefore lexicographically maximal among the allowed
+prefixes.
+
+`max_items` and `max_bytes` must be integers in `1..MAX_CONTEXT_ITEMS` and
+`1..MAX_CONTEXT_BYTES`. The complete canonical packet wrapper is counted. If
+the mandatory root prefix exceeds either bound, the finite
+`MANDATORY_ROOT_LIMIT` failure is returned and no packet is emitted. For every
+optional candidate, the item limit is checked before the byte limit; if both
+would fail, the omission is `item_limit`. Otherwise a valid bound hit creates
+one `byte_limit` omission. Omission counts cover all remaining deduplicated
+candidates, and omissions are ordered by `(reason, first_candidate_ordinal)` and
+included in `packet_sha256`. No raw source bytes or semantic summary is needed
+to reconstruct the packet.
 
 ## Contracts and failure behavior
 
 Public V3 contracts are frozen, slot-based dataclasses/enums under the
 narrow-waist contract module. The exact public concepts are
-`CodeSourceSnapshot`, `CodeSourceFile`, `CodeSnapshotBuild`, `CodeFileFact`,
-`CodeGraphBuild`, `CodeSymbol`, `NodeRef`, `CodeEdge`, `CodeGraphOmission`,
-`ImpactResult`, `ImpactOmission`, `CodeContextItem`, `CodeContextOmission`,
-and `CodeContextPacket`, with the request fields named in the V3.0/V3.1/V3.2/
+`CodeSourceSnapshot`, `CodeSourceFile`, `CodeSnapshotCreateResult`,
+`CodeSnapshotBuild`, `CodeFileFact`, `CodeGraphBuildRequest`,
+`CodeGraphBuildResult`, `CodeGraphBuild`, `CodeSymbol`, `NodeRef`, `CodeEdge`,
+`CodeGraphOmission`, `ImpactCandidate`, `ImpactResult`, `ImpactOmission`,
+`CodeContextCandidate`, `CodeContextItem`, `CodeContextOmission`, and
+`CodeContextPacket`, plus every request/result named in the V3.0/V3.1/V3.2/
 V3.3 sections above. Collections are immutable tuples; no public `dict` or
 unbounded text field is used.
 
@@ -434,26 +671,33 @@ SHA-256, inserting the lowercase digest, and applying the final byte limit.
 Timestamps are RFC3339 UTC text generated by the storage boundary and are
 excluded from content/build/graph/packet digests. Spans are one-based line,
 zero-based UTF-8 byte-column, end-exclusive integers; invalid or inverted spans
-are rejected. Parser status is exactly `snapshot_only`, `parsed`,
-`UNSUPPORTED_LANGUAGE`, `PARSER_PROFILE_UNSUPPORTED`, or `PARSE_FAILED`.
+are rejected. Persisted `ParserStatus` is exactly `snapshot_only` for V3.0
+files or `parsed` for a V3.1 graph. Parser failures are a separate finite
+`ParserFailure` enum: `UNSUPPORTED_LANGUAGE`, `PARSER_PROFILE_UNSUPPORTED`,
+`PARSER_RUNTIME_MISMATCH`, or `PARSE_FAILED`; failure rows are never persisted.
 
 Failure precedence is explicit and finite: `INVALID_SCOPE`, `INVALID_PATH`,
 `INVALID_SNAPSHOT`, `BOUND_EXCEEDED`, `UNSUPPORTED_LANGUAGE`,
-`PARSER_PROFILE_UNSUPPORTED`, `PARSE_FAILED`, `DIGEST_MISMATCH`,
-`BUILD_NOT_FOUND`, `GRAPH_BUILD_NOT_FOUND`, `GRAPH_CORRUPTION`,
-`CURSOR_SCOPE_MISMATCH`, `CURSOR_ANCHOR_MISMATCH`, `IMPACT_RESULT_MISMATCH`,
-`IMPACT_LIMIT`, and `CONTEXT_LIMIT`. A valid impact/context bound hit is an
-omission-bearing success, not a failure. Each operation returns the first
-applicable failure in this order and never mixes a later code into the same
-result. No exception text, path, source bytes, caller credential, SQL text, or
-unbounded OS error may escape a bounded public error.
+`PARSER_PROFILE_UNSUPPORTED`, `PARSER_RUNTIME_MISMATCH`, `PARSE_FAILED`,
+`DIGEST_MISMATCH`, `BUILD_IDENTITY_MISMATCH`, `BUILD_NOT_FOUND`,
+`GRAPH_BUILD_NOT_FOUND`, `GRAPH_CORRUPTION`, `CURSOR_SCOPE_MISMATCH`,
+`CURSOR_ANCHOR_MISMATCH`, `IMPACT_RESULT_MISMATCH`, `IMPACT_LIMIT`,
+`CONTEXT_LIMIT`, and `MANDATORY_ROOT_LIMIT`. A valid impact/context bound hit
+is an omission-bearing success, not a failure. `MANDATORY_ROOT_LIMIT` is used
+only when the required root prefix cannot fit; it never degrades into an empty
+packet. Each operation returns the first applicable failure in this order and
+never mixes a later code into the same result. No exception text, path, source
+bytes, caller credential, SQL text, or unbounded OS error may escape a bounded
+public error.
 
 ## Security and persistence requirements
 
 - SQLite foreign keys, busy timeout, WAL/DELETE fallback, explicit
   transactions, immutable migrations, and append-only event history remain
   mandatory.
-- Source bytes are validated in memory and are not persisted by V3.0 or V3.1.
+- Source bytes are validated and, for Python files, parsed in memory before the
+  write transaction; they are released before `BEGIN IMMEDIATE` and are not
+  persisted by V3.0 or V3.1.
 - Every write is bound to an existing nonterminal operation task, project,
   exact task workspace-root digest, actor, trace ID, and source/graph build
   digest. No project-only audit or build path exists.
@@ -477,31 +721,39 @@ V3 implementation must cover at least:
    facts, schema 6 contains only AST graph facts, and no V3.1 row/contract is
    reachable after a V3.0-only implementation;
 2. canonical path, UTF-8/BOM/NUL/newline, byte/count, duplicate, digest, task
-   workspace, actor/trace, and exact parser-profile boundaries across CPython
-   3.11.x and unsupported runtime minors;
-3. Python AST definitions/imports/relationships, exact span/qualified-name
-   normalization, unsupported syntax/language, deterministic symbol/edge IDs,
-   file-root endpoint mapping, and repeated-build digest parity;
+   workspace, actor/trace, provenance normalization, snapshot/manifest digest
+   parity, and the exact `cpython-3.11.15` parser-profile boundary, including
+   patch-version mismatch and unsupported runtime minors;
+3. Python AST definitions/imports/relationships, one-symbol method and
+   async-method normalization, exact span/qualified-name normalization,
+   unsupported syntax/language, deterministic symbol/edge/omission ID
+   derivation, target-digest fixtures, file-root endpoint mapping, import
+   endpoint selection, lexical resolution, and repeated-build digest parity;
 4. task-linked `code.snapshot_built`/`code.graph_built` audit linkage,
    nonterminal-task checks, payload/actor/trace parity, event/build corruption,
    and atomic rollback at every insert/precommit point;
 5. schema-4-to-5 and schema-5-to-6 migration atomicity, exact object
    inventories, rollback, immutable migration identities, FK/polymorphic
    endpoint/trigger guards, orphan rows, and readiness digest checks;
-6. reopen/restart, duplicate/repeated snapshot, wrong-task/workspace, changed
-   source, dangling symbol/edge/omission, wrong-build, graph-digest drift,
-   and cross-build `ImpactResult` misuse;
+6. reopen/restart, exact duplicate snapshot idempotence and collision failure,
+   wrong-task/workspace, changed source/provenance, dangling symbol/edge/
+   omission, wrong-build, graph-digest/runtime drift, and cross-build
+   `ImpactResult` misuse;
 7. bounded page/result item and byte limits for every list/get operation,
-   global symbol/edge/omission bounds, parse-before-write timing, and no
-   unbounded work while holding the SQLite write transaction;
-8. keyset pagination scope, durable anchor, stale anchor, and cursor tampering;
+   global symbol/edge/omission bounds, parse-before-write timing, explicit
+   parser-status persistence, and no unbounded work while holding the SQLite
+   write transaction;
+8. every snapshot/file/symbol/edge cursor's exact scope, durable digest
+   anchor, stale anchor, malformed/canonical encoding, and cursor tampering;
 9. impact file/symbol roots, forward/reverse direction, cycles, edge
    allowlists, depth/node/edge request failures, successful omission precedence,
-   exact frontier counts, compound-limit fixtures, and graph-size bounds;
-10. code-context graph/task/digest binding, candidate/item/byte request
-    failures, canonical prefix fitting under adversarial item sizes, exact
-    packet/omission fields and digests, repeated-byte parity, and no-source,
-    no-model, no-latest fallback behavior; and
+   exact `ImpactCandidate` identity/type, one-omission-per-reason ordering,
+   compound-limit precedence, candidate deduplication, and graph-size bounds;
+10. code-context graph/task/digest binding, impact-versus-explicit candidate
+     construction, candidate deduplication, mandatory-root overflow,
+     item/byte collision precedence, canonical prefix fitting under adversarial
+     item sizes, exact packet/omission fields and digests, repeated-byte parity,
+     and no-source, no-model, no-latest fallback behavior; and
 11. negative-capability scans proving no MCP transport, shell/subprocess,
     model, network, embedding, delegation, or dependency was added.
 
