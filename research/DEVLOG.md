@@ -905,7 +905,11 @@ production_impact: none
 next_action: push one linear fix candidate and submit its exact SHA for Web re-review
 ```
 
-## 2026-08-05 V2.3 implementation review and closeout candidate
+## Historical 2026-08-05 V2.3 implementation review and closeout candidate (superseded)
+
+This checkpoint is superseded by the accepted closeout
+`aa78b7104adc117a4e2852aab3509093daa0c07f` and is retained only as review
+history.
 
 - ChatGPT Web accepted exact implementation candidate
   `b4166d30e9190f98c9210266c007f0f0e37e045b` after synchronized ancestry and
@@ -973,7 +977,7 @@ branch: task/v2-closeout-state-sync
 base_commit: aa78b7104adc117a4e2852aab3509093daa0c07f
 scope: documentation-only post-closeout state synchronization
 review_status: pending-chatgpt-review
-implementation_review_status: pending-chatgpt-review
+implementation_review_status: accepted
 closeout_review_status: pending-chatgpt-review
 merge_status: unmerged
 experiment_eligible: false

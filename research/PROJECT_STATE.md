@@ -145,9 +145,9 @@ created. V2.2 documentation-only planning was accepted at
 V2.2-only implementation, and ChatGPT Web accepted it at
 `79c832388e0cc13bf71db0828d980eaf8a529993`. On 2026-08-04 the user explicitly
 authorized V2.3 planning and V2.3-only implementation, subject to the accepted
-dedicated-plan review checkpoint. The dedicated plan and implementation are
-accepted; the documentation-only closeout candidate is under its final exact-
-SHA review.
+dedicated-plan review checkpoint. The dedicated plan, implementation, and
+documentation-only closeout are accepted; the permanent refs now point to
+`aa78b7104adc117a4e2852aab3509093daa0c07f`.
 Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
@@ -239,7 +239,10 @@ Current accepted state is `review_status: accepted`,
 `experiment_eligible: false`, `deployed: false`, and
 `v2_3_authorized: v2.3-only-after-plan-acceptance`.
 
-## Active V2.3 Cross-session Recovery planning
+## Historical V2.3 Cross-session Recovery planning (completed)
+
+This planning narrative is historical; the current accepted state is recorded
+after the review history below.
 
 The user explicitly authorized V2.3 planning and V2.3-only implementation on
 2026-08-04. Desktop Codex created and pushed only the documentation branch

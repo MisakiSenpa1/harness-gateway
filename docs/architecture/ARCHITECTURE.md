@@ -58,7 +58,7 @@ V1.0 has no MCP transport, Coding Tools MCP client, Tool Broker, Context
 Service, Memory Service, Skill Registry, delegation, or second Agent/model
 loop.
 
-## Accepted V2.0, V2.1, and V2.2 runtime boundary
+## Accepted V2.0, V2.1, V2.2, and V2.3 runtime boundary
 
 The V2 durable capability plan is documented in
 `docs/exec-plans/active/v2-capability-layer.md`. ChatGPT has reviewed and
