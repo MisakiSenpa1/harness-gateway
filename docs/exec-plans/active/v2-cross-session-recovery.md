@@ -1,6 +1,6 @@
 # Codex Plan: V2.3 Exact-reference Cross-session Recovery
 
-Status: implementation candidate; implementation review pending
+Status: implementation review fix candidate; re-review pending
 
 Change origin: `codex-bootstrap`
 
@@ -27,7 +27,8 @@ documentation closeout on 2026-08-04
 
 Implementation present: `true`
 
-Implementation review status: `pending-chatgpt-review`
+Implementation review status: `changes-requested`; linear fix candidate pending
+ChatGPT Web re-review
 
 Merge status: `unmerged`
 
@@ -1177,7 +1178,14 @@ from that exact closeout.
 
 The implementation branch `task/v2-cross-session-recovery` was created from
 exact closeout `23653056b053c76496fbff68824c13fdb0d48300`, never a stale local
-ref. It implements only the frozen design and remains unmerged.
+ref. The first implementation candidate was reviewed with no P0 findings and
+six P1 findings plus one P2 coverage finding. The linear fix preserves the
+exact V2.3 boundary, makes schema-4 migration/readiness atomic, strengthens
+recovery object readiness and insert guards, fixes task cursor and snapshot-time
+invariants, imports the event packet constant, and expands deterministic
+recovery tests to 19 focused cases and 251 total offline tests. It descends
+from `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` and awaits a new exact-SHA
+implementation review.
 
 Report exact branch/base/candidate, files/purpose, commands/results, failures/
 skips, untested paths, storage/security/compatibility impact, remaining work,
@@ -1186,7 +1194,7 @@ and:
 ```text
 change_origin: codex-bootstrap
 review_status: pending-chatgpt-review
-implementation_review_status: pending-chatgpt-review
+implementation_review_status: changes-requested
 implementation_scope: v2.3-only
 experiment_eligible: false
 deployed: false

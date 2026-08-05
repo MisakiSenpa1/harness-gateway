@@ -57,7 +57,8 @@ V2.3 plan closeout review status: `accepted` at
 
 V2.3 implementation branch: `task/v2-cross-session-recovery`
 
-V2.3 implementation review status: `pending-chatgpt-review`
+V2.3 implementation review status: `changes-requested`; linear fix candidate
+pending ChatGPT Web re-review
 
 Experiment eligible: `false`
 
@@ -857,8 +858,10 @@ Registry and schema-3 context slice. `main`, `stable`, and `bootstrap/codex`
 carry the accepted closeout history. It remains undeployed and was not frozen
 as an experiment. V2.3 substantive planning is accepted at
 `650c4906fad66efd2bfd9dab457f475a684e31d9`; the documentation closeout is
-accepted at `23653056b053c76496fbff68824c13fdb0d48300`, and the isolated
-implementation candidate is pending ChatGPT Web review.
+accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The first
+implementation candidate received six P1 and one P2 coverage finding; its
+linear fix descends from `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` and is
+pending ChatGPT Web re-review.
 
 ```text
 change_origin: codex-bootstrap
@@ -892,7 +895,7 @@ accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
 closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300
 implementation_authorized: v2.3-only
 implementation_present: true
-implementation_review_status: pending-chatgpt-review
+implementation_review_status: changes-requested
 implementation_scope: v2.3-only
 merge_status: unmerged
 experiment_eligible: false

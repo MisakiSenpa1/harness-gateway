@@ -93,6 +93,38 @@ class RecoveryContractTests(unittest.TestCase):
                 "trace",
             )
 
+    def test_manifest_rejects_a_second_task_reference(self) -> None:
+        task_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        references = (
+            RecoveryReference(0, ContextSourceKind.TASK, task_id, 0, "1" * 64),
+            RecoveryReference(
+                1,
+                ContextSourceKind.TASK,
+                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                0,
+                "2" * 64,
+            ),
+        )
+        kwargs = dict(
+            manifest_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            manifest_schema_version=1,
+            task_id=task_id,
+            task_version=0,
+            workspace_root_sha256="3" * 64,
+            event_count=0,
+            event_watermark=0,
+            packet_schema_version=1,
+            references=references,
+            omissions=(),
+            expected_packet_sha256="4" * 64,
+            created_at="2026-08-05T00:00:00.000000Z",
+            created_event_id="dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            created_event_sequence=1,
+        )
+        digest = recovery_manifest_sha256_from_parts(**kwargs)
+        with self.assertRaises(ValueError):
+            RecoveryManifest(**kwargs, manifest_sha256=digest)
+
 
 if __name__ == "__main__":
     unittest.main()

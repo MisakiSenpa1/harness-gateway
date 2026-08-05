@@ -3643,6 +3643,14 @@ class RecoveryManifest:
         task_ref = self.references[0]
         if task_ref.source_id != self.task_id or task_ref.source_version != self.task_version:
             raise ValidationError("references", "task reference must match manifest task")
+        if any(
+            reference.source_kind is ContextSourceKind.TASK
+            for reference in self.references[1:]
+        ):
+            raise ValidationError(
+                "references",
+                "task reference must appear only at ordinal zero",
+            )
         kind_order = {ContextSourceKind.TASK: 0, ContextSourceKind.EVENT: 1, ContextSourceKind.MEMORY: 2, ContextSourceKind.SKILL: 3}
         kinds = tuple(kind_order[item.source_kind] for item in self.references)
         if kinds != tuple(sorted(kinds)):

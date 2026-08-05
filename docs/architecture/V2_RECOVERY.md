@@ -3,8 +3,9 @@
 V2.3 adds deterministic cross-session recovery for an already-built schema-1,
 schema-2, or schema-3 `ContextPacket`. It is implemented on the candidate
 branch `task/v2-cross-session-recovery` from the accepted documentation
-closeout `23653056b053c76496fbff68824c13fdb0d48300`; implementation review is
-pending and no permanent ref or deployment has changed.
+closeout `23653056b053c76496fbff68824c13fdb0d48300`; the first candidate was
+reviewed with changes requested and the linear fix is pending re-review. No
+permanent ref or deployment has changed.
 
 ## Boundary
 
@@ -56,15 +57,22 @@ reference, omission-anchor, task-snapshot, and packet-digest corruption.
 
 Recovery rows are append-only with restrictive foreign keys, bounded checks,
 six named secondary indexes, and twelve immutable/insert-validation triggers.
+The 0004 DDL, migration record, Memory/Skill readiness prerequisites, and
+recovery schema/history readiness execute in one migration transaction, so a
+failed schema-3-to-4 upgrade leaves schema 3 without recovery objects. Readiness
+also compares the exact persisted recovery object definitions and rejects extra
+recovery-owned objects.
 Only the mutable task item is duplicated. Event, Memory, and Skill content is
 resolved from existing immutable rows; no source content is copied into a
 manifest.
 
 ## Verification
 
-The candidate's local CPython 3.14 run passes the complete deterministic suite
-(`239` tests, one existing Windows directory-link privilege skip),
-`python -m compileall -q src tests`, and `git diff --check`. The focused
-recovery suite covers contracts, shared materializers, capture/reopen/recover,
-stale-packet rejection, explicit manifest selection, and missing-operation-task
-errors. Authoritative Web implementation review remains the next checkpoint.
+The current linear review-fix candidate's local CPython 3.14 run passes the
+complete deterministic suite (`251` tests, one existing Windows directory-link
+privilege skip), `python -m compileall -q src tests`, and `git diff --check`.
+The focused recovery suite has 19 tests covering contract/order rules,
+schema-2/3 roundtrips, 1,001-event boundaries, cursor continuation and scope,
+capture/reopen/recover, stale and skipped-prefix rejection, migration rollback,
+trigger guards, audit/reference corruption, and finite task errors.
+Authoritative Web implementation re-review remains the next checkpoint.

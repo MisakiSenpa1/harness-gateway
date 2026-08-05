@@ -168,6 +168,11 @@ BEGIN
         SELECT 1 FROM recovery_task_snapshots
         WHERE task_id = NEW.task_id AND task_version = NEW.task_version
     ) THEN RAISE(ABORT, 'invalid recovery manifest snapshot') END;
+    SELECT CASE WHEN NEW.created_at < (
+        SELECT first_captured_at
+        FROM recovery_task_snapshots
+        WHERE task_id = NEW.task_id AND task_version = NEW.task_version
+    ) THEN RAISE(ABORT, 'recovery manifest precedes task snapshot') END;
     SELECT CASE WHEN NOT EXISTS (
         SELECT 1 FROM harness_events
         WHERE sequence = NEW.created_event_sequence
@@ -179,6 +184,12 @@ BEGIN
           AND parent_event_id IS NULL
           AND sequence > NEW.event_watermark
     ) THEN RAISE(ABORT, 'invalid recovery audit event') END;
+    SELECT CASE WHEN EXISTS (
+        SELECT 1 FROM harness_events
+        WHERE task_id = NEW.task_id
+          AND sequence > NEW.event_watermark
+          AND sequence < NEW.created_event_sequence
+    ) THEN RAISE(ABORT, 'recovery audit event is not first after horizon') END;
 END;
 
 CREATE TRIGGER recovery_manifest_references_validate_insert
@@ -186,8 +197,73 @@ BEFORE INSERT ON recovery_manifest_references
 BEGIN
     SELECT CASE WHEN NOT EXISTS (
         SELECT 1 FROM recovery_manifests
-        WHERE manifest_id = NEW.manifest_id AND NEW.ordinal < reference_count
+        WHERE manifest_id = NEW.manifest_id
+          AND NEW.ordinal = (
+              SELECT COUNT(*)
+              FROM recovery_manifest_references
+              WHERE manifest_id = NEW.manifest_id
+          )
+          AND NEW.ordinal < reference_count
     ) THEN RAISE(ABORT, 'invalid recovery reference ordinal') END;
+    SELECT CASE WHEN NEW.ordinal = 0 AND (
+        NEW.source_kind != 'task'
+        OR NEW.source_id != (
+            SELECT task_id FROM recovery_manifests WHERE manifest_id = NEW.manifest_id
+        )
+        OR NEW.source_version != (
+            SELECT task_version FROM recovery_manifests WHERE manifest_id = NEW.manifest_id
+        )
+        OR NEW.content_sha256 != (
+            SELECT content_sha256
+            FROM recovery_task_snapshots AS snapshot
+            JOIN recovery_manifests AS manifest
+              ON manifest.task_id = snapshot.task_id
+             AND manifest.task_version = snapshot.task_version
+            WHERE manifest.manifest_id = NEW.manifest_id
+        )
+    ) THEN RAISE(ABORT, 'invalid recovery task reference') END;
+    SELECT CASE WHEN NEW.ordinal > 0 AND NEW.source_kind = 'task'
+        THEN RAISE(ABORT, 'task reference must be ordinal zero') END;
+    SELECT CASE WHEN EXISTS (
+        SELECT 1
+        FROM recovery_manifest_references AS previous
+        WHERE previous.manifest_id = NEW.manifest_id
+          AND previous.ordinal < NEW.ordinal
+          AND CASE previous.source_kind
+              WHEN 'task' THEN 0
+              WHEN 'event' THEN 1
+              WHEN 'memory' THEN 2
+              WHEN 'skill' THEN 3
+          END > CASE NEW.source_kind
+              WHEN 'task' THEN 0
+              WHEN 'event' THEN 1
+              WHEN 'memory' THEN 2
+              WHEN 'skill' THEN 3
+          END
+    ) THEN RAISE(ABORT, 'recovery reference category order differs') END;
+    SELECT CASE WHEN NEW.source_kind = 'event' AND NOT EXISTS (
+        SELECT 1 FROM harness_events
+        WHERE sequence = NEW.source_version
+          AND event_id = NEW.source_id
+          AND task_id = (
+              SELECT task_id FROM recovery_manifests WHERE manifest_id = NEW.manifest_id
+          )
+    ) THEN RAISE(ABORT, 'invalid recovery event reference') END;
+    SELECT CASE WHEN NEW.source_kind = 'memory' AND NOT EXISTS (
+        SELECT 1
+        FROM memory_records AS record
+        JOIN memory_revisions AS revision
+          ON revision.memory_id = record.memory_id
+         AND revision.version = NEW.source_version
+        WHERE record.memory_id = NEW.source_id
+    ) THEN RAISE(ABORT, 'invalid recovery memory reference') END;
+    SELECT CASE WHEN NEW.source_kind = 'skill' AND (
+        NEW.source_version != 1
+        OR NOT EXISTS (
+            SELECT 1 FROM skill_source_observations
+            WHERE observation_id = NEW.source_id
+        )
+    ) THEN RAISE(ABORT, 'invalid recovery skill reference') END;
 END;
 
 CREATE TRIGGER recovery_manifest_omissions_validate_insert
@@ -195,10 +271,75 @@ BEFORE INSERT ON recovery_manifest_omissions
 BEGIN
     SELECT CASE WHEN NOT EXISTS (
         SELECT 1 FROM recovery_manifests
-        WHERE manifest_id = NEW.manifest_id AND NEW.ordinal < omission_count
+        WHERE manifest_id = NEW.manifest_id
+          AND NEW.ordinal = (
+              SELECT COUNT(*)
+              FROM recovery_manifest_omissions
+              WHERE manifest_id = NEW.manifest_id
+          )
+          AND NEW.ordinal < omission_count
     ) THEN RAISE(ABORT, 'invalid recovery omission ordinal') END;
     SELECT CASE WHEN NEW.reason = 'candidate_limit' AND NEW.source_kind != 'event'
         THEN RAISE(ABORT, 'candidate omission must be event scoped') END;
+    SELECT CASE WHEN EXISTS (
+        SELECT 1
+        FROM recovery_manifest_omissions AS previous
+        WHERE previous.manifest_id = NEW.manifest_id
+          AND previous.ordinal < NEW.ordinal
+          AND CASE previous.source_kind
+              WHEN 'event' THEN 0
+              WHEN 'memory' THEN 1
+              WHEN 'skill' THEN 2
+          END > CASE NEW.source_kind
+              WHEN 'event' THEN 0
+              WHEN 'memory' THEN 1
+              WHEN 'skill' THEN 2
+          END
+    ) THEN RAISE(ABORT, 'recovery omission category order differs') END;
+    SELECT CASE WHEN (
+        (SELECT packet_schema_version FROM recovery_manifests WHERE manifest_id = NEW.manifest_id) = 1
+        AND NEW.first_omitted_position IS NOT NULL
+    ) OR (
+        (SELECT packet_schema_version FROM recovery_manifests WHERE manifest_id = NEW.manifest_id) IN (2, 3)
+        AND NEW.first_omitted_position IS NULL
+    ) THEN RAISE(ABORT, 'recovery omission position schema differs') END;
+    SELECT CASE WHEN (
+        (SELECT packet_schema_version FROM recovery_manifests WHERE manifest_id = NEW.manifest_id) IN (2, 3)
+        AND NEW.reason = 'candidate_limit'
+        AND NEW.first_omitted_position != 1000
+    ) OR (
+        (SELECT packet_schema_version FROM recovery_manifests WHERE manifest_id = NEW.manifest_id) IN (2, 3)
+        AND NEW.reason != 'candidate_limit'
+        AND NEW.first_omitted_position != (
+            SELECT COUNT(*)
+            FROM recovery_manifest_references
+            WHERE manifest_id = NEW.manifest_id
+              AND source_kind = NEW.source_kind
+        )
+    ) THEN RAISE(ABORT, 'recovery omission position differs') END;
+    SELECT CASE WHEN NEW.source_kind = 'event' AND NOT EXISTS (
+        SELECT 1 FROM harness_events
+        WHERE sequence = NEW.first_omitted_source_version
+          AND event_id = NEW.first_omitted_source_id
+          AND task_id = (
+              SELECT task_id FROM recovery_manifests WHERE manifest_id = NEW.manifest_id
+          )
+    ) THEN RAISE(ABORT, 'invalid recovery event omission anchor') END;
+    SELECT CASE WHEN NEW.source_kind = 'memory' AND NOT EXISTS (
+        SELECT 1
+        FROM memory_records AS record
+        JOIN memory_revisions AS revision
+          ON revision.memory_id = record.memory_id
+         AND revision.version = NEW.first_omitted_source_version
+        WHERE record.memory_id = NEW.first_omitted_source_id
+    ) THEN RAISE(ABORT, 'invalid recovery memory omission anchor') END;
+    SELECT CASE WHEN NEW.source_kind = 'skill' AND (
+        NEW.first_omitted_source_version != 1
+        OR NOT EXISTS (
+            SELECT 1 FROM skill_source_observations
+            WHERE observation_id = NEW.first_omitted_source_id
+        )
+    ) THEN RAISE(ABORT, 'invalid recovery skill omission anchor') END;
 END;
 
 CREATE TRIGGER recovery_task_snapshots_prevent_update

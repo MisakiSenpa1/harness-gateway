@@ -173,10 +173,13 @@ The V2.3 exact-reference cross-session recovery plan was substantively accepted
 at `650c4906fad66efd2bfd9dab457f475a684e31d9` and its documentation closeout
 was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The implementation
 candidate is being developed on `task/v2-cross-session-recovery` from that
-exact closeout; implementation review is pending. It adds schema 4 through
-`0004_recovery.sql`, immutable task snapshots, explicit UUID-addressed
-manifests, exact ordered references/omissions, bounded task/manifest keyset
-listing, and deterministic capture/recovery for packet schemas 1, 2, and 3.
+exact closeout. Web's first implementation review requested six P1 fixes and
+one test-coverage expansion; the linear fix candidate descends from
+`aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` and is pending re-review. It adds
+schema 4 through `0004_recovery.sql`, immutable task snapshots, explicit
+UUID-addressed manifests, exact ordered references/omissions, bounded
+task/manifest keyset listing, and deterministic capture/recovery for packet
+schemas 1, 2, and 3.
 
 V2.3 remains model-free and does not add MCP transport, a Coding Tools MCP
 client, Tool Broker, deployment, live Skill reads, FTS recovery, automatic

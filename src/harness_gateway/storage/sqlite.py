@@ -16,6 +16,7 @@ from typing import Callable, Iterator
 from uuid import uuid4
 
 from harness_gateway.core.contracts import (
+    CONTEXT_PACKET_SCHEMA_VERSION,
     EVENT_SCHEMA_VERSION,
     MAX_CONTEXT_EVENT_CANDIDATES,
     RECOVERY_MANIFEST_SCHEMA_VERSION,
@@ -160,6 +161,195 @@ _MEMORY_CREATED_EVENT = "memory.created"
 _MEMORY_UPDATED_EVENT = "memory.updated"
 _SKILL_REGISTRY_BUILT_EVENT = "skill.registry_built"
 _RECOVERY_MANIFEST_CREATED_EVENT = "recovery.manifest_created"
+
+_RECOVERY_REQUIRED_TABLE_NAMES = frozenset(
+    {
+        "recovery_task_snapshots",
+        "recovery_manifests",
+        "recovery_manifest_references",
+        "recovery_manifest_omissions",
+    }
+)
+_RECOVERY_REQUIRED_INDEX_NAMES = frozenset(
+    {
+        "idx_tasks_recovery_order",
+        "ux_harness_events_recovery_identity",
+        "idx_recovery_manifests_task_sequence",
+        "idx_recovery_manifests_snapshot",
+        "idx_recovery_manifest_references_source",
+        "idx_recovery_manifest_omissions_anchor",
+    }
+)
+_RECOVERY_REQUIRED_TRIGGER_NAMES = frozenset(
+    {
+        "recovery_task_snapshots_validate_insert",
+        "recovery_task_snapshots_prevent_update",
+        "recovery_task_snapshots_prevent_delete",
+        "recovery_manifests_validate_insert",
+        "recovery_manifests_prevent_update",
+        "recovery_manifests_prevent_delete",
+        "recovery_manifest_references_validate_insert",
+        "recovery_manifest_references_prevent_update",
+        "recovery_manifest_references_prevent_delete",
+        "recovery_manifest_omissions_validate_insert",
+        "recovery_manifest_omissions_prevent_update",
+        "recovery_manifest_omissions_prevent_delete",
+    }
+)
+_RECOVERY_REQUIRED_TABLE_COLUMNS = {
+    "recovery_task_snapshots": (
+        "task_id",
+        "task_version",
+        "canonical_task_json",
+        "content_sha256",
+        "first_captured_at",
+    ),
+    "recovery_manifests": (
+        "manifest_id",
+        "manifest_schema_version",
+        "task_id",
+        "task_version",
+        "workspace_root_sha256",
+        "event_count",
+        "event_watermark",
+        "packet_schema_version",
+        "reference_count",
+        "omission_count",
+        "expected_packet_sha256",
+        "created_at",
+        "created_event_id",
+        "created_event_sequence",
+        "manifest_sha256",
+    ),
+    "recovery_manifest_references": (
+        "manifest_id",
+        "ordinal",
+        "source_kind",
+        "source_id",
+        "source_version",
+        "content_sha256",
+    ),
+    "recovery_manifest_omissions": (
+        "manifest_id",
+        "ordinal",
+        "source_kind",
+        "reason",
+        "omitted_item_count",
+        "first_omitted_source_id",
+        "first_omitted_source_version",
+        "first_omitted_position",
+    ),
+}
+_RECOVERY_REQUIRED_INDEX_COLUMNS = {
+    "idx_tasks_recovery_order": (
+        "workspace_root",
+        "created_at",
+        "task_id",
+    ),
+    "ux_harness_events_recovery_identity": (
+        "sequence",
+        "event_id",
+        "task_id",
+    ),
+    "idx_recovery_manifests_task_sequence": (
+        "task_id",
+        "created_event_sequence",
+        "manifest_id",
+    ),
+    "idx_recovery_manifests_snapshot": (
+        "task_id",
+        "task_version",
+        "manifest_id",
+    ),
+    "idx_recovery_manifest_references_source": (
+        "source_kind",
+        "source_id",
+        "source_version",
+        "manifest_id",
+        "ordinal",
+    ),
+    "idx_recovery_manifest_omissions_anchor": (
+        "source_kind",
+        "first_omitted_source_id",
+        "first_omitted_source_version",
+        "manifest_id",
+        "ordinal",
+    ),
+}
+_RECOVERY_REQUIRED_INDEX_TABLES = {
+    "idx_tasks_recovery_order": "tasks",
+    "ux_harness_events_recovery_identity": "harness_events",
+    "idx_recovery_manifests_task_sequence": "recovery_manifests",
+    "idx_recovery_manifests_snapshot": "recovery_manifests",
+    "idx_recovery_manifest_references_source": "recovery_manifest_references",
+    "idx_recovery_manifest_omissions_anchor": "recovery_manifest_omissions",
+}
+_RECOVERY_UNIQUE_INDEX_NAMES = frozenset(
+    {"ux_harness_events_recovery_identity"}
+)
+_RECOVERY_PARTIAL_INDEX_NAMES = frozenset({"idx_tasks_recovery_order"})
+_RECOVERY_REQUIRED_TRIGGER_TABLES = {
+    "recovery_task_snapshots_validate_insert": "recovery_task_snapshots",
+    "recovery_task_snapshots_prevent_update": "recovery_task_snapshots",
+    "recovery_task_snapshots_prevent_delete": "recovery_task_snapshots",
+    "recovery_manifests_validate_insert": "recovery_manifests",
+    "recovery_manifests_prevent_update": "recovery_manifests",
+    "recovery_manifests_prevent_delete": "recovery_manifests",
+    "recovery_manifest_references_validate_insert": "recovery_manifest_references",
+    "recovery_manifest_references_prevent_update": "recovery_manifest_references",
+    "recovery_manifest_references_prevent_delete": "recovery_manifest_references",
+    "recovery_manifest_omissions_validate_insert": "recovery_manifest_omissions",
+    "recovery_manifest_omissions_prevent_update": "recovery_manifest_omissions",
+    "recovery_manifest_omissions_prevent_delete": "recovery_manifest_omissions",
+}
+_RECOVERY_REQUIRED_FOREIGN_KEYS = {
+    "recovery_task_snapshots": frozenset(
+        {
+            ("tasks", (("task_id", "task_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+    "recovery_manifests": frozenset(
+        {
+            ("tasks", (("task_id", "task_id"),), "RESTRICT", "RESTRICT"),
+            (
+                "recovery_task_snapshots",
+                (("task_id", "task_id"), ("task_version", "task_version")),
+                "RESTRICT",
+                "RESTRICT",
+            ),
+            (
+                "harness_events",
+                (
+                    ("created_event_sequence", "sequence"),
+                    ("created_event_id", "event_id"),
+                    ("task_id", "task_id"),
+                ),
+                "RESTRICT",
+                "RESTRICT",
+            ),
+        }
+    ),
+    "recovery_manifest_references": frozenset(
+        {
+            (
+                "recovery_manifests",
+                (("manifest_id", "manifest_id"),),
+                "RESTRICT",
+                "RESTRICT",
+            ),
+        }
+    ),
+    "recovery_manifest_omissions": frozenset(
+        {
+            (
+                "recovery_manifests",
+                (("manifest_id", "manifest_id"),),
+                "RESTRICT",
+                "RESTRICT",
+            ),
+        }
+    ),
+}
 
 _MEMORY_REQUIRED_TABLE_COLUMNS = {
     "memory_records": (
@@ -731,6 +921,31 @@ def _skill_schema_definitions(script: str) -> dict[str, str]:
     return definitions
 
 
+def _recovery_schema_definitions(script: str) -> dict[str, str]:
+    """Extract the exact schema-4 recovery object definitions from 0004."""
+
+    required_names = (
+        _RECOVERY_REQUIRED_TABLE_NAMES
+        | _RECOVERY_REQUIRED_INDEX_NAMES
+        | _RECOVERY_REQUIRED_TRIGGER_NAMES
+    )
+    definitions: dict[str, str] = {}
+    for statement in _sql_statements(script):
+        canonical = _canonical_schema_sql(statement)
+        match = _CREATE_SCHEMA_OBJECT_PATTERN.match(canonical)
+        if match is None:
+            continue
+        name = match.group("name").lower()
+        if name not in required_names:
+            continue
+        if name in definitions:
+            raise MigrationError(f"recovery migration defines {name} more than once")
+        definitions[name] = canonical
+    if frozenset(definitions) != required_names:
+        raise MigrationError("recovery migration does not define the exact schema objects")
+    return definitions
+
+
 def _canonical_skill_json(value: object) -> str:
     return json.dumps(
         value,
@@ -904,6 +1119,20 @@ class SQLiteStorage:
                 if skill_migration is not None
                 else None
             )
+            recovery_migration = next(
+                (
+                    migration
+                    for migration in migrations
+                    if migration.version == _RECOVERY_MIGRATION_VERSION
+                    and migration.name == _RECOVERY_MIGRATION_NAME
+                ),
+                None,
+            )
+            recovery_schema_definitions = (
+                _recovery_schema_definitions(recovery_migration.sql)
+                if recovery_migration is not None
+                else None
+            )
             if memory_migration is not None:
                 self._probe_memory_fts5()
             memory_migration_applied, skill_migration_applied = (
@@ -911,6 +1140,7 @@ class SQLiteStorage:
                     migrations,
                     memory_schema_definitions,
                     skill_schema_definitions,
+                    recovery_schema_definitions,
                 )
             )
             if memory_schema_definitions is not None:
@@ -929,9 +1159,12 @@ class SQLiteStorage:
                             skill_schema_definitions,
                         )
                 self._skill_repository_ready = True
-            if any(migration.version == 4 for migration in migrations):
+            if recovery_schema_definitions is not None:
                 with self._read_transaction() as transaction:
-                    self._verify_recovery_schema_readiness(transaction)
+                    self._verify_recovery_schema_readiness(
+                        transaction,
+                        recovery_schema_definitions,
+                    )
                     self._verify_recovery_history_readiness(transaction)
         except (MigrationError, MemoryServiceError, StorageError, ValidationError):
             self.close()
@@ -5943,57 +6176,149 @@ class SQLiteStorage:
                 MemorySearchStateFailure.FTS_CORRUPT
             )
 
-    def _verify_recovery_schema_readiness(self, connection: sqlite3.Connection) -> None:
-        """Verify the additive schema-4 object inventory before serving reads."""
+    def _verify_recovery_schema_readiness(
+        self,
+        connection: sqlite3.Connection,
+        expected_definitions: dict[str, str],
+    ) -> None:
+        """Verify the exact additive schema-4 object inventory."""
 
-        tables = {
-            str(row["name"])
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
+        required_names = (
+            _RECOVERY_REQUIRED_TABLE_NAMES
+            | _RECOVERY_REQUIRED_INDEX_NAMES
+            | _RECOVERY_REQUIRED_TRIGGER_NAMES
+        )
+        if frozenset(expected_definitions) != required_names:
+            raise MigrationError("recovery schema definition set is invalid")
+        placeholders = ",".join("?" for _ in required_names)
+        try:
+            rows = connection.execute(
+                f"""
+                SELECT name, type, tbl_name, sql
+                FROM sqlite_schema
+                WHERE name IN ({placeholders})
+                """,
+                tuple(sorted(required_names)),
             ).fetchall()
-        }
-        expected_tables = {
-            "recovery_task_snapshots",
-            "recovery_manifests",
-            "recovery_manifest_references",
-            "recovery_manifest_omissions",
-        }
-        if not expected_tables.issubset(tables):
-            raise MigrationError("recovery migration tables are incomplete")
-        index_rows = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'index'"
-        ).fetchall()
-        indexes = {str(row["name"]) for row in index_rows}
-        expected_indexes = {
-            "idx_tasks_recovery_order",
-            "ux_harness_events_recovery_identity",
-            "idx_recovery_manifests_task_sequence",
-            "idx_recovery_manifests_snapshot",
-            "idx_recovery_manifest_references_source",
-            "idx_recovery_manifest_omissions_anchor",
-        }
-        if not expected_indexes.issubset(indexes):
-            raise MigrationError("recovery migration indexes are incomplete")
-        trigger_rows = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
-        ).fetchall()
-        triggers = {str(row["name"]) for row in trigger_rows}
-        expected_triggers = {
-            "recovery_task_snapshots_validate_insert",
-            "recovery_task_snapshots_prevent_update",
-            "recovery_task_snapshots_prevent_delete",
-            "recovery_manifests_validate_insert",
-            "recovery_manifests_prevent_update",
-            "recovery_manifests_prevent_delete",
-            "recovery_manifest_references_validate_insert",
-            "recovery_manifest_references_prevent_update",
-            "recovery_manifest_references_prevent_delete",
-            "recovery_manifest_omissions_validate_insert",
-            "recovery_manifest_omissions_prevent_update",
-            "recovery_manifest_omissions_prevent_delete",
-        }
-        if not expected_triggers.issubset(triggers):
-            raise MigrationError("recovery migration triggers are incomplete")
+        except sqlite3.Error as exc:
+            raise MigrationError("recovery schema object query failed") from exc
+        objects: dict[str, sqlite3.Row] = {}
+        for row in rows:
+            name = row["name"]
+            if not isinstance(name, str) or name in objects:
+                raise MigrationError("recovery schema object set is invalid")
+            objects[name] = row
+        if frozenset(objects) != required_names:
+            raise MigrationError("recovery schema object set is incomplete")
+        for name, row in objects.items():
+            definition = row["sql"]
+            if (
+                not isinstance(definition, str)
+                or _canonical_schema_sql(definition) != expected_definitions[name]
+            ):
+                raise MigrationError("recovery schema object differs")
+
+        recovery_tables = tuple(sorted(_RECOVERY_REQUIRED_TABLE_NAMES))
+        table_placeholders = ",".join("?" for _ in recovery_tables)
+        try:
+            owned_rows = connection.execute(
+                f"""
+                SELECT name, type, tbl_name, sql
+                FROM sqlite_schema
+                WHERE (type = 'table' AND name GLOB 'recovery_*')
+                   OR (type IN ('index', 'trigger')
+                       AND tbl_name IN ({table_placeholders}))
+                """,
+                recovery_tables,
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise MigrationError("recovery owned-object query failed") from exc
+        for row in owned_rows:
+            name = row["name"]
+            object_type = row["type"]
+            if not isinstance(name, str):
+                raise MigrationError("recovery owned-object name is invalid")
+            if object_type == "index" and name.startswith("sqlite_autoindex_"):
+                continue
+            if name not in required_names:
+                raise MigrationError("recovery schema has an unexpected object")
+
+        try:
+            for table_name, expected_columns in _RECOVERY_REQUIRED_TABLE_COLUMNS.items():
+                row = objects[table_name]
+                if row["type"] != "table" or row["tbl_name"] != table_name:
+                    raise MigrationError("recovery table definition is invalid")
+                column_rows = connection.execute(
+                    f'PRAGMA table_info("{table_name}")'
+                ).fetchall()
+                columns = tuple(column_row["name"] for column_row in column_rows)
+                if columns != expected_columns:
+                    raise MigrationError("recovery table columns differ")
+
+            for index_name, expected_columns in _RECOVERY_REQUIRED_INDEX_COLUMNS.items():
+                table_name = _RECOVERY_REQUIRED_INDEX_TABLES[index_name]
+                index_rows = connection.execute(
+                    f'PRAGMA index_list("{table_name}")'
+                ).fetchall()
+                matches = [row for row in index_rows if row["name"] == index_name]
+                if len(matches) != 1:
+                    raise MigrationError("recovery index is missing or duplicated")
+                index_row = matches[0]
+                if bool(index_row["unique"]) != (
+                    index_name in _RECOVERY_UNIQUE_INDEX_NAMES
+                ) or bool(index_row["partial"]) != (
+                    index_name in _RECOVERY_PARTIAL_INDEX_NAMES
+                ):
+                    raise MigrationError("recovery index flags differ")
+                info_rows = connection.execute(
+                    f'PRAGMA index_info("{index_name}")'
+                ).fetchall()
+                columns = tuple(
+                    row["name"]
+                    for row in sorted(info_rows, key=lambda item: int(item["seqno"]))
+                )
+                if columns != expected_columns:
+                    raise MigrationError("recovery index columns differ")
+
+            for trigger_name, table_name in _RECOVERY_REQUIRED_TRIGGER_TABLES.items():
+                row = objects[trigger_name]
+                if row["type"] != "trigger" or row["tbl_name"] != table_name:
+                    raise MigrationError("recovery trigger table differs")
+
+            for table_name, expected_keys in _RECOVERY_REQUIRED_FOREIGN_KEYS.items():
+                fk_rows = connection.execute(
+                    f'PRAGMA foreign_key_list("{table_name}")'
+                ).fetchall()
+                grouped: dict[int, list[sqlite3.Row]] = {}
+                for row in fk_rows:
+                    grouped.setdefault(int(row["id"]), []).append(row)
+                actual_keys = set()
+                for rows_for_key in grouped.values():
+                    ordered_rows = sorted(
+                        rows_for_key,
+                        key=lambda item: int(item["seq"]),
+                    )
+                    actual_keys.add(
+                        (
+                            str(ordered_rows[0]["table"]),
+                            tuple(
+                                (
+                                    str(item["from"]),
+                                    str(item["to"]),
+                                )
+                                for item in ordered_rows
+                            ),
+                            str(ordered_rows[0]["on_update"]).upper(),
+                            str(ordered_rows[0]["on_delete"]).upper(),
+                        )
+                    )
+                if frozenset(actual_keys) != expected_keys:
+                    raise MigrationError("recovery foreign-key definitions differ")
+        except MigrationError:
+            raise
+        except (KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+            raise MigrationError("recovery schema detail verification failed") from exc
+
         try:
             foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
         except sqlite3.Error as exc:
@@ -6106,6 +6431,7 @@ class SQLiteStorage:
         migrations: list[_Migration],
         memory_schema_definitions: dict[str, str] | None,
         skill_schema_definitions: dict[str, str] | None,
+        recovery_schema_definitions: dict[str, str] | None,
     ) -> tuple[bool, bool]:
         discovered = {migration.version: migration for migration in migrations}
         memory_migration_applied = False
@@ -6142,6 +6468,25 @@ class SQLiteStorage:
                             "checksum differs from the applied record",
                         )
                     applied_versions.add(version)
+
+                if (
+                    _MEMORY_MIGRATION_VERSION in applied_versions
+                    and memory_schema_definitions is not None
+                ):
+                    self._verify_memory_search_readiness(
+                        transaction,
+                        memory_schema_definitions,
+                    )
+                    memory_migration_applied = True
+                if (
+                    _SKILL_MIGRATION_VERSION in applied_versions
+                    and skill_schema_definitions is not None
+                ):
+                    self._verify_skill_repository_readiness(
+                        transaction,
+                        skill_schema_definitions,
+                    )
+                    skill_migration_applied = True
 
                 if (
                     _SKILL_MIGRATION_VERSION in discovered
@@ -6206,6 +6551,22 @@ class SQLiteStorage:
                             skill_schema_definitions,
                         )
                         skill_migration_applied = True
+                if (
+                    _RECOVERY_MIGRATION_VERSION in discovered
+                    and recovery_schema_definitions is not None
+                    and _RECOVERY_MIGRATION_VERSION
+                    in {
+                        int(row["version"])
+                        for row in transaction.execute(
+                            "SELECT version FROM schema_migrations"
+                        ).fetchall()
+                    }
+                ):
+                    self._verify_recovery_schema_readiness(
+                        transaction,
+                        recovery_schema_definitions,
+                    )
+                    self._verify_recovery_history_readiness(transaction)
         except MigrationError:
             raise
         except sqlite3.Error as exc:
@@ -7206,6 +7567,7 @@ class SQLiteStorage:
                 elif (
                     snapshot_row["canonical_task_json"] != current_task_item.content
                     or snapshot_row["content_sha256"] != current_task_item.provenance.content_sha256
+                    or created_at < str(snapshot_row["first_captured_at"])
                 ):
                     raise RecoveryError(RecoveryFailureCode.SNAPSHOT_DRIFT, "task snapshot differs")
                 audit_payload = canonicalize_event_payload(
@@ -7379,14 +7741,15 @@ class SQLiteStorage:
                 ).fetchall()
                 found: list[RecoverableTaskSummary] = []
                 last_examined: sqlite3.Row | None = None
+                last_returned: sqlite3.Row | None = None
                 extra_found = False
                 for candidate in candidates:
-                    last_examined = candidate
                     has_manifest = transaction.execute(
                         "SELECT 1 FROM recovery_manifests WHERE task_id = ? LIMIT 1",
                         (candidate["task_id"],),
                     ).fetchone()
                     if has_manifest is None:
+                        last_examined = candidate
                         continue
                     task = self._task_from_row(candidate)
                     summary = RecoverableTaskSummary(
@@ -7398,12 +7761,21 @@ class SQLiteStorage:
                     )
                     if len(found) < request.result_limit:
                         found.append(summary)
+                        last_returned = candidate
+                        last_examined = candidate
                     else:
                         extra_found = True
                         break
                 next_cursor = None
-                if last_examined is not None and (extra_found or len(candidates) == MAX_RECOVERY_TASK_CANDIDATES):
-                    next_cursor = RecoveryTaskCursor(root_digest, str(last_examined["created_at"]), str(last_examined["task_id"]))
+                cursor_row = last_returned if extra_found else last_examined
+                if cursor_row is not None and (
+                    extra_found or len(candidates) == MAX_RECOVERY_TASK_CANDIDATES
+                ):
+                    next_cursor = RecoveryTaskCursor(
+                        root_digest,
+                        str(cursor_row["created_at"]),
+                        str(cursor_row["task_id"]),
+                    )
                 return RecoverableTaskListResult(tuple(found), next_cursor)
         except RecoveryError:
             raise

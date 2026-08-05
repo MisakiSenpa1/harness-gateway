@@ -821,3 +821,48 @@ security_impact: exact-source and bounded fail-closed validation
 dependency_impact: none
 production_impact: none
 ```
+
+## 2026-08-05 V2.3 implementation review fixes
+
+- ChatGPT Web reviewed the exact candidate
+  `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` with synchronized ancestry and no
+  P0 findings. It returned six P1 findings: schema-4 migration atomicity,
+  incomplete recovery trigger invariants, repeated task references, a task
+  cursor that skipped the first unreturned manifest, missing snapshot capture
+  timestamp monotonicity, and an uncaught event-omission `NameError`. It also
+  returned P2-01 for insufficient recovery regression coverage.
+- The linear fix candidate keeps the exact V2.3-only boundary. It performs
+  Memory/Skill prerequisites and schema/history readiness inside the migration
+  transaction, compares exact recovery object definitions and rejects extra
+  recovery-owned objects, enforces task-first/category/kind/version and
+  omission schema/position guards, rejects later task references, advances a
+  task cursor from the last returned item when a page overflows, enforces
+  `created_at >= first_captured_at` on snapshot reuse, and imports the schema-1
+  packet constant used by event omission validation.
+- Deterministic recovery coverage now includes 19 focused tests: schema-2/3
+  byte-preserving roundtrips, 1,001-event omission boundaries, skipped-prefix
+  rejection, cursor continuation and cross-task misuse, schema-3-to-4 rollback,
+  extra-object rollback, trigger guards, audit/reference corruption, snapshot
+  timestamp drift, repeated recovery, and finite task errors. The complete
+  offline suite passes 251 tests with one existing Windows directory-link
+  privilege skip; compileall and diff checks pass.
+
+```text
+change_origin: codex-bootstrap
+branch: task/v2-cross-session-recovery
+base_commit: aa7f65ed9f70adcee1ce9fe67283b8f6721e2829
+plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
+implementation_authorized: v2.3-only
+implementation_present: true
+implementation_review_status: changes-requested
+implementation_scope: v2.3-only
+merge_status: unmerged
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-4 recovery only
+storage_impact: atomic schema-4 migration/readiness and exact recovery guards
+security_impact: bounded, exact-source, fail-closed recovery validation
+dependency_impact: none
+production_impact: none
+next_action: push one linear fix candidate and submit its exact SHA for Web re-review
+```
