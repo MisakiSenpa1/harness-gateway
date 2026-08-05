@@ -62,9 +62,11 @@ V2.3 implementation review status: `accepted`
 V2.3 accepted implementation commit:
 `b4166d30e9190f98c9210266c007f0f0e37e045b`
 
-V2.3 closeout review status: `pending-chatgpt-review`
+V2.3 documentation closeout: `aa78b7104adc117a4e2852aab3509093daa0c07f`
 
-V2.3 merge status: `accepted-closeout` (pending the exact closeout review)
+V2.3 closeout review status: `accepted`
+
+V2.3 merge status: `merged`
 
 Experiment eligible: `false`
 
@@ -103,8 +105,9 @@ The user subsequently authorized planning and V2.3-only implementation. The
 dedicated V2.3 plan was accepted at
 `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation closeout is
 accepted at `23653056b053c76496fbff68824c13fdb0d48300`; the accepted runtime
-implementation is present on the dedicated task branch and only its
-documentation-only closeout remains under final Web review.
+implementation is present on the dedicated task branch, and its
+documentation-only closeout was accepted and fast-forwarded to the permanent
+refs at `aa78b7104adc117a4e2852aab3509093daa0c07f`.
 
 ## Required reading
 
@@ -143,8 +146,9 @@ and on 2026-08-04 authorized planning and V2.3-only implementation. The user-
 authorization condition for V2.3 is satisfied. ChatGPT Web accepted the
 dedicated V2.3 substantive plan at
 `650c4906fad66efd2bfd9dab457f475a684e31d9` and the implementation at
-`b4166d30e9190f98c9210266c007f0f0e37e045b`; only the documentation-only
-closeout review remains before permanent-ref fast-forward.
+`b4166d30e9190f98c9210266c007f0f0e37e045b`; the documentation-only closeout
+`aa78b7104adc117a4e2852aab3509093daa0c07f` is accepted and is now present on
+the permanent refs.
 
 ## Slice and branch discipline
 
@@ -160,10 +164,10 @@ The historical V2.0 branch record and future planning labels are:
 The V2.3 planning branch is documentation-only and its substantive plan is
 accepted at `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation
 closeout was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The
-implementation branch now contains the accepted implementation and the
-documentation-only closeout candidate. The deleted V2.0/V2.1 names are
-historical; permanent refs remain on the prior closeout until this exact
-closeout candidate is accepted and fast-forwarded.
+implementation branch now contains the accepted implementation and final
+closeout history; `main`, `stable`, and `bootstrap/codex` point to
+`aa78b7104adc117a4e2852aab3509093daa0c07f`. The deleted V2.0/V2.1 names are
+historical.
 During implementation, Desktop Codex works only in the authorized task branch
 and its worktree. It never changes worktree topology, merges, or force-pushes.
 A permanent-ref fast-forward is a separate atomic closeout action that requires
@@ -789,9 +793,9 @@ V2 excludes:
     discovery, corruption matrix, two digest layers, transaction bounds, and
     no-fallback behavior. Explicit manifest identity is mandatory; there is no
     default among multiple values. The exact documentation-only closeout
-    candidate is under final Web review; permanent refs remain on the prior
-    closeout until acceptance and atomic fast-forward. Experiment eligibility
-    and production deployment remain separate decisions.
+    closeout `aa78b7104adc117a4e2852aab3509093daa0c07f` was accepted and the
+    permanent refs were atomically fast-forwarded. Experiment eligibility and
+    production deployment remain separate decisions.
 
 ## Historical planning-task verification and handoff
 
@@ -844,8 +848,8 @@ separately authorized. On 2026-08-04 the user authorized V2.3 planning and
 V2.3-only implementation. ChatGPT Web accepted the substantive V2.3 plan at
 `650c4906fad66efd2bfd9dab457f475a684e31d9` and the documentation-only
 closeout at `23653056b053c76496fbff68824c13fdb0d48300`. The implementation is
-accepted on `task/v2-cross-session-recovery`; its documentation-only closeout
-candidate is under final Web review.
+accepted on `task/v2-cross-session-recovery`; at that historical checkpoint,
+its documentation-only closeout candidate was under final Web review.
 
 ```text
 change_origin: codex-bootstrap
@@ -898,22 +902,23 @@ The user-authorized V2.3-only implementation is accepted on
 `task/v2-cross-session-recovery`, created from exact closeout
 `23653056b053c76496fbff68824c13fdb0d48300`. The accepted implementation adds
 only exact-reference cross-session recovery and additive schema 4 storage; the
-documentation-only closeout candidate does not alter permanent refs or any
-experiment ref. It remains undeployed and does not add MCP transport, a model
-loop, delegation, live Skill reads, FTS, or automatic continuation.
+documentation-only closeout `aa78b7104adc117a4e2852aab3509093daa0c07f` is now
+on the permanent refs and does not alter any experiment ref. It remains
+undeployed and does not add MCP transport, a model loop, delegation, live Skill
+reads, FTS, or automatic continuation.
 
 ```text
 change_origin: codex-bootstrap
 plan_review_status: accepted
 accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
-closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300
+closeout_sha: aa78b7104adc117a4e2852aab3509093daa0c07f
 implementation_authorized: v2.3-only
 implementation_present: true
 implementation_review_status: accepted
 accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b
-closeout_review_status: pending-chatgpt-review
+closeout_review_status: accepted
 implementation_scope: v2.3-only
-merge_status: accepted-closeout
+merge_status: merged
 experiment_eligible: false
 deployed: false
 runtime_impact: additive schema-4 recovery only

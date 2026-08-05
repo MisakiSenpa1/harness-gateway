@@ -1,6 +1,6 @@
 # Codex Plan: V2.3 Exact-reference Cross-session Recovery
 
-Status: implementation accepted; closeout review pending
+Status: implementation and closeout accepted; permanent refs merged
 
 Change origin: `codex-bootstrap`
 
@@ -32,9 +32,14 @@ Implementation review status: `accepted`
 
 Accepted implementation commit: `b4166d30e9190f98c9210266c007f0f0e37e045b`
 
-Closeout review status: `pending-chatgpt-review`
+Closeout review status: `accepted`
 
-Merge status: `accepted-closeout` (pending the exact closeout review)
+Merge status: `merged`
+
+Documentation-only closeout: `aa78b7104adc117a4e2852aab3509093daa0c07f`
+
+Permanent refs: `main`, `stable`, and `bootstrap/codex` all point to the
+documentation-only closeout above.
 
 Implementation scope: `v2.3-only`
 
@@ -1198,6 +1203,9 @@ The accepted closeout records exact branch/base/candidate, files/purpose,
 commands/results, failures/skips, untested paths, storage/security/
 compatibility impact, remaining work, and:
 
+The following handoff metadata is a superseded historical checkpoint; the
+current accepted state is recorded at the top of this plan.
+
 ```text
 change_origin: codex-bootstrap
 review_status: pending-chatgpt-review
@@ -1208,7 +1216,7 @@ deployed: false
 ```
 
 After exact documentation closeout acceptance, `main`, `stable`, and
-`bootstrap/codex` will be atomically fast-forwarded to this accepted closeout
-target. The review branch remains because the central repository prohibits
-branch deletion. No experiment reference, deployment, MCP transport, V3, or
-V4 work follows from this closeout.
+`bootstrap/codex` were atomically fast-forwarded to
+`aa78b7104adc117a4e2852aab3509093daa0c07f`. The review branch remains because
+the central repository prohibits branch deletion. No experiment reference,
+deployment, MCP transport, V3, or V4 work follows from this closeout.

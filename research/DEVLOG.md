@@ -947,3 +947,35 @@ dependency_impact: none
 production_impact: none
 next_action: await exact closeout review, then atomically fast-forward only main, stable, and bootstrap/codex
 ```
+
+## 2026-08-05 V2.3 post-closeout state synchronization candidate
+
+- ChatGPT Web accepted the exact documentation-only V2.3 closeout at
+  `aa78b7104adc117a4e2852aab3509093daa0c07f` with no P0, P1, or P2 findings.
+- The supported bare-repository compare-and-swap update-ref path atomically
+  fast-forwarded `main`, `stable`, and `bootstrap/codex` from
+  `6b2c0e97e2acb1352542551ebfde02a1fdaa5ab3` to that closeout SHA. The normal
+  receive-pack attempt was rejected only because `bootstrap/codex` was checked
+  out; no repository or system configuration was changed.
+- Remote verification reports all three permanent refs at
+  `aa78b7104adc117a4e2852aab3509093daa0c07f`; experiment refs and deployment
+  state are unchanged.
+- A documentation-only synchronization candidate was created from exact
+  `bootstrap/codex` at that SHA on `task/v2-closeout-state-sync`. It updates
+  current-state wording in the project instructions, README, project state,
+  architecture records, and active execution plans while preserving historical
+  review checkpoints. No runtime, test, migration, dependency, MCP, system,
+  deployment, experiment, V3, or V4 change is included.
+
+```text
+change_origin: codex-bootstrap
+branch: task/v2-closeout-state-sync
+base_commit: aa78b7104adc117a4e2852aab3509093daa0c07f
+scope: documentation-only post-closeout state synchronization
+review_status: pending-chatgpt-review
+implementation_review_status: pending-chatgpt-review
+closeout_review_status: pending-chatgpt-review
+merge_status: unmerged
+experiment_eligible: false
+deployed: false
+```

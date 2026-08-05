@@ -1,6 +1,6 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-04
+Last updated: 2026-08-05
 
 ## Mission
 
@@ -300,20 +300,21 @@ ChatGPT Web then accepted exact candidate
 confirmed the four-document planning allowlist, zero runtime/test/migration
 diff, trusted-mode Linux `232/232`, compile validation, migration identities,
 and fsck integrity. The substantive plan and documentation-only closeout are
-accepted; the implementation candidate is isolated on
-`task/v2-cross-session-recovery` from the exact closeout SHA and is pending
-implementation review.
+accepted; the accepted implementation is retained on
+`task/v2-cross-session-recovery`, and its documentation closeout is now present
+on the three permanent refs at `aa78b7104adc117a4e2852aab3509093daa0c07f`.
 
-Current V2.3 planning state is `plan_review_status: accepted`,
+Current V2.3 state is `plan_review_status: accepted`,
 `accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9`,
-`closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300`,
+`plan_closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300`,
 `implementation_authorized: v2.3-only`,
 `implementation_present: true`,
 `implementation_review_status: accepted`,
 `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
+`closeout_sha: aa78b7104adc117a4e2852aab3509093daa0c07f`,
 `implementation_scope: v2.3-only`,
-`closeout_review_status: pending-chatgpt-review`,
-`merge_status: accepted-closeout`,
+`closeout_review_status: accepted`,
+`merge_status: merged`,
 `experiment_eligible: false`, and `deployed: false`.
 
 ## Accepted V2.3 implementation
@@ -331,6 +332,7 @@ migration/readiness, exact recovery-object readiness, stronger insert guards,
 monotonic snapshot reuse, workspace/watermark parity, orphan detection, and a
 23-case focused recovery matrix. ChatGPT Web accepted the final candidate
 `b4166d30e9190f98c9210266c007f0f0e37e045b` with no P0/P1/P2 findings. The
-documentation-only closeout is under final Web review; permanent refs remain on
-the prior closeout until acceptance and atomic fast-forward. No experiment,
-deployment, MCP/system, V3, or V4 change occurred.
+documentation-only closeout was accepted at
+`aa78b7104adc117a4e2852aab3509093daa0c07f`; `main`, `stable`, and
+`bootstrap/codex` were then atomically fast-forwarded to that SHA. No
+experiment, deployment, MCP/system, V3, or V4 change occurred.
