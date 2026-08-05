@@ -1002,10 +1002,11 @@ deployed: false
   `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` and is preparing only the
   documentation candidate `docs/exec-plans/active/v3-capability-layer.md`.
 - The plan freezes four independently reviewable slices: V3.0 explicit bounded
-  source snapshots and a standard-library Python AST index; V3.1 deterministic
-  symbols and syntactic relationships; V3.2 exact-build bounded impact BFS;
-  and V3.3 mechanical code-context fitting. No V3 runtime, schema-5
-  migration, tests, dependency, MCP/system change, model loop, delegation,
+  source snapshots and immutable file/build facts; V3.1 one exact CPython 3.11
+  standard-library AST profile with deterministic symbols and syntactic graph;
+  V3.2 exact-build bounded impact BFS; and V3.3 mechanical code-context
+  fitting. V3.0 and V3.1 use separate additive schema-5/schema-6 gates. No V3
+  runtime, tests, dependency, MCP/system change, model loop, delegation,
   deployment, or experiment reference is included.
 - The plan explicitly keeps ChatGPT Web / Mobile as the sole primary reasoning
   agent, Coding Tools MCP as the only coding execution backend, and all source
@@ -1031,4 +1032,41 @@ dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
 next_action: run baseline checks, commit once, push only the task branch, and submit the exact SHA for Web plan review
+```
+
+## 2026-08-05 V3 plan review correction (linear documentation candidate)
+
+- ChatGPT Web reviewed exact candidate
+  `f1d6dbee813a8b338ce9ae4e232a262130e82d8d` against required base
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` and returned `changes_requested`
+  with P0=0, seven P1 boundary findings, and two P2 coverage findings.
+- The correction keeps the task documentation-only and closes the findings by
+  separating V3.0 schema-5 snapshot/file facts from V3.1 schema-6 AST/graph
+  facts; requiring task-linked nonterminal audit events; freezing one exact
+  CPython 3.11 AST profile and span normalization; specifying exact contracts,
+  columns, triggers, digests, graph nodes/endpoints/omissions, global/result
+  bounds, parse-before-write order, and prefix-only context fitting.
+- The Web review environment reported seven dangling blobs as repository
+  metadata; the local Desktop Codex `git fsck --full` reports four dangling
+  blobs. Both runs exit successfully and neither indicates candidate
+  corruption; the next handoff records both environment observations.
+
+```text
+change_origin: codex-bootstrap
+required_base: f1d6dbee813a8b338ce9ae4e232a262130e82d8d
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; schema-5 snapshot and schema-6 graph gates
+security_impact: planning-only; explicit task-bound snapshots and no live reads
+dependency_impact: none
+migration_impact: planning-only; no migration files added
+production_impact: none
+next_action: rerun baseline verification, commit one linear documentation correction, push only task/v3-capability-plan, and resubmit the exact SHA
 ```
