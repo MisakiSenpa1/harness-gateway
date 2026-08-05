@@ -364,10 +364,12 @@ change_origin: codex-bootstrap
 required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
 branch: task/v3-capability-plan
 plan_scope: v3-code-intelligence-only
-plan_review_status: pending-chatgpt-review
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
 implementation_authorized: false
 implementation_present: false
 implementation_review_status: pending-chatgpt-review
+closeout_review_status: pending-chatgpt-review
 experiment_eligible: false
 deployed: false
 runtime_impact: none
@@ -376,7 +378,7 @@ security_impact: planning-only; explicit bounded snapshots and no live reads
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
-next_action: submit the exact plan SHA to ChatGPT Web for substantive review
+next_action: create one documentation-only linear closeout child of 81f50823c29e98c388e52d007897f5f09dc17b55, rerun verification, and submit its exact SHA to ChatGPT Web
 ```
 
 No V3 runtime, dependency, migration, MCP/system change, deployment,
@@ -529,12 +531,12 @@ next_action: run the accepted 255-test baseline, compileall, diff/allowlist/iden
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
 
-## V3 plan review correction 6 (current linear documentation candidate)
+## V3 plan review correction 6 (superseded historical checkpoint)
 
 ChatGPT Web reviewed predecessor candidate
 `05b781dc8fe29b450ab1cf762050a4a38809973e` and returned
-`changes_requested` with no P0, one P1, and two P2 findings. The current
-linear child closes the findings by freezing the exact per-file AST
+`changes_requested` with no P0, one P1, and two P2 findings. That historical
+linear child closed the findings by freezing the exact per-file AST
 omission-inspection stream and contiguous `omission_ordinal`, making every
 unsupported-syntax omission identity and digest collision-free, and preserving
 the omission cursor/index/order contract. It also marks correction 5 historical
@@ -561,6 +563,41 @@ dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
 next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
+```
+
+No V3 runtime or authorization, permanent-ref move, experiment, deployment,
+MCP/system change, dependency, or V4 delegation behavior is present.
+
+## V3 substantive plan acceptance (documentation-only closeout candidate)
+
+ChatGPT Web accepted exact plan candidate
+`81f50823c29e98c388e52d007897f5f09dc17b55` as the direct child of
+`05b781dc8fe29b450ab1cf762050a4a38809973e`, with no P0, P1, or P2 findings.
+The accepted plan remains documentation-only and does not authorize any V3
+runtime slice. This linear child records the accepted plan SHA and prepares the
+separate closeout review; V3.0 implementation remains gated on a later explicit
+user authorization.
+
+```text
+change_origin: codex-bootstrap
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+closeout_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed schema 5/schema 6 gates remain unimplemented
+security_impact: planning-only; bounded snapshots, deterministic AST graph, exact impact/context contracts, and no live reads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: submit this exact documentation-only closeout SHA for ChatGPT Web review; do not begin V3 implementation
 ```
 
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,

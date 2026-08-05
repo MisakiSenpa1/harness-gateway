@@ -1248,7 +1248,7 @@ production_impact: none
 next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
 ```
 
-## 2026-08-05 V3 plan review correction 6 (linear documentation candidate)
+## 2026-08-05 V3 plan review correction 6 (superseded historical checkpoint)
 
 - ChatGPT Web reviewed exact candidate
   `05b781dc8fe29b450ab1cf762050a4a38809973e` as the single direct child of
@@ -1286,4 +1286,41 @@ dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
 next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
+```
+
+## 2026-08-05 V3 substantive plan acceptance (documentation-only closeout candidate)
+
+- ChatGPT Web accepted exact plan candidate
+  `81f50823c29e98c388e52d007897f5f09dc17b55` as the direct child of
+  `05b781dc8fe29b450ab1cf762050a4a38809973e`, with no P0, P1, or P2 findings.
+- The accepted plan remains documentation-only. This linear closeout records
+  the accepted plan SHA and preserves the separate gates for V3.0/V3.1,
+  no-runtime/no-deployment/no-experiment boundaries, and
+  `implementation_authorized: false`; V3.0 implementation requires a later
+  explicit user authorization after closeout acceptance.
+- The closeout candidate changes only the plan and factual state/log
+  documentation. The accepted 255-test suite, compileall, diff, allowlist,
+  source/test/migration/dependency identity, and fsck checks are rerun before
+  the exact closeout SHA is submitted for Web review.
+
+```text
+change_origin: codex-bootstrap
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+closeout_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed schema 5/schema 6 gates remain unimplemented
+security_impact: planning-only; bounded snapshots, deterministic AST graph, exact impact/context contracts, and no live reads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not begin V3 implementation
 ```

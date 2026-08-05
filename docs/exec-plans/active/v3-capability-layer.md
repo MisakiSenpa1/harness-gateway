@@ -1,6 +1,6 @@
 # Codex Plan: V3 Code Intelligence and Bounded Context
 
-Status: documentation-only planning candidate
+Status: substantive plan accepted; documentation-only closeout candidate
 
 Change origin: `codex-bootstrap`
 
@@ -13,7 +13,11 @@ Plan scope: `v3-code-intelligence-only`
 Implementation authorization: `false` until this plan is accepted and the user
 separately authorizes a V3 slice
 
-Plan review status: `pending-chatgpt-review`
+Plan review status: `accepted`
+
+Accepted plan candidate: `81f50823c29e98c388e52d007897f5f09dc17b55`
+
+Closeout review status: `pending-chatgpt-review`
 
 Implementation present: `false`
 
@@ -1063,7 +1067,8 @@ deployment.
 
 ## Planning handoff
 
-This candidate changes only the V3 plan and factual state/architecture
-documentation. After exact plan acceptance, a separate documentation closeout
-will record the accepted SHA. Only then may the user authorize one V3 slice for
-implementation. No V3 runtime follows automatically from this plan.
+This closeout changes only the V3 plan and factual state/architecture
+documentation. The substantive plan is accepted at the exact SHA above; this
+linear child records that acceptance for closeout review. Only after closeout
+acceptance may the user authorize one V3 slice for implementation. No V3
+runtime follows automatically from this plan.
