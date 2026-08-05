@@ -1116,6 +1116,49 @@ production_impact: none
 next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA
 ```
 
+## 2026-08-05 V3 plan review correction 4 (linear documentation candidate)
+
+- ChatGPT Web reviewed exact candidate
+  `d0dd3ea6fad17f8009673bddf92680382c694309` against required base
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` and returned `changes_requested`
+  with P0=0, five additional P1 ordering/span/depth/context/audit findings and
+  two P2 findings. It required identical path/ID pagination keys, module and
+  empty-file spans plus relation-span rules, explicit edge depth/counting
+  surface, complete context fact bytes and nullability, and exact HarnessEvent
+  row/function enforcement. It also asked that correction 2 be historical.
+- This linear correction makes all graph public orders, SQL indexes, cursors,
+  continuation predicates, and anchors file-ID-first; freezes synthetic module
+  spans, empty-file spans, top-level containment, and every edge relation span;
+  defines neighbor-depth impact candidates and admitted-frontier counting;
+  fixes every context fact payload, digest, tag, nullability, and reverse-edge
+  orientation; and pins HarnessEvent row schema/timestamp parity plus a named
+  deterministic `harness_sha256_utf8` SQLite function and byte-for-byte trigger
+  checks. Correction 2 and correction 3 are now explicitly historical.
+- Runtime, tests, dependencies, migrations, MCP/system state, deployment,
+  experiments, permanent refs, V4, and implementation authorization remain
+  unchanged.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: d0dd3ea6fad17f8009673bddf92680382c694309
+predecessor_decision: changes_requested
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; schema-5/schema-6 gates remain unimplemented
+security_impact: planning-only; stable pagination, closed spans, bounded impact, typed facts, and auditable payloads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA
+```
+
 ## 2026-08-05 V3 plan review correction 3 (linear documentation candidate)
 
 - ChatGPT Web reviewed exact candidate

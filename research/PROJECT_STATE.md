@@ -382,12 +382,12 @@ next_action: submit the exact plan SHA to ChatGPT Web for substantive review
 No V3 runtime, dependency, migration, MCP/system change, deployment,
 experiment reference, or V4 delegation behavior is present or authorized.
 
-## V3 plan review correction 2 (current linear documentation candidate)
+## V3 plan review correction 2 (superseded historical checkpoint)
 
 ChatGPT Web reviewed predecessor candidate
 `192270abce351cf7014ed58eff1687798993d497` and returned
-`changes_requested` with no P0, seven P1, and two P2 findings. The current
-linear child remains documentation-only and closes those findings by pinning
+`changes_requested` with no P0, seven P1, and two P2 findings. That historical
+linear child remained documentation-only and closed those findings by pinning
 the CPython 3.11.15 parser/runtime identity, freezing snapshot/manifest/
 provenance serialization and duplicate semantics, enumerating public and
 schema/index/trigger contracts, closing the AST/graph extraction and omission
@@ -419,12 +419,12 @@ next_action: run baseline verification, create one scoped linear documentation c
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
 
-## V3 plan review correction 3 (current linear documentation candidate)
+## V3 plan review correction 3 (superseded historical checkpoint)
 
 ChatGPT Web reviewed predecessor candidate
 `8641f788105147e1a3f500ea083406813f0252c5` and returned
-`changes_requested` with no P0, five P1, and two P2 findings. The current
-linear child closes those findings by making file/edge/omission IDs and graph
+`changes_requested` with no P0, five P1, and two P2 findings. That historical
+linear child closed those findings by making file/edge/omission IDs and graph
 digests stable across generated graph UUIDs, freezing all typed cursor anchors
 and omission pagination, specifying forward/reverse traversal, defining the
 tagged context-item union and cross-category deduplication, and freezing exact
@@ -446,6 +446,42 @@ deployed: false
 runtime_impact: none
 storage_impact: planning-only; proposed schema 5/6 remains unimplemented
 security_impact: planning-only; stable IDs, exact cursors, bounded reverse traversal, and task-linked audit payloads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run baseline verification, create one scoped linear documentation commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
+```
+
+No V3 runtime or authorization, permanent-ref move, experiment, deployment,
+MCP/system change, dependency, or V4 delegation behavior is present.
+
+## V3 plan review correction 4 (current linear documentation candidate)
+
+ChatGPT Web reviewed predecessor candidate
+`d0dd3ea6fad17f8009673bddf92680382c694309` and returned
+`changes_requested` with no P0, five P1, and two P2 findings. The current
+linear child closes those findings by making path/ID pagination keys identical,
+freezing module/empty-file and relation spans, defining neighbor-depth impact
+counting, closing all context fact bytes and nullability/orientation, and
+freezing HarnessEvent row schema/timestamp parity plus deterministic payload
+digest trigger enforcement. Corrections 2 and 3 are historical checkpoints.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: d0dd3ea6fad17f8009673bddf92680382c694309
+predecessor_decision: changes_requested
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed schema 5/6 remains unimplemented
+security_impact: planning-only; stable pagination, closed spans, bounded impact, typed facts, and auditable payloads
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
