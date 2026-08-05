@@ -102,8 +102,9 @@ accepted closeout history. No experiment reference or deployment was created.
 The user subsequently authorized planning and V2.3-only implementation. The
 dedicated V2.3 plan was accepted at
 `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation closeout is
-accepted at `23653056b053c76496fbff68824c13fdb0d48300`; runtime implementation
-is present on the dedicated task branch and remains pending review.
+accepted at `23653056b053c76496fbff68824c13fdb0d48300`; the accepted runtime
+implementation is present on the dedicated task branch and only its
+documentation-only closeout remains under final Web review.
 
 ## Required reading
 
@@ -141,8 +142,9 @@ authorized V2.1-only and V2.2-only after their dedicated designs were accepted,
 and on 2026-08-04 authorized planning and V2.3-only implementation. The user-
 authorization condition for V2.3 is satisfied. ChatGPT Web accepted the
 dedicated V2.3 substantive plan at
-`650c4906fad66efd2bfd9dab457f475a684e31d9`; runtime work still waits for the
-documentation closeout to be accepted.
+`650c4906fad66efd2bfd9dab457f475a684e31d9` and the implementation at
+`b4166d30e9190f98c9210266c007f0f0e37e045b`; only the documentation-only
+closeout review remains before permanent-ref fast-forward.
 
 ## Slice and branch discipline
 
@@ -810,7 +812,9 @@ experiment_eligible: false
 implementation_authorized: false
 ```
 
-## V2.0 accepted record and V2.1 accepted implementation state
+## Historical V2.0 accepted record and V2.1 accepted implementation state
+
+The following record is historical; current V2.3 state is recorded above.
 
 The user explicitly authorized only V2.0 implementation from reviewed baseline
 `51baa86eeae4056835e0053cda34bcaae5d28ff8`. The historical implementation

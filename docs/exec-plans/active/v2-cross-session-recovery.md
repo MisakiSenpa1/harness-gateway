@@ -10,13 +10,14 @@ Historical predecessor plan review: `changes_requested` at
 `9808357be2007ddb2144f739acc392fd7a5ce19e`
 
 Historical follow-up review: `changes_requested` at
-`511c7b3a92f874718fae231bcae001833f9ce9d0`; the current linear correction
-freezes one event-horizon error classification and is pending re-review
+`511c7b3a92f874718fae231bcae001833f9ce9d0`; at that superseded checkpoint the
+linear correction froze one event-horizon error classification and was pending
+re-review
 
 Historical latest follow-up review: `changes_requested` at
-`c050aa4450d57e64d631c0b084796a39104ee639`; the current linear correction
-freezes event content-digest precedence and compound-corruption tests and is
-pending re-review
+`c050aa4450d57e64d631c0b084796a39104ee639`; at that superseded checkpoint the
+linear correction froze event content-digest precedence and compound-corruption
+tests and was pending re-review
 
 Substantive plan acceptance: `accepted` at
 `650c4906fad66efd2bfd9dab457f475a684e31d9` with no P0/P1/P2 findings;
