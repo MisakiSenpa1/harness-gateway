@@ -36,9 +36,10 @@ tests and the authoritative Tokyo VPS verification passed.
 `task/v1-core-skeleton` remains at the accepted implementation commit and
 `experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` now
 carry the accepted V1 runtime, accepted V2.0 Context Foundation, accepted V2.1
-Memory Service, accepted V2.2 Skill Registry, and accepted V2.3 recovery
-closeout history. The accepted V2.3 implementation is
-`b4166d30e9190f98c9210266c007f0f0e37e045b`. The V1 implementation and its
+Memory Service, and accepted V2.2 Skill Registry. The accepted V2.3
+implementation is `b4166d30e9190f98c9210266c007f0f0e37e045b`; its
+documentation-only closeout candidate is under final Web review before the
+authorized fast-forward. The V1 implementation and its
 limits are documented in:
 
 ```text
@@ -115,8 +116,8 @@ implementation commit. The merged historical `task/v2-memory-service` branch
 was deleted. No production deployment or experiment reference was created.
 The V2.2 plan and separately authorized implementation are accepted. The user
 authorized V2.3-only implementation after the accepted documentation closeout
-on 2026-08-04; the implementation candidate is isolated on
-`task/v2-cross-session-recovery` and pending review. Accepted V2.1 state is
+on 2026-08-04; the implementation and closeout candidate are recorded in the
+accepted V2.3 section below. Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -181,12 +182,16 @@ capture/recovery for packet schemas 1, 2, and 3.
 
 V2.3 remains model-free and does not add MCP transport, a Coding Tools MCP
 client, Tool Broker, deployment, live Skill reads, FTS recovery, automatic
-resume, a second Agent loop, or delegation. Permanent refs carry the accepted
-V2.3 closeout history; no experiment ref was created.
+resume, a second Agent loop, or delegation. The documentation-only closeout
+candidate is ready for exact Web acceptance; permanent refs remain on the
+previous closeout until that acceptance and the authorized fast-forward. No
+experiment ref was created.
 
 Accepted state is `implementation_review_status: accepted`,
 `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
-`implementation_authorized: v2.3-only`, `merge_status: merged`,
+`implementation_authorized: v2.3-only`,
+`closeout_review_status: pending-chatgpt-review`,
+`merge_status: accepted-closeout`,
 `implementation_scope: v2.3-only`, `experiment_eligible: false`, and
 `deployed: false`.
 

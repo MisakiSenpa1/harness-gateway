@@ -26,10 +26,10 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
 - `experiment/v1` is frozen at the accepted implementation commit and must not
   be moved.
 - `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime,
-  accepted V2.0 Context Foundation, accepted V2.1 Memory Service, accepted V2.2
-  Skill Registry, and accepted V2.3 recovery closeout history. The V2.3
-  implementation commit is
-  `b4166d30e9190f98c9210266c007f0f0e37e045b`.
+  accepted V2.0 Context Foundation, accepted V2.1 Memory Service, and accepted
+  V2.2 Skill Registry. The accepted V2.3 implementation commit is
+  `b4166d30e9190f98c9210266c007f0f0e37e045b`; its documentation-only closeout
+  is under final Web review before the authorized fast-forward.
 - All 19 deterministic offline tests and the authoritative Tokyo VPS
   verification passed.
 - The dedicated `harnessgit` Ed25519 workflow is the stable Git receive path.
@@ -95,8 +95,9 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - The user authorized `v2.3-only` on 2026-08-04 after the accepted V2.3 plan
   and documentation closeout. ChatGPT Web accepted the exact implementation
   `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear P1 fixes and
-  expanded recovery matrix. The accepted V2.3 closeout history is carried by
-  `main`, `stable`, and `bootstrap/codex`; the review branch remains under the
+  expanded recovery matrix. The documentation-only closeout candidate is under
+  final exact-SHA review; permanent refs remain on the prior closeout until
+  acceptance and atomic fast-forward. The review branch remains under the
   central repository's no-delete policy. No experiment reference or production
   deployment was created.
 - Accepted V2.1 facts are `plan_review_status: accepted`,
@@ -154,7 +155,8 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `implementation_authorized: v2.3-only`, `implementation_present: true`,
   `implementation_review_status: accepted`,
   `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
-  `merge_status: merged`, `implementation_scope: v2.3-only`,
+  `closeout_review_status: pending-chatgpt-review`,
+  `merge_status: accepted-closeout`, `implementation_scope: v2.3-only`,
   `experiment_eligible: false`, and `deployed: false`.
 
 ## Non-negotiable boundaries

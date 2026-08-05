@@ -29,8 +29,10 @@ Windows executed 232 tests with 231 passing and one privilege-dependent native
 directory-link skip. It is not deployed or frozen as an experiment. The user
 authorized V2.3-only implementation on 2026-08-04 after plan acceptance, and
 ChatGPT Web accepted `b4166d30e9190f98c9210266c007f0f0e37e045b`. The accepted
-runtime now includes additive schema-4 recovery through `0004_recovery.sql`;
+implementation adds additive schema-4 recovery through `0004_recovery.sql`;
 the complete suite passed 255 tests with one existing Windows privilege skip.
+Its documentation-only closeout is under final Web review before permanent-ref
+fast-forward.
 
 ## Scope
 

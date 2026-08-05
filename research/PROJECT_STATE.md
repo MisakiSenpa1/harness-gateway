@@ -145,9 +145,9 @@ created. V2.2 documentation-only planning was accepted at
 V2.2-only implementation, and ChatGPT Web accepted it at
 `79c832388e0cc13bf71db0828d980eaf8a529993`. On 2026-08-04 the user explicitly
 authorized V2.3 planning and V2.3-only implementation, subject to the accepted
-dedicated-plan review checkpoint. The dedicated plan and documentation closeout
-are accepted; the implementation candidate is isolated on
-`task/v2-cross-session-recovery` and remains pending implementation review.
+dedicated-plan review checkpoint. The dedicated plan and implementation are
+accepted; the documentation-only closeout candidate is under its final exact-
+SHA review.
 Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
@@ -311,7 +311,9 @@ Current V2.3 planning state is `plan_review_status: accepted`,
 `implementation_present: true`,
 `implementation_review_status: accepted`,
 `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
-`implementation_scope: v2.3-only`, `merge_status: merged`,
+`implementation_scope: v2.3-only`,
+`closeout_review_status: pending-chatgpt-review`,
+`merge_status: accepted-closeout`,
 `experiment_eligible: false`, and `deployed: false`.
 
 ## Accepted V2.3 implementation
@@ -329,5 +331,6 @@ migration/readiness, exact recovery-object readiness, stronger insert guards,
 monotonic snapshot reuse, workspace/watermark parity, orphan detection, and a
 23-case focused recovery matrix. ChatGPT Web accepted the final candidate
 `b4166d30e9190f98c9210266c007f0f0e37e045b` with no P0/P1/P2 findings. The
-accepted closeout history is carried by the permanent refs; no experiment,
-deployment, MCP/system, V3, or V4 change.
+documentation-only closeout is under final Web review; permanent refs remain on
+the prior closeout until acceptance and atomic fast-forward. No experiment,
+deployment, MCP/system, V3, or V4 change occurred.

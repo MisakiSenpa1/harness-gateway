@@ -1,19 +1,19 @@
 # Codex Plan: V2.3 Exact-reference Cross-session Recovery
 
-Status: implementation accepted; closeout complete
+Status: implementation accepted; closeout review pending
 
 Change origin: `codex-bootstrap`
 
 Plan review status: `accepted`
 
-Predecessor plan review: `changes_requested` at
+Historical predecessor plan review: `changes_requested` at
 `9808357be2007ddb2144f739acc392fd7a5ce19e`
 
-Follow-up review: `changes_requested` at
+Historical follow-up review: `changes_requested` at
 `511c7b3a92f874718fae231bcae001833f9ce9d0`; the current linear correction
 freezes one event-horizon error classification and is pending re-review
 
-Latest follow-up review: `changes_requested` at
+Historical latest follow-up review: `changes_requested` at
 `c050aa4450d57e64d631c0b084796a39104ee639`; the current linear correction
 freezes event content-digest precedence and compound-corruption tests and is
 pending re-review
@@ -31,7 +31,9 @@ Implementation review status: `accepted`
 
 Accepted implementation commit: `b4166d30e9190f98c9210266c007f0f0e37e045b`
 
-Merge status: `merged`
+Closeout review status: `pending-chatgpt-review`
+
+Merge status: `accepted-closeout` (pending the exact closeout review)
 
 Implementation scope: `v2.3-only`
 
@@ -1128,7 +1130,10 @@ The documentation-only closeout was accepted by the fixed conversation at
 `23653056b053c76496fbff68824c13fdb0d48300`; implementation now descends from
 that exact SHA.
 
-Planning handoff:
+The following planning handoff is a historical checkpoint and does not
+describe the current accepted implementation state.
+
+Historical planning handoff:
 
 ```text
 change_origin: codex-bootstrap
@@ -1194,7 +1199,7 @@ compatibility impact, remaining work, and:
 
 ```text
 change_origin: codex-bootstrap
-review_status: accepted
+review_status: pending-chatgpt-review
 implementation_review_status: accepted
 implementation_scope: v2.3-only
 experiment_eligible: false
@@ -1202,7 +1207,7 @@ deployed: false
 ```
 
 After exact documentation closeout acceptance, `main`, `stable`, and
-`bootstrap/codex` were atomically fast-forwarded to the accepted closeout
-history. The review branch remains because the central repository prohibits
+`bootstrap/codex` will be atomically fast-forwarded to this accepted closeout
+target. The review branch remains because the central repository prohibits
 branch deletion. No experiment reference, deployment, MCP transport, V3, or
 V4 work follows from this closeout.

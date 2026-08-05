@@ -77,5 +77,6 @@ capture/reopen/recover, stale and skipped-prefix rejection, migration rollback,
 trigger guards, audit/reference corruption, finite task errors, watermark/digest
 parity, orphan snapshots, and recovery namespace inventory.
 ChatGPT Web accepted the exact implementation with no P0, P1, or P2 findings.
-The permanent refs carry the accepted closeout history; deployment remains
-disabled.
+The documentation-only closeout is under final Web review; permanent refs
+remain on the prior closeout until acceptance and atomic fast-forward. Deployment
+remains disabled.

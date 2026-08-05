@@ -33,7 +33,8 @@ V2.1 Memory Service and V2.2 Skill Registry are now part of the accepted runtime
 through `79c832388e0cc13bf71db0828d980eaf8a529993`. The accepted V2.3
 exact-reference recovery implementation is
 `b4166d30e9190f98c9210266c007f0f0e37e045b` and is described in `V2_RECOVERY.md`.
-It adds no MCP transport or Agent behavior.
+Its documentation-only closeout is under final Web review before the authorized
+fast-forward; it adds no MCP transport or Agent behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -91,8 +92,9 @@ experiment reference. The user authorized V2.3-only work on 2026-08-04 after
 dedicated plan acceptance. The documentation closeout is accepted at
 `23653056b053c76496fbff68824c13fdb0d48300`; ChatGPT Web accepted the exact
 implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear
-review fixes. The accepted closeout history is carried by the permanent refs
-and remains undeployed without an experiment reference.
+review fixes. The closeout candidate is under final Web review; permanent refs
+remain on the prior closeout until acceptance and atomic fast-forward. It
+remains undeployed without an experiment reference.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
 index, symbol graph, embeddings, vector search, automatic context compression,
@@ -333,9 +335,10 @@ accepted the V2.1 plan at substantive candidate
 `9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4` and the V2.1-only implementation at
 `3684f5176fa48fed7bc3a4b91db6f1e6cd120887`. ChatGPT then accepted V2.2 at
 `79c832388e0cc13bf71db0828d980eaf8a529993`; ChatGPT then accepted the V2.3
-implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b`; permanent refs
-carry the accepted closeout history. The runtime remains undeployed and has no
-experiment reference. The accepted V2.3 implementation adds no MCP
+implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b`. Its exact
+documentation-only closeout is under final Web review before permanent refs
+are fast-forwarded. The runtime remains undeployed and has no experiment
+reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 

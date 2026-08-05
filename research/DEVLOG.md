@@ -530,7 +530,7 @@ deployed: false
 v2_3_authorized: false
 ```
 
-## 2026-08-04 V2.3 Cross-session Recovery planning
+## 2026-08-04 V2.3 Cross-session Recovery planning (historical checkpoint; superseded)
 
 - The user explicitly authorized both V2.3 planning and V2.3-only
   implementation. The accepted V2 review sequence still requires substantive
@@ -612,7 +612,7 @@ migration_impact: none
 production_impact: none
 ```
 
-## 2026-08-04 V2.3 plan review correction
+## 2026-08-04 V2.3 plan review correction (historical checkpoint; superseded)
 
 - ChatGPT Web reviewed exact documentation candidate
   `9808357be2007ddb2144f739acc392fd7a5ce19e` against required base
@@ -661,7 +661,7 @@ migration_impact: none
 production_impact: none
 ```
 
-## 2026-08-05 V2.3 event-horizon classification correction
+## 2026-08-05 V2.3 event-horizon classification correction (historical checkpoint; superseded)
 
 - ChatGPT Web reviewed exact candidate
   `511c7b3a92f874718fae231bcae001833f9ce9d0` as the single direct child of
@@ -704,7 +704,7 @@ migration_impact: none
 production_impact: none
 ```
 
-## 2026-08-05 V2.3 event-content-digest precedence correction
+## 2026-08-05 V2.3 event-content-digest precedence correction (historical checkpoint; superseded)
 
 - ChatGPT Web reviewed exact candidate
   `c050aa4450d57e64d631c0b084796a39104ee639` as the single direct child of
@@ -745,7 +745,7 @@ migration_impact: none
 production_impact: none
 ```
 
-## 2026-08-05 V2.3 substantive plan acceptance
+## 2026-08-05 V2.3 substantive plan acceptance (historical checkpoint; superseded)
 
 - ChatGPT Web accepted exact candidate
   `650c4906fad66efd2bfd9dab457f475a684e31d9` as the single direct child of
@@ -786,7 +786,7 @@ migration_impact: none
 production_impact: none
 ```
 
-## 2026-08-05 V2.3 implementation candidate
+## 2026-08-05 V2.3 implementation candidate (historical checkpoint; superseded)
 
 - After the documentation-only V2.3 closeout was accepted at
   `23653056b053c76496fbff68824c13fdb0d48300`, Desktop Codex created
@@ -822,7 +822,7 @@ dependency_impact: none
 production_impact: none
 ```
 
-## 2026-08-05 V2.3 implementation review fixes
+## 2026-08-05 V2.3 implementation review fixes (historical checkpoint; superseded)
 
 - ChatGPT Web reviewed the exact candidate
   `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` with synchronized ancestry and no
@@ -867,7 +867,7 @@ production_impact: none
 next_action: push one linear fix candidate and submit its exact SHA for Web re-review
 ```
 
-## 2026-08-05 V2.3 watermark and readiness boundary fixes
+## 2026-08-05 V2.3 watermark and readiness boundary fixes (historical checkpoint; superseded)
 
 - Web re-reviewed exact candidate
   `43e42e459934b5eb31194a17c41695b4ed687065` with synchronized ancestry,
@@ -905,7 +905,7 @@ production_impact: none
 next_action: push one linear fix candidate and submit its exact SHA for Web re-review
 ```
 
-## 2026-08-05 V2.3 implementation review and closeout
+## 2026-08-05 V2.3 implementation review and closeout candidate
 
 - ChatGPT Web accepted exact implementation candidate
   `b4166d30e9190f98c9210266c007f0f0e37e045b` after synchronized ancestry and
@@ -920,10 +920,10 @@ next_action: push one linear fix candidate and submit its exact SHA for Web re-r
   fixture skipped for account privilege. Compileall, diff checks, exact schema
   inventory/FK/readiness, schema-3-to-4 rollback, and fsck checks passed.
 - The user authorized the V2.3 documentation closeout and atomic fast-forward of
-  only `main`, `stable`, and `bootstrap/codex`. After exact closeout acceptance,
-  those refs carry the accepted closeout history. The review branch remains
-  under central no-delete policy; no experiment reference or deployment was
-  created.
+  only `main`, `stable`, and `bootstrap/codex`. This exact documentation-only
+  candidate is under final Web closeout review; after acceptance those refs will
+  be fast-forwarded atomically. The review branch remains under central
+  no-delete policy; no experiment reference or deployment was created.
 
 ```text
 change_origin: codex-bootstrap
@@ -935,7 +935,8 @@ implementation_authorized: v2.3-only
 implementation_present: true
 implementation_review_status: accepted
 accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b
-merge_status: merged
+closeout_review_status: pending-chatgpt-review
+merge_status: accepted-closeout
 implementation_scope: v2.3-only
 experiment_eligible: false
 deployed: false
@@ -944,4 +945,5 @@ storage_impact: four recovery tables, six named indexes, twelve triggers
 security_impact: bounded, exact-source, fail-closed recovery validation
 dependency_impact: none
 production_impact: none
+next_action: await exact closeout review, then atomically fast-forward only main, stable, and bootstrap/codex
 ```
