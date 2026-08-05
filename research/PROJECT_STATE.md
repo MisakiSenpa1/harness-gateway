@@ -378,7 +378,7 @@ security_impact: planning-only; explicit bounded snapshots and no live reads
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
-next_action: create one documentation-only linear closeout child of 81f50823c29e98c388e52d007897f5f09dc17b55, rerun verification, and submit its exact SHA to ChatGPT Web
+next_action: submit the exact existing closeout SHA 6b17140c2e37d81bff22c0473c63aa7f0a6cb630 to ChatGPT Web for review; do not begin V3 implementation
 ```
 
 No V3 runtime, dependency, migration, MCP/system change, deployment,
