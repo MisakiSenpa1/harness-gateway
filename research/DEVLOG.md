@@ -1115,3 +1115,48 @@ migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
 next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA
 ```
+
+## 2026-08-05 V3 plan review correction 3 (linear documentation candidate)
+
+- ChatGPT Web reviewed exact candidate
+  `8641f788105147e1a3f500ea083406813f0252c5` against required base
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` and returned `changes_requested`
+  with P0=0, five additional P1 identity/read/audit findings, and two P2
+  findings. It required content-bound file/edge/omission IDs and graph digest
+  projections, exact typed anchors and omission pagination, a normative reverse
+  traversal, a tagged context-item union, and canonical audit event payloads.
+- This linear correction makes file, edge, and omission IDs independent of
+  generated graph UUIDs; excludes generated graph identity from child and graph
+  digests; enumerates every snapshot/file/symbol/edge/omission cursor and its
+  typed digest anchor; adds omission listing; defines incoming-edge reverse BFS
+  and rejected-edge expansion; closes file-node, relationship, span, and
+  cross-category context typing; and freezes schema-1 audit payloads, parent
+  event chains, payload digests, actor/trace storage, and readiness comparisons.
+  It also makes graph idempotence branches explicit and extends the verification
+  matrix for fresh-database parity, reverse traversal, item typing, cursors, and
+  audit corruption.
+- Runtime, tests, dependencies, migrations, MCP/system state, deployment,
+  experiments, permanent refs, V4, and implementation authorization remain
+  unchanged; source bytes remain ephemeral and are released before the write
+  transaction.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 8641f788105147e1a3f500ea083406813f0252c5
+predecessor_decision: changes_requested
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; schema-5/schema-6 gates remain unimplemented
+security_impact: planning-only; stable IDs, exact cursors, bounded reverse traversal, and task-linked audit payloads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA
+```

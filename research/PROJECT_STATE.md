@@ -418,3 +418,39 @@ next_action: run baseline verification, create one scoped linear documentation c
 
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
+
+## V3 plan review correction 3 (current linear documentation candidate)
+
+ChatGPT Web reviewed predecessor candidate
+`8641f788105147e1a3f500ea083406813f0252c5` and returned
+`changes_requested` with no P0, five P1, and two P2 findings. The current
+linear child closes those findings by making file/edge/omission IDs and graph
+digests stable across generated graph UUIDs, freezing all typed cursor anchors
+and omission pagination, specifying forward/reverse traversal, defining the
+tagged context-item union and cross-category deduplication, and freezing exact
+schema-1 audit payloads, parent chains, payload digests, and actor/trace parity.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 8641f788105147e1a3f500ea083406813f0252c5
+predecessor_decision: changes_requested
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed schema 5/6 remains unimplemented
+security_impact: planning-only; stable IDs, exact cursors, bounded reverse traversal, and task-linked audit payloads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run baseline verification, create one scoped linear documentation commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
+```
+
+No V3 runtime or authorization, permanent-ref move, experiment, deployment,
+MCP/system change, dependency, or V4 delegation behavior is present.
