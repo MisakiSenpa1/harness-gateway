@@ -34,8 +34,9 @@ through `79c832388e0cc13bf71db0828d980eaf8a529993`. The accepted V2.3
 exact-reference recovery implementation is
 `b4166d30e9190f98c9210266c007f0f0e37e045b` and is described in `V2_RECOVERY.md`.
 Its documentation-only closeout `aa78b7104adc117a4e2852aab3509093daa0c07f`
-was accepted and fast-forwarded to `main`, `stable`, and `bootstrap/codex`; it
-adds no MCP transport or Agent behavior.
+was accepted; the permanent refs now carry the post-closeout state
+synchronization through `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It adds no
+MCP transport or Agent behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -93,7 +94,8 @@ experiment reference. The user authorized V2.3-only work on 2026-08-04 after
 dedicated plan acceptance. The documentation closeout is accepted at
 `aa78b7104adc117a4e2852aab3509093daa0c07f`; ChatGPT Web accepted the exact
 implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear
-review fixes, and the three permanent refs now point to the closeout. It
+review fixes, and the three permanent refs now point to the post-closeout state
+sync `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It
 remains undeployed without an experiment reference.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
@@ -342,12 +344,18 @@ and has no experiment reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 
-### V3 (planned)
+### V3 (planning candidate)
 
 - code index
 - symbols and relationships
 - impact analysis
 - bounded context compression
+
+The documentation-only plan is
+`docs/exec-plans/active/v3-capability-layer.md` on
+`task/v3-capability-plan`, based on exact
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It is pending ChatGPT Web review;
+no V3 runtime is present or authorized.
 
 ### V4 (planned)
 

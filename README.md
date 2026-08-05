@@ -36,9 +36,11 @@ tests and the authoritative Tokyo VPS verification passed.
 `task/v1-core-skeleton` remains at the accepted implementation commit and
 `experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` now
 carry the accepted V1 runtime, accepted V2.0 Context Foundation, accepted V2.1
-Memory Service, accepted V2.2 Skill Registry, and V2.3 closeout
-`aa78b7104adc117a4e2852aab3509093daa0c07f`. The accepted V2.3
-implementation is `b4166d30e9190f98c9210266c007f0f0e37e045b`. The V1
+Memory Service, accepted V2.2 Skill Registry, and V2.3 closeout history through
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The original V2.3
+documentation closeout is `aa78b7104adc117a4e2852aab3509093daa0c07f`; the
+accepted V2.3 implementation is `b4166d30e9190f98c9210266c007f0f0e37e045b`.
+The V1
 implementation and its
 limits are documented in:
 
@@ -183,20 +185,39 @@ capture/recovery for packet schemas 1, 2, and 3.
 V2.3 remains model-free and does not add MCP transport, a Coding Tools MCP
 client, Tool Broker, deployment, live Skill reads, FTS recovery, automatic
 resume, a second Agent loop, or delegation. The documentation-only closeout
-was accepted at `aa78b7104adc117a4e2852aab3509093daa0c07f` and the permanent
-refs were atomically fast-forwarded to it. No experiment ref was created.
+was accepted at `aa78b7104adc117a4e2852aab3509093daa0c07f`; the current
+permanent ref state is the later post-closeout synchronization
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No experiment ref was created.
 
 Accepted state is `implementation_review_status: accepted`,
 `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
 `implementation_authorized: v2.3-only`,
 `closeout_review_status: accepted`,
 `closeout_sha: aa78b7104adc117a4e2852aab3509093daa0c07f`,
+`permanent_ref_state_sha: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62`,
 `merge_status: merged`,
 `implementation_scope: v2.3-only`, `experiment_eligible: false`, and
 `deployed: false`.
 
 The implementation-specific boundary and verification record are documented in
 `docs/architecture/V2_RECOVERY.md`.
+
+## Active V3 planning
+
+The next roadmap phase is V3 code intelligence: bounded code indexing,
+deterministic symbols and relationships, bounded impact analysis, and
+mechanical context compression. The documentation-only plan is:
+
+```text
+docs/exec-plans/active/v3-capability-layer.md
+```
+
+The plan is pending ChatGPT Web review on
+`task/v3-capability-plan` from exact baseline
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No V3 runtime, dependency,
+migration, MCP/system, deployment, experiment, or V4 delegation behavior has
+been added. V3 implementation requires separate plan acceptance and explicit
+user authorization.
 
 ## Planned module boundary
 

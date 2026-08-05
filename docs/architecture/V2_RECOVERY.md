@@ -5,8 +5,10 @@ schema-2, or schema-3 `ContextPacket`. It is accepted on review branch
 `task/v2-cross-session-recovery` from the exact documentation closeout
 `23653056b053c76496fbff68824c13fdb0d48300` at implementation commit
 `b4166d30e9190f98c9210266c007f0f0e37e045b`. The documentation-only closeout
-`aa78b7104adc117a4e2852aab3509093daa0c07f` is present on `main`, `stable`,
-and `bootstrap/codex`. No experiment reference or deployment was created.
+`aa78b7104adc117a4e2852aab3509093daa0c07f` is accepted; the current
+`main`, `stable`, and `bootstrap/codex` state is the later post-closeout
+synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No experiment
+reference or deployment was created.
 
 ## Boundary
 
@@ -79,5 +81,6 @@ trigger guards, audit/reference corruption, finite task errors, watermark/digest
 parity, orphan snapshots, and recovery namespace inventory.
 ChatGPT Web accepted the exact implementation with no P0, P1, or P2 findings.
 The documentation-only closeout `aa78b7104adc117a4e2852aab3509093daa0c07f`
-was accepted and atomically fast-forwarded to `main`, `stable`, and
-`bootstrap/codex`. Deployment remains disabled.
+was accepted; the permanent refs subsequently received the state
+synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. Deployment remains
+disabled.

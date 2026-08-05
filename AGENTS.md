@@ -27,9 +27,11 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
   be moved.
 - `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime,
   accepted V2.0 Context Foundation, accepted V2.1 Memory Service, accepted
-  V2.2 Skill Registry, and the accepted V2.3 documentation closeout at
-  `aa78b7104adc117a4e2852aab3509093daa0c07f`. The accepted V2.3
-  implementation commit is `b4166d30e9190f98c9210266c007f0f0e37e045b`.
+  V2.2 Skill Registry, and the accepted V2.3 closeout history through the
+  post-closeout state synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
+  The accepted V2.3 implementation commit is
+  `b4166d30e9190f98c9210266c007f0f0e37e045b`; the original documentation
+  closeout remains `aa78b7104adc117a4e2852aab3509093daa0c07f`.
 - All 19 deterministic offline tests and the authoritative Tokyo VPS
   verification passed.
 - The dedicated `harnessgit` Ed25519 workflow is the stable Git receive path.
@@ -97,9 +99,10 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear P1 fixes and
   expanded recovery matrix. ChatGPT Web accepted the documentation-only
   closeout at `aa78b7104adc117a4e2852aab3509093daa0c07f`; the permanent refs
-  were then atomically fast-forwarded to that SHA. The review branch remains
-  under the central repository's no-delete policy. No experiment reference or
-  production deployment was created.
+  were then atomically fast-forwarded through the post-closeout state
+  synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The review branch
+  remains under the central repository's no-delete policy. No experiment
+  reference or production deployment was created.
 - Accepted V2.1 facts are `plan_review_status: accepted`,
   `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
   `implementation_authorized: v2.1-only`,
@@ -157,8 +160,24 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
   `closeout_sha: aa78b7104adc117a4e2852aab3509093daa0c07f`,
   `closeout_review_status: accepted`, `merge_status: merged`,
+  `permanent_ref_state_sha: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62`,
   `implementation_scope: v2.3-only`,
   `experiment_eligible: false`, and `deployed: false`.
+
+## Active V3 Code Intelligence planning
+
+- The original roadmap's next phase is V3 code index, symbols and
+  relationships, impact analysis, and bounded context compression.
+- The documentation-only plan is
+  `docs/exec-plans/active/v3-capability-layer.md` on
+  `task/v3-capability-plan`, based on exact
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
+- Current state is `plan_review_status: pending-chatgpt-review`,
+  `implementation_authorized: false`, `implementation_present: false`,
+  `experiment_eligible: false`, and `deployed: false`.
+- V3 planning adds no runtime, dependency, migration, MCP/system, deployment,
+  experiment, or V4 delegation behavior. A V3 slice requires separate plan
+  acceptance and explicit user authorization before implementation.
 
 ## Non-negotiable boundaries
 

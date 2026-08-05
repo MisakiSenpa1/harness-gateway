@@ -147,7 +147,9 @@ V2.2-only implementation, and ChatGPT Web accepted it at
 authorized V2.3 planning and V2.3-only implementation, subject to the accepted
 dedicated-plan review checkpoint. The dedicated plan, implementation, and
 documentation-only closeout are accepted; the permanent refs now point to
-`aa78b7104adc117a4e2852aab3509093daa0c07f`.
+the post-closeout state synchronization
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62` (the original documentation-only
+closeout is `aa78b7104adc117a4e2852aab3509093daa0c07f`).
 Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
@@ -304,8 +306,10 @@ confirmed the four-document planning allowlist, zero runtime/test/migration
 diff, trusted-mode Linux `232/232`, compile validation, migration identities,
 and fsck integrity. The substantive plan and documentation-only closeout are
 accepted; the accepted implementation is retained on
-`task/v2-cross-session-recovery`, and its documentation closeout is now present
-on the three permanent refs at `aa78b7104adc117a4e2852aab3509093daa0c07f`.
+`task/v2-cross-session-recovery`, and its documentation closeout remains the
+original checkpoint `aa78b7104adc117a4e2852aab3509093daa0c07f`; the current
+three permanent refs carry the later synchronization
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
 
 Current V2.3 state is `plan_review_status: accepted`,
 `accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9`,
@@ -315,6 +319,7 @@ Current V2.3 state is `plan_review_status: accepted`,
 `implementation_review_status: accepted`,
 `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
 `closeout_sha: aa78b7104adc117a4e2852aab3509093daa0c07f`,
+`permanent_ref_state_sha: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62`,
 `implementation_scope: v2.3-only`,
 `closeout_review_status: accepted`,
 `merge_status: merged`,
@@ -337,5 +342,42 @@ monotonic snapshot reuse, workspace/watermark parity, orphan detection, and a
 `b4166d30e9190f98c9210266c007f0f0e37e045b` with no P0/P1/P2 findings. The
 documentation-only closeout was accepted at
 `aa78b7104adc117a4e2852aab3509093daa0c07f`; `main`, `stable`, and
-`bootstrap/codex` were then atomically fast-forwarded to that SHA. No
-experiment, deployment, MCP/system, V3, or V4 change occurred.
+`bootstrap/codex` now carry the later post-closeout state synchronization
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No experiment, deployment,
+MCP/system, V3, or V4 change occurred.
+
+## Active V3 Code Intelligence planning
+
+The original roadmap has no V2.4 slice. V3 is the next phase and is currently
+documentation-only: bounded explicit code snapshots, deterministic Python AST
+symbols and syntactic relationships, exact-build forward/reverse impact
+analysis, and mechanical bounded code-context selection.
+
+The active plan is
+`docs/exec-plans/active/v3-capability-layer.md` on
+`task/v3-capability-plan`, created from exact post-closeout baseline
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The branch changes only planning
+and factual documentation. Its current state is:
+
+```text
+change_origin: codex-bootstrap
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed additive schema 5 remains unimplemented
+security_impact: planning-only; explicit bounded snapshots and no live reads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: submit the exact plan SHA to ChatGPT Web for substantive review
+```
+
+No V3 runtime, dependency, migration, MCP/system change, deployment,
+experiment reference, or V4 delegation behavior is present or authorized.

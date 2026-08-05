@@ -983,3 +983,52 @@ merge_status: unmerged
 experiment_eligible: false
 deployed: false
 ```
+
+## 2026-08-05 V2.3 post-closeout state synchronization accepted
+
+- ChatGPT Web accepted the documentation-only state synchronization after
+  verifying the exact V2.3 closeout ancestry and the current permanent-ref
+  state. `main`, `stable`, and `bootstrap/codex` now agree at
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
+- The original accepted V2.3 implementation remains
+  `b4166d30e9190f98c9210266c007f0f0e37e045b`; the original documentation-only
+  closeout remains `aa78b7104adc117a4e2852aab3509093daa0c07f` for historical
+  provenance. No experiment reference or deployment was created.
+
+## 2026-08-05 V3 Code Intelligence documentation-only plan candidate
+
+- The original roadmap has no V2.4 slice. Desktop Codex created
+  `task/v3-capability-plan` from exact baseline
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` and is preparing only the
+  documentation candidate `docs/exec-plans/active/v3-capability-layer.md`.
+- The plan freezes four independently reviewable slices: V3.0 explicit bounded
+  source snapshots and a standard-library Python AST index; V3.1 deterministic
+  symbols and syntactic relationships; V3.2 exact-build bounded impact BFS;
+  and V3.3 mechanical code-context fitting. No V3 runtime, schema-5
+  migration, tests, dependency, MCP/system change, model loop, delegation,
+  deployment, or experiment reference is included.
+- The plan explicitly keeps ChatGPT Web / Mobile as the sole primary reasoning
+  agent, Coding Tools MCP as the only coding execution backend, and all source
+  bytes ephemeral. Unsupported languages, parser failures, digest drift,
+  graph corruption, cursor misuse, and context limits have finite fail-closed
+  outcomes.
+
+```text
+change_origin: codex-bootstrap
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed additive schema 5
+security_impact: planning-only; explicit bounded source snapshots and no live reads
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run baseline checks, commit once, push only the task branch, and submit the exact SHA for Web plan review
+```

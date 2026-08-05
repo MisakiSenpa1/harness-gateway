@@ -32,7 +32,8 @@ ChatGPT Web accepted `b4166d30e9190f98c9210266c007f0f0e37e045b`. The accepted
 implementation adds additive schema-4 recovery through `0004_recovery.sql`;
 the complete suite passed 255 tests with one existing Windows privilege skip.
 Its documentation-only closeout `aa78b7104adc117a4e2852aab3509093daa0c07f`
-is accepted and present on the permanent refs.
+is accepted; the current permanent-ref state is the later synchronization
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
 
 ## Scope
 

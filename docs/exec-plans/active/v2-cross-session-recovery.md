@@ -38,8 +38,9 @@ Merge status: `merged`
 
 Documentation-only closeout: `aa78b7104adc117a4e2852aab3509093daa0c07f`
 
-Permanent refs: `main`, `stable`, and `bootstrap/codex` all point to the
-documentation-only closeout above.
+Permanent-ref state: `main`, `stable`, and `bootstrap/codex` now point to the
+post-closeout synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
+The closeout SHA above remains the original accepted documentation checkpoint.
 
 Implementation scope: `v2.3-only`
 
@@ -1216,7 +1217,9 @@ deployed: false
 ```
 
 After exact documentation closeout acceptance, `main`, `stable`, and
-`bootstrap/codex` were atomically fast-forwarded to
-`aa78b7104adc117a4e2852aab3509093daa0c07f`. The review branch remains because
-the central repository prohibits branch deletion. No experiment reference,
-deployment, MCP transport, V3, or V4 work follows from this closeout.
+`bootstrap/codex` were atomically fast-forwarded through the original closeout
+`aa78b7104adc117a4e2852aab3509093daa0c07f`; the current permanent-ref state
+is the later synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
+The review branch remains because the central repository prohibits branch
+deletion. No experiment reference, deployment, MCP transport, V3, or V4 work
+follows from this closeout.

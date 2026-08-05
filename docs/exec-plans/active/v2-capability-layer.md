@@ -66,6 +66,8 @@ V2.3 documentation closeout: `aa78b7104adc117a4e2852aab3509093daa0c07f`
 
 V2.3 closeout review status: `accepted`
 
+V2.3 permanent-ref state synchronization: `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`
+
 V2.3 merge status: `merged`
 
 Experiment eligible: `false`
@@ -106,8 +108,17 @@ dedicated V2.3 plan was accepted at
 `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation closeout is
 accepted at `23653056b053c76496fbff68824c13fdb0d48300`; the accepted runtime
 implementation is present on the dedicated task branch, and its
-documentation-only closeout was accepted and fast-forwarded to the permanent
-refs at `aa78b7104adc117a4e2852aab3509093daa0c07f`.
+documentation-only closeout was accepted at
+`aa78b7104adc117a4e2852aab3509093daa0c07f`; the permanent refs now carry the
+post-closeout state synchronization through
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
+
+The original roadmap has no V2.4 slice. The next phase is the separate
+documentation-only V3 Code Intelligence plan at
+`docs/exec-plans/active/v3-capability-layer.md`, on
+`task/v3-capability-plan` from exact base
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It is pending ChatGPT Web review;
+no V3 runtime is authorized by this umbrella plan.
 
 ## Required reading
 
@@ -147,8 +158,9 @@ authorization condition for V2.3 is satisfied. ChatGPT Web accepted the
 dedicated V2.3 substantive plan at
 `650c4906fad66efd2bfd9dab457f475a684e31d9` and the implementation at
 `b4166d30e9190f98c9210266c007f0f0e37e045b`; the documentation-only closeout
-`aa78b7104adc117a4e2852aab3509093daa0c07f` is accepted and is now present on
-the permanent refs.
+`aa78b7104adc117a4e2852aab3509093daa0c07f` is accepted; the current permanent
+ref state is the later synchronization
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
 
 ## Slice and branch discipline
 
@@ -165,8 +177,9 @@ The V2.3 planning branch is documentation-only and its substantive plan is
 accepted at `650c4906fad66efd2bfd9dab457f475a684e31d9`; its documentation
 closeout was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The
 implementation branch now contains the accepted implementation and final
-closeout history; `main`, `stable`, and `bootstrap/codex` point to
-`aa78b7104adc117a4e2852aab3509093daa0c07f`. The deleted V2.0/V2.1 names are
+closeout history; `main`, `stable`, and `bootstrap/codex` point to the
+post-closeout state synchronization
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The deleted V2.0/V2.1 names are
 historical.
 During implementation, Desktop Codex works only in the authorized task branch
 and its worktree. It never changes worktree topology, merges, or force-pushes.
@@ -912,6 +925,7 @@ change_origin: codex-bootstrap
 plan_review_status: accepted
 accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
 closeout_sha: aa78b7104adc117a4e2852aab3509093daa0c07f
+permanent_ref_state_sha: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
 implementation_authorized: v2.3-only
 implementation_present: true
 implementation_review_status: accepted
