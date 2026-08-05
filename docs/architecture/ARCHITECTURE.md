@@ -93,8 +93,9 @@ carry the accepted closeout history. It remains undeployed and has no
 experiment reference. The user authorized V2.3-only work on 2026-08-04 after
 dedicated plan acceptance. The documentation closeout is accepted at
 `23653056b053c76496fbff68824c13fdb0d48300`; the first implementation review
-requested six P1 fixes and a broader deterministic recovery matrix. The linear
-fix candidate descends from `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` on
+requested six P1 fixes and a broader deterministic recovery matrix, and its
+linear fix received four additional P1 boundary findings. The current fix
+candidate descends from `43e42e459934b5eb31194a17c41695b4ed687065` on
 `task/v2-cross-session-recovery` and is pending re-review.
 
 V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code

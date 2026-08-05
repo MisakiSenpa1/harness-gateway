@@ -94,7 +94,8 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - The user authorized `v2.3-only` on 2026-08-04 after the accepted V2.3 plan
   and documentation closeout. The isolated implementation branch
   `task/v2-cross-session-recovery` is under Web implementation review; its
-  first candidate received six P1 and one P2 coverage finding, and the current
+  first candidate received six P1 and one P2 coverage finding; the first
+  linear fix then received four additional P1 boundary findings. The current
   linear fix candidate is pending re-review. No permanent ref, experiment,
   deployment, MCP/system change, V3, or V4 change has occurred.
 - Accepted V2.1 facts are `plan_review_status: accepted`,

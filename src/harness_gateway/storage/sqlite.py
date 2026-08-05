@@ -6244,6 +6244,26 @@ class SQLiteStorage:
                 raise MigrationError("recovery schema has an unexpected object")
 
         try:
+            namespace_rows = connection.execute(
+                """
+                SELECT name, type
+                FROM sqlite_schema
+                WHERE lower(name) LIKE '%recovery%'
+                   OR lower(tbl_name) LIKE '%recovery%'
+                """
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise MigrationError("recovery namespace query failed") from exc
+        for row in namespace_rows:
+            name = row["name"]
+            if not isinstance(name, str):
+                raise MigrationError("recovery namespace object name is invalid")
+            if name.startswith("sqlite_autoindex_"):
+                continue
+            if name not in required_names:
+                raise MigrationError("recovery namespace has an unexpected object")
+
+        try:
             for table_name, expected_columns in _RECOVERY_REQUIRED_TABLE_COLUMNS.items():
                 row = objects[table_name]
                 if row["type"] != "table" or row["tbl_name"] != table_name:
@@ -6330,6 +6350,31 @@ class SQLiteStorage:
         """Validate existing recovery rows during initialization/reopen only."""
 
         try:
+            snapshot_rows = connection.execute(
+                "SELECT * FROM recovery_task_snapshots ORDER BY task_id, task_version"
+            ).fetchall()
+            for snapshot_row in snapshot_rows:
+                task_id = str(snapshot_row["task_id"])
+                task_version = int(snapshot_row["task_version"])
+                self._recovery_task_item_from_snapshot_row(
+                    snapshot_row,
+                    task_id=task_id,
+                    task_version=task_version,
+                )
+                task_row = self._recovery_task_row(connection, task_id)
+                if str(snapshot_row["first_captured_at"]) < str(task_row["created_at"]):
+                    raise MigrationError("recovery task snapshot precedes task creation")
+                manifest_link = connection.execute(
+                    """
+                    SELECT 1
+                    FROM recovery_manifests
+                    WHERE task_id = ? AND task_version = ?
+                    LIMIT 1
+                    """,
+                    (task_id, task_version),
+                ).fetchone()
+                if manifest_link is None:
+                    raise MigrationError("recovery task snapshot has no manifest")
             rows = connection.execute(
                 "SELECT * FROM recovery_manifests ORDER BY created_event_sequence"
             ).fetchall()

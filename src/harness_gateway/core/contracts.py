@@ -3681,6 +3681,11 @@ class RecoveryManifest:
         elif any(item.first_omitted_position is None for item in self.omissions):
             raise ValidationError("omissions", "schema 2/3 omission positions are required")
         event_refs = tuple(item for item in self.references if item.source_kind is ContextSourceKind.EVENT)
+        if any(item.source_version > self.event_watermark for item in event_refs):
+            raise ValidationError(
+                "references",
+                "event references must be inside the event watermark",
+            )
         event_omissions = tuple(item for item in self.omissions if item.source_kind is ContextSourceKind.EVENT)
         expected_event_count = len(event_refs) + sum(item.omitted_item_count for item in event_omissions)
         if expected_event_count != self.event_count:
@@ -3858,6 +3863,14 @@ class RecoverySnapshot:
             raise ValidationError("current_task", "must be a TaskRecord")
         if self.current_task.task_id != self.manifest.task_id:
             raise ValidationError("current_task", "must match manifest task")
+        expected_workspace_root_sha256 = hashlib.sha256(
+            self.current_task.workspace_root.encode("utf-8")
+        ).hexdigest()
+        if expected_workspace_root_sha256 != self.manifest.workspace_root_sha256:
+            raise ValidationError(
+                "current_task",
+                "workspace root digest differs from manifest",
+            )
         if not isinstance(self.items, tuple) or len(self.items) != len(self.manifest.references):
             raise ValidationError("items", "must exactly match manifest references")
         if not all(isinstance(item, ContextItem) for item in self.items):

@@ -1179,12 +1179,13 @@ from that exact closeout.
 The implementation branch `task/v2-cross-session-recovery` was created from
 exact closeout `23653056b053c76496fbff68824c13fdb0d48300`, never a stale local
 ref. The first implementation candidate was reviewed with no P0 findings and
-six P1 findings plus one P2 coverage finding. The linear fix preserves the
-exact V2.3 boundary, makes schema-4 migration/readiness atomic, strengthens
+six P1 findings plus one P2 coverage finding. Its linear fix received four
+additional P1 boundary findings. The current fix preserves the exact V2.3
+boundary, makes schema-4 migration/readiness atomic, strengthens
 recovery object readiness and insert guards, fixes task cursor and snapshot-time
 invariants, imports the event packet constant, and expands deterministic
-recovery tests to 19 focused cases and 251 total offline tests. It descends
-from `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` and awaits a new exact-SHA
+recovery tests to 23 focused cases and 255 total offline tests. It descends
+from `43e42e459934b5eb31194a17c41695b4ed687065` and awaits a new exact-SHA
 implementation review.
 
 Report exact branch/base/candidate, files/purpose, commands/results, failures/

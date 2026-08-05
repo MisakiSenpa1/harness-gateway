@@ -200,6 +200,41 @@ class RecoveryStorageTests(unittest.TestCase):
             reopened.initialize()
         reopened.close()
 
+    def test_reopen_rejects_an_orphan_task_snapshot(self) -> None:
+        packet = ContextService(self.storage).build_context(self.task.task_id)
+        with self.storage._transaction() as transaction:
+            transaction.execute(
+                """
+                INSERT INTO recovery_task_snapshots(
+                    task_id, task_version, canonical_task_json,
+                    content_sha256, first_captured_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    self.task.task_id,
+                    self.task.version,
+                    packet.items[0].content,
+                    packet.items[0].provenance.content_sha256,
+                    self.task.created_at,
+                ),
+            )
+        self.storage.close()
+        reopened = SQLiteStorage(self.database)
+        with self.assertRaises(MigrationError):
+            reopened.initialize()
+        reopened.close()
+
+    def test_reopen_rejects_extra_recovery_namespace_index(self) -> None:
+        with self.storage._transaction() as transaction:
+            transaction.execute(
+                "CREATE INDEX idx_tasks_recovery_extra ON tasks(task_id)"
+            )
+        self.storage.close()
+        reopened = SQLiteStorage(self.database)
+        with self.assertRaises(MigrationError):
+            reopened.initialize()
+        reopened.close()
+
     def test_snapshot_reuse_requires_monotonic_capture_time(self) -> None:
         packet = ContextService(self.storage).build_context(self.task.task_id)
         values = iter(

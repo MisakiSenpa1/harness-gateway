@@ -860,8 +860,9 @@ as an experiment. V2.3 substantive planning is accepted at
 `650c4906fad66efd2bfd9dab457f475a684e31d9`; the documentation closeout is
 accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The first
 implementation candidate received six P1 and one P2 coverage finding; its
-linear fix descends from `aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` and is
-pending ChatGPT Web re-review.
+linear fix received four additional P1 boundary findings. The current fix
+descends from `43e42e459934b5eb31194a17c41695b4ed687065` and is pending
+ChatGPT Web re-review.
 
 ```text
 change_origin: codex-bootstrap

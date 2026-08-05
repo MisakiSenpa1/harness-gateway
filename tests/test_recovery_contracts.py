@@ -23,7 +23,9 @@ from harness_gateway.core import (
     RecoveryManifest,
     RecoveryOperationContext,
     RecoveryReference,
+    RecoverySnapshot,
     RecoveryTaskCursor,
+    TaskRecord,
     TaskStatus,
     canonicalize_context_json,
     recovery_manifest_sha256_from_parts,
@@ -124,6 +126,82 @@ class RecoveryContractTests(unittest.TestCase):
         digest = recovery_manifest_sha256_from_parts(**kwargs)
         with self.assertRaises(ValueError):
             RecoveryManifest(**kwargs, manifest_sha256=digest)
+
+    def test_manifest_rejects_event_reference_outside_watermark(self) -> None:
+        task_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        event_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        references = (
+            RecoveryReference(0, ContextSourceKind.TASK, task_id, 0, "1" * 64),
+            RecoveryReference(1, ContextSourceKind.EVENT, event_id, 2, "2" * 64),
+        )
+        kwargs = dict(
+            manifest_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            manifest_schema_version=1,
+            task_id=task_id,
+            task_version=0,
+            workspace_root_sha256="3" * 64,
+            event_count=1,
+            event_watermark=1,
+            packet_schema_version=1,
+            references=references,
+            omissions=(),
+            expected_packet_sha256="4" * 64,
+            created_at="2026-08-05T00:00:00.000000Z",
+            created_event_id="dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            created_event_sequence=3,
+        )
+        digest = recovery_manifest_sha256_from_parts(**kwargs)
+        with self.assertRaises(ValueError):
+            RecoveryManifest(**kwargs, manifest_sha256=digest)
+
+    def test_recovery_snapshot_rejects_workspace_digest_mismatch(self) -> None:
+        task_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        task_item = self._item(
+            ContextSourceKind.TASK,
+            task_id,
+            0,
+            {"workspace_root": "/tmp/project"},
+        )
+        references = (
+            RecoveryReference(
+                0,
+                ContextSourceKind.TASK,
+                task_id,
+                0,
+                task_item.provenance.content_sha256,
+            ),
+        )
+        kwargs = dict(
+            manifest_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            manifest_schema_version=1,
+            task_id=task_id,
+            task_version=0,
+            workspace_root_sha256="f" * 64,
+            event_count=0,
+            event_watermark=0,
+            packet_schema_version=1,
+            references=references,
+            omissions=(),
+            expected_packet_sha256="4" * 64,
+            created_at="2026-08-05T00:00:00.000000Z",
+            created_event_id="dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            created_event_sequence=1,
+        )
+        digest = recovery_manifest_sha256_from_parts(**kwargs)
+        manifest = RecoveryManifest(**kwargs, manifest_sha256=digest)
+        current_task = TaskRecord(
+            task_id=task_id,
+            workspace_root="/tmp/project",
+            title="Recovery",
+            objective="Digest parity",
+            parent_task_id=None,
+            status=TaskStatus.CREATED,
+            version=0,
+            created_at="2026-08-05T00:00:00.000000Z",
+            updated_at="2026-08-05T00:00:00.000000Z",
+        )
+        with self.assertRaises(ValueError):
+            RecoverySnapshot(manifest, current_task, (task_item,))
 
 
 if __name__ == "__main__":

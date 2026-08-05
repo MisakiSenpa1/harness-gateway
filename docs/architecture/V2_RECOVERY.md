@@ -4,8 +4,9 @@ V2.3 adds deterministic cross-session recovery for an already-built schema-1,
 schema-2, or schema-3 `ContextPacket`. It is implemented on the candidate
 branch `task/v2-cross-session-recovery` from the accepted documentation
 closeout `23653056b053c76496fbff68824c13fdb0d48300`; the first candidate was
-reviewed with changes requested and the linear fix is pending re-review. No
-permanent ref or deployment has changed.
+reviewed with changes requested, its linear fix received four additional P1
+boundary findings, and the current fix is pending re-review. No permanent ref
+or deployment has changed.
 
 ## Boundary
 
@@ -69,10 +70,11 @@ manifest.
 ## Verification
 
 The current linear review-fix candidate's local CPython 3.14 run passes the
-complete deterministic suite (`251` tests, one existing Windows directory-link
+complete deterministic suite (`255` tests, one existing Windows directory-link
 privilege skip), `python -m compileall -q src tests`, and `git diff --check`.
-The focused recovery suite has 19 tests covering contract/order rules,
+The focused recovery suite has 23 tests covering contract/order rules,
 schema-2/3 roundtrips, 1,001-event boundaries, cursor continuation and scope,
 capture/reopen/recover, stale and skipped-prefix rejection, migration rollback,
-trigger guards, audit/reference corruption, and finite task errors.
+trigger guards, audit/reference corruption, finite task errors, watermark/digest
+parity, orphan snapshots, and recovery namespace inventory.
 Authoritative Web implementation re-review remains the next checkpoint.

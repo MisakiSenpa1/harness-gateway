@@ -174,8 +174,9 @@ at `650c4906fad66efd2bfd9dab457f475a684e31d9` and its documentation closeout
 was accepted at `23653056b053c76496fbff68824c13fdb0d48300`. The implementation
 candidate is being developed on `task/v2-cross-session-recovery` from that
 exact closeout. Web's first implementation review requested six P1 fixes and
-one test-coverage expansion; the linear fix candidate descends from
-`aa7f65ed9f70adcee1ce9fe67283b8f6721e2829` and is pending re-review. It adds
+one test-coverage expansion; the first linear fix received four additional P1
+boundary findings. The current linear fix descends from
+`43e42e459934b5eb31194a17c41695b4ed687065` and is pending re-review. It adds
 schema 4 through `0004_recovery.sql`, immutable task snapshots, explicit
 UUID-addressed manifests, exact ordered references/omissions, bounded
 task/manifest keyset listing, and deterministic capture/recovery for packet

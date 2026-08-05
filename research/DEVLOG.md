@@ -866,3 +866,41 @@ dependency_impact: none
 production_impact: none
 next_action: push one linear fix candidate and submit its exact SHA for Web re-review
 ```
+
+## 2026-08-05 V2.3 watermark and readiness boundary fixes
+
+- Web re-reviewed exact candidate
+  `43e42e459934b5eb31194a17c41695b4ed687065` with synchronized ancestry,
+  251-test verification, schema-2/schema-3 byte-preserving roundtrip evidence,
+  and no P0 findings. It identified four additional P1 boundaries: event
+  references beyond the manifest watermark, missing workspace-root digest
+  parity in direct `RecoverySnapshot` construction, orphan task snapshots not
+  checked at readiness, and recovery-prefixed indexes on existing core tables.
+- The current linear fix adds contract checks for event horizon membership and
+  current-task workspace digest parity, scans and rejects orphan/malformed task
+  snapshots during recovery history readiness, and rejects any unexpected
+  recovery-namespaced schema object including indexes on non-recovery tables.
+- Recovery coverage now has 23 focused tests and the complete offline suite
+  passes 255 tests with one existing Windows directory-link privilege skip;
+  compileall and diff checks remain passing. The candidate remains unmerged,
+  undeployed, and pending another exact-SHA Web implementation review.
+
+```text
+change_origin: codex-bootstrap
+branch: task/v2-cross-session-recovery
+base_commit: 43e42e459934b5eb31194a17c41695b4ed687065
+plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9
+implementation_authorized: v2.3-only
+implementation_present: true
+implementation_review_status: changes-requested
+implementation_scope: v2.3-only
+merge_status: unmerged
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-4 recovery only
+storage_impact: exact watermark/digest contracts and recovery namespace readiness
+security_impact: bounded, exact-source, fail-closed recovery validation
+dependency_impact: none
+production_impact: none
+next_action: push one linear fix candidate and submit its exact SHA for Web re-review
+```
