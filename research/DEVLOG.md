@@ -1204,7 +1204,7 @@ production_impact: none
 next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA
 ```
 
-## 2026-08-05 V3 plan review correction 5 (linear documentation candidate)
+## 2026-08-05 V3 plan review correction 5 (superseded historical checkpoint)
 
 - ChatGPT Web reviewed exact candidate
   `acaf5bd4a2e9d9ee5fdf7ecc1837e27aca50f2ce` as the single direct child of
@@ -1242,6 +1242,46 @@ deployed: false
 runtime_impact: none
 storage_impact: planning-only; schema-5/schema-6 gates remain unimplemented
 security_impact: planning-only; nullable omission encoding, null-first pagination, finite context tags, and fixed relationship orientation
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
+```
+
+## 2026-08-05 V3 plan review correction 6 (linear documentation candidate)
+
+- ChatGPT Web reviewed exact candidate
+  `05b781dc8fe29b450ab1cf762050a4a38809973e` as the single direct child of
+  `acaf5bd4a2e9d9ee5fdf7ecc1837e27aca50f2ce` against required base
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It returned `changes_requested`
+  with P0=0, one P1, and two P2 findings.
+- P1-28 requires an exact per-file AST omission-inspection set and order,
+  collision-free stable identity for repeated no-span nodes, and a frozen
+  `target_sha256` rule for `unsupported_syntax`. P2-12 changes correction 4's
+  state prose to historical wording, and P2-13 extends the verification matrix
+  for repeated no-span nodes, inspection order/target fixtures, and
+  persistence/count/digest parity.
+- This linear correction remains documentation-only. Runtime, tests,
+  dependencies, migrations, MCP/system state, deployment, experiments,
+  permanent refs, V4, and implementation authorization remain unchanged; source
+  bytes remain ephemeral and are released before the write transaction.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 05b781dc8fe29b450ab1cf762050a4a38809973e
+predecessor_decision: changes_requested
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; schema-5/schema-6 gates remain unimplemented
+security_impact: planning-only; deterministic AST omission ordinals and collision-free nullable omission persistence
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none

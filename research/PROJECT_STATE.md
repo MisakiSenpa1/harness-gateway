@@ -459,8 +459,8 @@ MCP/system change, dependency, or V4 delegation behavior is present.
 
 ChatGPT Web reviewed predecessor candidate
 `d0dd3ea6fad17f8009673bddf92680382c694309` and returned
-`changes_requested` with no P0, five P1, and two P2 findings. The current
-linear child closes those findings by making path/ID pagination keys identical,
+`changes_requested` with no P0, five P1, and two P2 findings. That historical
+linear child closed those findings by making path/ID pagination keys identical,
 freezing module/empty-file and relation spans, defining neighbor-depth impact
 counting, closing all context fact bytes and nullability/orientation, and
 freezing HarnessEvent row schema/timestamp parity plus deterministic payload
@@ -491,12 +491,12 @@ next_action: run baseline verification, create one scoped linear documentation c
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
 
-## V3 plan review correction 5 (current linear documentation candidate)
+## V3 plan review correction 5 (superseded historical checkpoint)
 
 ChatGPT Web reviewed predecessor candidate
 `acaf5bd4a2e9d9ee5fdf7ecc1837e27aca50f2ce` and returned
-`changes_requested` with no P0, three P1, and three P2 findings. The current
-linear child closes the findings by making the no-span `unsupported_syntax`
+`changes_requested` with no P0, three P1, and three P2 findings. That historical
+linear child closed the findings by making the no-span `unsupported_syntax`
 omission representation nullable and deterministic, freezing null-first
 omission target/span ordering across indexes/cursors/anchors, and closing the
 finite code-context candidate tags plus persisted-versus-traversal relationship
@@ -520,6 +520,43 @@ deployed: false
 runtime_impact: none
 storage_impact: planning-only; proposed schema 5/schema 6 gates remain unimplemented
 security_impact: planning-only; deterministic nullable omissions, null-first pagination, typed context tags, and fixed relationship orientation
+dependency_impact: none
+migration_impact: planning-only; migrations 0001-0004 immutable
+production_impact: none
+next_action: run the accepted 255-test baseline, compileall, diff/allowlist/identity/fsck checks, create one linear documentation-only commit, push only task/v3-capability-plan, and resubmit the exact SHA to ChatGPT Web
+```
+
+No V3 runtime or authorization, permanent-ref move, experiment, deployment,
+MCP/system change, dependency, or V4 delegation behavior is present.
+
+## V3 plan review correction 6 (current linear documentation candidate)
+
+ChatGPT Web reviewed predecessor candidate
+`05b781dc8fe29b450ab1cf762050a4a38809973e` and returned
+`changes_requested` with no P0, one P1, and two P2 findings. The current
+linear child closes the findings by freezing the exact per-file AST
+omission-inspection stream and contiguous `omission_ordinal`, making every
+unsupported-syntax omission identity and digest collision-free, and preserving
+the omission cursor/index/order contract. It also marks correction 5 historical
+and extends the verification matrix for repeated no-span nodes and ordinal
+parity.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 05b781dc8fe29b450ab1cf762050a4a38809973e
+predecessor_decision: changes_requested
+required_base: 9e55d3ba9503e4e2531c0e3514191632dcb5fc62
+branch: task/v3-capability-plan
+plan_scope: v3-code-intelligence-only
+plan_review_status: pending-chatgpt-review
+implementation_authorized: false
+implementation_present: false
+implementation_review_status: pending-chatgpt-review
+experiment_eligible: false
+deployed: false
+runtime_impact: none
+storage_impact: planning-only; proposed schema 5/schema 6 gates remain unimplemented
+security_impact: planning-only; deterministic AST omission ordinals and collision-free nullable omission persistence
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
