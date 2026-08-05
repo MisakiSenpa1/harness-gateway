@@ -378,7 +378,7 @@ security_impact: planning-only; explicit bounded snapshots and no live reads
 dependency_impact: none
 migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
-next_action: submit the exact existing closeout SHA 6b17140c2e37d81bff22c0473c63aa7f0a6cb630 to ChatGPT Web for review; do not begin V3 implementation
+next_action: submit the exact closeout candidate SHA supplied in the review handoff to ChatGPT Web for review; do not begin V3 implementation
 ```
 
 No V3 runtime, dependency, migration, MCP/system change, deployment,
