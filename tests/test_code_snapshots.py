@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import shutil
 import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 
@@ -27,6 +28,8 @@ from harness_gateway.core.contracts import (
     CodeSnapshotLookupRequest,
     CodeSourceFile,
     CodeSourceSnapshot,
+    MAX_CAPTURE_PROVENANCE_BYTES,
+    MAX_CODE_FILES,
     MigrationError,
     StorageError,
     TaskStatus,
@@ -34,9 +37,10 @@ from harness_gateway.core.contracts import (
     code_file_list_result_sha256,
     code_snapshot_list_result_sha256,
     code_source_snapshot_sha256,
-    decode_code_cursor,
-    encode_code_cursor,
+    _decode_code_cursor,
+    _encode_code_cursor,
 )
+import harness_gateway.core as public_core
 from harness_gateway.core.events import EventLog, canonicalize_event_payload
 from harness_gateway.core.tasks import TaskStore
 from harness_gateway.storage import SQLiteStorage
@@ -188,9 +192,10 @@ class CodeSnapshotStorageTests(unittest.TestCase):
             )
         )
         self.assertEqual(1, page_two.returned_count)
+        self.assertIsNotNone(page_two.next_cursor)
         self.assertNotEqual(page_one.items[0].build_id, page_two.items[0].build_id)
 
-        cursor = decode_code_cursor(page_one.next_cursor)
+        cursor = _decode_code_cursor(page_one.next_cursor)
         cursor["anchor_build_sha256"] = "0" * 64
         with self.assertRaises(CodeSnapshotError) as raised:
             self.storage.list_code_snapshots(
@@ -199,7 +204,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
                     "gateway",
                     self.workspace_root_sha256,
                     1,
-                    encode_code_cursor(cursor),
+                    _encode_code_cursor(cursor),
                 )
             )
         self.assertEqual(CodeFailureCode.CURSOR_ANCHOR_MISMATCH, raised.exception.code)
@@ -213,6 +218,31 @@ class CodeSnapshotStorageTests(unittest.TestCase):
             )
         )
         self.assertEqual(("a.py",), tuple(item.path_posix for item in file_page.items))
+
+        multi = self._create(
+            self._source_file("a.py", "value = 1\n"),
+            self._source_file("b.py", "value = 2\n"),
+        )
+        first_file_page = self.storage.list_code_files(
+            CodeFileListRequest(
+                self.task.task_id,
+                multi.build.build_id,
+                multi.build.build_sha256,
+                1,
+            )
+        )
+        self.assertIsNotNone(first_file_page.next_cursor)
+        final_file_page = self.storage.list_code_files(
+            CodeFileListRequest(
+                self.task.task_id,
+                multi.build.build_id,
+                multi.build.build_sha256,
+                1,
+                first_file_page.next_cursor,
+            )
+        )
+        self.assertEqual(1, final_file_page.returned_count)
+        self.assertIsNone(final_file_page.next_cursor)
 
     def test_scope_digest_and_immutable_rows_fail_closed(self) -> None:
         result = self._create(self._source_file("a.py", "answer = 42\n"))
@@ -240,7 +270,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
 
     def test_rejects_invalid_utf8_and_noncanonical_source_order(self) -> None:
         invalid = b"\xff"
-        with self.assertRaises(ValueError):
+        with self.assertRaises(CodeSnapshotError) as invalid_source:
             CodeSourceFile(
                 "bad.py",
                 len(invalid),
@@ -249,6 +279,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
                 None,
                 invalid,
             )
+        self.assertEqual(CodeFailureCode.INVALID_SNAPSHOT, invalid_source.exception.code)
         first = self._source_file("b.py", "b = 1\n")
         second = self._source_file("a.py", "a = 1\n")
         digest = code_source_snapshot_sha256(
@@ -259,11 +290,12 @@ class CodeSnapshotStorageTests(unittest.TestCase):
             parser_profile_id="snapshot-v1",
             files=(first, second),
         )
-        with self.assertRaises(ValueError):
+        with self.assertRaises(CodeSnapshotError) as noncanonical_order:
             CodeSourceSnapshot(
                 "gateway", self.task.task_id, self.workspace_root_sha256,
                 "desktop-codex", "snapshot-v1", (first, second), digest,
             )
+        self.assertEqual(CodeFailureCode.INVALID_PATH, noncanonical_order.exception.code)
 
     def test_provenance_is_nfc_normalized_and_bom_is_rejected(self) -> None:
         composed = self._source_file("unicode.py", "value = 1\n", provenance="é")
@@ -272,7 +304,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
         self.assertEqual(self._snapshot(composed), self._snapshot(decomposed))
 
         bom = b"\xef\xbb\xbfvalue = 1\n"
-        with self.assertRaises(ValueError):
+        with self.assertRaises(CodeSnapshotError) as bom_error:
             CodeSourceFile(
                 "bom.py",
                 len(bom),
@@ -281,6 +313,130 @@ class CodeSnapshotStorageTests(unittest.TestCase):
                 None,
                 bom,
             )
+        self.assertEqual(CodeFailureCode.INVALID_SNAPSHOT, bom_error.exception.code)
+
+    def test_v30_input_failures_use_finite_codes_and_cursor_is_opaque(self) -> None:
+        """Caller-facing V3.0 validation never leaks generic ValidationError."""
+
+        source_bytes = b"x\n"
+        digest = hashlib.sha256(source_bytes).hexdigest()
+        with self.assertRaises(CodeSnapshotError) as invalid_path:
+            CodeSourceFile("../escape.py", len(source_bytes), digest, "python", None, source_bytes)
+        self.assertEqual(CodeFailureCode.INVALID_PATH, invalid_path.exception.code)
+
+        with self.assertRaises(CodeSnapshotError) as too_large:
+            CodeSourceFile(
+                "large.py",
+                1,
+                digest,
+                "python",
+                "p" * 513,
+                source_bytes,
+            )
+        self.assertEqual(CodeFailureCode.BOUND_EXCEEDED, too_large.exception.code)
+
+        with self.assertRaises(CodeSnapshotError) as bad_capture:
+            CodeSourceSnapshot(
+                "gateway",
+                self.task.task_id,
+                self.workspace_root_sha256,
+                "bad capture id",
+                "snapshot-v1",
+                (),
+                "0" * 64,
+            )
+        self.assertEqual(CodeFailureCode.INVALID_SNAPSHOT, bad_capture.exception.code)
+
+        duplicate = self._source_file("duplicate.py", "x\n")
+        duplicate_digest = code_source_snapshot_sha256(
+            project_id="gateway",
+            operation_task_id=self.task.task_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+            capture_provenance="desktop-codex",
+            parser_profile_id="snapshot-v1",
+            files=(duplicate, duplicate),
+        )
+        with self.assertRaises(CodeSnapshotError) as duplicate_error:
+            CodeSourceSnapshot(
+                "gateway",
+                self.task.task_id,
+                self.workspace_root_sha256,
+                "desktop-codex",
+                "snapshot-v1",
+                (duplicate, duplicate),
+                duplicate_digest,
+            )
+        self.assertEqual(CodeFailureCode.INVALID_PATH, duplicate_error.exception.code)
+
+        with self.assertRaises(CodeSnapshotError) as file_count_error:
+            CodeSourceSnapshot(
+                "gateway",
+                self.task.task_id,
+                self.workspace_root_sha256,
+                "desktop-codex",
+                "snapshot-v1",
+                (duplicate,) * (MAX_CODE_FILES + 1),
+                "0" * 64,
+            )
+        self.assertEqual(CodeFailureCode.BOUND_EXCEEDED, file_count_error.exception.code)
+
+        with self.assertRaises(CodeSnapshotError) as actor_error:
+            CodeSnapshotCreateRequest(
+                self._snapshot(duplicate),
+                "a" * 257,
+                "trace",
+            )
+        self.assertEqual(CodeFailureCode.BOUND_EXCEEDED, actor_error.exception.code)
+
+        signature = inspect.signature(SQLiteStorage.create_code_snapshot)
+        self.assertEqual(["self", "request"], list(signature.parameters))
+        self.assertFalse(hasattr(public_core, "encode_code_cursor"))
+        self.assertFalse(hasattr(public_core, "decode_code_cursor"))
+
+    def test_capture_provenance_bound_is_exactly_128_bytes(self) -> None:
+        """The accepted amendment is exercised at both sides of its boundary."""
+
+        self.assertEqual(128, MAX_CAPTURE_PROVENANCE_BYTES)
+        capture = "c" * MAX_CAPTURE_PROVENANCE_BYTES
+        digest = code_source_snapshot_sha256(
+            project_id="gateway",
+            operation_task_id=self.task.task_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+            capture_provenance=capture,
+            parser_profile_id="snapshot-v1",
+            files=(),
+        )
+        snapshot = CodeSourceSnapshot(
+            "gateway",
+            self.task.task_id,
+            self.workspace_root_sha256,
+            capture,
+            "snapshot-v1",
+            (),
+            digest,
+        )
+        before = self.storage._require_connection().execute(
+            "SELECT count(*) FROM code_snapshot_builds"
+        ).fetchone()[0]
+        created = self.storage.create_code_snapshot(
+            CodeSnapshotCreateRequest(snapshot, "codex", "capture-boundary")
+        )
+        self.assertTrue(created.created)
+        self.assertEqual(before + 1, self.storage._require_connection().execute(
+            "SELECT count(*) FROM code_snapshot_builds"
+        ).fetchone()[0])
+
+        with self.assertRaises(CodeSnapshotError) as over_limit:
+            CodeSourceSnapshot(
+                "gateway",
+                self.task.task_id,
+                self.workspace_root_sha256,
+                capture + "c",
+                "snapshot-v1",
+                (),
+                "0" * 64,
+            )
+        self.assertEqual(CodeFailureCode.BOUND_EXCEEDED, over_limit.exception.code)
 
     def test_identity_collision_timestamp_and_terminal_write_failures(self) -> None:
         source = self._source_file("collision.py", "value = 1\n")
@@ -293,7 +449,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
             "SELECT count(*) FROM code_snapshot_builds"
         ).fetchone()[0]
         with self.assertRaises(CodeSnapshotError) as invalid_timestamp:
-            self.storage.create_code_snapshot(
+            self.storage._create_code_snapshot(
                 CodeSnapshotCreateRequest(
                     self._snapshot(self._source_file("timestamp.py", "x = 1\n")),
                     "codex",
@@ -311,7 +467,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
         ).fetchone()[0]
         existing_event_id = EventLog(self.storage).query_events(task_id=self.task.task_id)[0].event_id
         with self.assertRaises(CodeSnapshotError) as rollback_error:
-            self.storage.create_code_snapshot(
+            self.storage._create_code_snapshot(
                 CodeSnapshotCreateRequest(
                     self._snapshot(self._source_file("rollback.py", "x = 4\n")),
                     "codex",
@@ -404,6 +560,51 @@ class CodeSnapshotStorageTests(unittest.TestCase):
             )
         self.assertEqual(CodeFailureCode.INVALID_SCOPE, missing_scope.exception.code)
 
+    def test_foreign_scope_precedes_build_decode_and_cursor_decode(self) -> None:
+        """A foreign build never leaks row/cursor decode failures."""
+
+        other = TaskStore(self.storage).create_task(
+            self.workspace,
+            "scope precedence task",
+            "verify raw scope first",
+            actor="codex",
+            trace_id="scope-precedence-task",
+        )
+        other_root_sha256 = hashlib.sha256(other.workspace_root.encode("utf-8")).hexdigest()
+        result = self._create(
+            self._source_file("foreign.py", "x = 1\n"),
+            task_id=other.task_id,
+            workspace_root_sha256=other_root_sha256,
+        )
+
+        original_loader = self.storage._code_build_from_row
+        self.storage._code_build_from_row = lambda row: (_ for _ in ()).throw(
+            AssertionError("foreign build should be rejected before row decoding")
+        )
+        try:
+            with self.assertRaises(CodeSnapshotError) as get_error:
+                self.storage.get_code_snapshot(
+                    CodeSnapshotLookupRequest(
+                        self.task.task_id,
+                        result.build.build_id,
+                        result.build.build_sha256,
+                    )
+                )
+            self.assertEqual(CodeFailureCode.INVALID_SCOPE, get_error.exception.code)
+            with self.assertRaises(CodeSnapshotError) as file_error:
+                self.storage.list_code_files(
+                    CodeFileListRequest(
+                        self.task.task_id,
+                        result.build.build_id,
+                        result.build.build_sha256,
+                        1,
+                        "!malformed-cursor",
+                    )
+                )
+            self.assertEqual(CodeFailureCode.INVALID_SCOPE, file_error.exception.code)
+        finally:
+            self.storage._code_build_from_row = original_loader
+
     def test_malformed_cursor_and_result_digest_bindings_fail_closed(self) -> None:
         self._create(self._source_file("a.py", "a = 1\n"))
         self._create(self._source_file("b.py", "b = 1\n"))
@@ -427,7 +628,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
                 page.returned_count,
                 "0" * 64,
             )
-        cursor = decode_code_cursor(page.next_cursor)
+        cursor = _decode_code_cursor(page.next_cursor)
         cursor["after_build_id"] = "not-a-uuid"
         with self.assertRaises(CodeSnapshotError) as malformed_snapshot_cursor:
             self.storage.list_code_snapshots(
@@ -436,7 +637,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
                     "gateway",
                     self.workspace_root_sha256,
                     1,
-                    encode_code_cursor(cursor),
+                    _encode_code_cursor(cursor),
                 )
             )
         self.assertEqual(
@@ -461,7 +662,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
             file_page.result_sha256,
             code_file_list_result_sha256(file_page.items, None, file_page.returned_count),
         )
-        file_cursor = decode_code_cursor(file_page.next_cursor)
+        file_cursor = _decode_code_cursor(file_page.next_cursor)
         file_cursor["after_file_ordinal"] = -1
         with self.assertRaises(CodeSnapshotError) as malformed_file_cursor:
             self.storage.list_code_files(
@@ -470,7 +671,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
                     multi.build.build_id,
                     multi.build.build_sha256,
                     1,
-                    encode_code_cursor(file_cursor),
+                    _encode_code_cursor(file_cursor),
                 )
             )
         self.assertEqual(
@@ -560,6 +761,197 @@ class CodeSnapshotStorageTests(unittest.TestCase):
                 "SELECT 1 FROM harness_events WHERE event_id = ?", (event_id,)
             ).fetchone()
         )
+
+    def test_code_row_loaders_fail_closed_on_real_and_blob_storage_classes(self) -> None:
+        result = self._create(self._source_file("types.py", "x = 1\n"))
+        build = result.build
+        connection = self.storage._require_connection()
+
+        malformed_build = connection.execute(
+            """
+            SELECT CAST(build_id AS BLOB) AS build_id, project_id,
+                   operation_task_id, workspace_root_sha256,
+                   capture_provenance, parser_profile_id, manifest_sha256,
+                   file_count, total_bytes, build_sha256, created_at,
+                   audit_event_id, actor, trace_id, audit_payload_json,
+                   audit_payload_sha256
+            FROM code_snapshot_builds WHERE build_id = ?
+            """,
+            (build.build_id,),
+        ).fetchone()
+        with self.assertRaises(CodeSnapshotError):
+            self.storage._code_build_from_row(malformed_build)
+
+        malformed_file = connection.execute(
+            """
+            SELECT build_id, CAST(file_ordinal AS REAL) AS file_ordinal,
+                   file_id, path_posix, language, source_provenance_sha256,
+                   byte_length, content_sha256, file_sha256, parser_status
+            FROM code_snapshot_files WHERE build_id = ?
+            """,
+            (build.build_id,),
+        ).fetchone()
+        with self.assertRaises(CodeSnapshotError):
+            self.storage._code_file_from_row(malformed_file)
+
+        event_row = connection.execute(
+            """
+            SELECT CAST(sequence AS REAL) AS sequence, event_id, task_id,
+                   event_type, actor, trace_id, parent_event_id,
+                   payload_json, occurred_at, CAST(schema_version AS BLOB)
+                   AS schema_version
+            FROM harness_events WHERE event_id = ?
+            """,
+            (build.audit_event_id,),
+        ).fetchone()
+        with self.assertRaises(StorageError):
+            self.storage._context_event_from_row(event_row)
+
+        # The migration also rejects malformed storage classes before any
+        # Python row adapter can observe them.
+        values = (
+            build.build_id,
+            1.5,
+            "f" * 64,
+            "types-extra.py",
+            "python",
+            None,
+            0,
+            "0" * 64,
+            "0" * 64,
+            "snapshot_only",
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO code_snapshot_files(
+                    build_id, file_ordinal, file_id, path_posix, language,
+                    source_provenance_sha256, byte_length, content_sha256,
+                    file_sha256, parser_status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                values,
+            )
+
+        blob_path_values = (
+            build.build_id,
+            1,
+            "d" * 64,
+            sqlite3.Binary(b"blob-path.py"),
+            "python",
+            None,
+            0,
+            "1" * 64,
+            "1" * 64,
+            "snapshot_only",
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO code_snapshot_files(
+                    build_id, file_ordinal, file_id, path_posix, language,
+                    source_provenance_sha256, byte_length, content_sha256,
+                    file_sha256, parser_status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                blob_path_values,
+            )
+
+    def test_idempotent_duplicate_revalidates_children_inside_write_transaction(self) -> None:
+        result = self._create(self._source_file("race.py", "x = 1\n"))
+        original_transaction = self.storage._transaction
+        injected = False
+
+        @contextmanager
+        def transaction_with_child_injection():
+            nonlocal injected
+            with original_transaction() as transaction:
+                if not injected:
+                    injected = True
+                    transaction.execute(
+                        """
+                        INSERT INTO code_snapshot_files(
+                            build_id, file_ordinal, file_id, path_posix,
+                            language, source_provenance_sha256, byte_length,
+                            content_sha256, file_sha256, parser_status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            result.build.build_id,
+                            1,
+                            "e" * 64,
+                            "race-extra.py",
+                            "python",
+                            None,
+                            0,
+                            "0" * 64,
+                            "0" * 64,
+                            "snapshot_only",
+                        ),
+                    )
+                yield transaction
+
+        self.storage._transaction = transaction_with_child_injection
+        try:
+            with self.assertRaises(CodeSnapshotError) as raised:
+                self._create(self._source_file("race.py", "x = 1\n"))
+            self.assertEqual(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                raised.exception.code,
+            )
+        finally:
+            self.storage._transaction = original_transaction
+        self.assertEqual(
+            1,
+            self.storage._require_connection().execute(
+                "SELECT count(*) FROM code_snapshot_files WHERE build_id = ?",
+                (result.build.build_id,),
+            ).fetchone()[0],
+        )
+
+    def test_create_rolls_back_event_build_file_link_and_precommit_failures(self) -> None:
+        """Every post-validation write failure leaves no partial V3.0 history."""
+
+        connection = self.storage._require_connection()
+        baseline = tuple(
+            connection.execute(query).fetchone()[0]
+            for query in (
+                "SELECT count(*) FROM harness_events WHERE event_type = 'code.snapshot_built'",
+                "SELECT count(*) FROM code_snapshot_builds",
+                "SELECT count(*) FROM code_snapshot_files",
+                "SELECT count(*) FROM code_snapshot_audit_links",
+            )
+        )
+        hooks = ("_insert_event", "_verify_code_build_rows", "_code_precommit_fk_check")
+        for ordinal, hook_name in enumerate(hooks):
+            original = getattr(self.storage, hook_name)
+
+            def fail_after_hook(*_args, **_kwargs):
+                raise CodeSnapshotError(
+                    CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                    "injected V3.0 rollback failure",
+                )
+
+            setattr(self.storage, hook_name, fail_after_hook)
+            try:
+                with self.assertRaises(CodeSnapshotError) as raised:
+                    self._create(self._source_file(f"rollback-{ordinal}.py", "x = 1\n"))
+                self.assertEqual(
+                    CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                    raised.exception.code,
+                )
+            finally:
+                setattr(self.storage, hook_name, original)
+            current = tuple(
+                connection.execute(query).fetchone()[0]
+                for query in (
+                    "SELECT count(*) FROM harness_events WHERE event_type = 'code.snapshot_built'",
+                    "SELECT count(*) FROM code_snapshot_builds",
+                    "SELECT count(*) FROM code_snapshot_files",
+                    "SELECT count(*) FROM code_snapshot_audit_links",
+                )
+            )
+            self.assertEqual(baseline, current, hook_name)
 
     def test_code_migration_rejects_v31_objects_before_upgrade(self) -> None:
         with tempfile.TemporaryDirectory() as migration_root:

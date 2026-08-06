@@ -1093,7 +1093,16 @@ accepted and a 129-byte ID is rejected before any write; no source or capture
 value beyond the bounded identifier is persisted. This amendment changes no
 V3.1, V3.2, or V3.3 behavior and does not authorize another slice.
 
-The amendment is documentation-only until the exact implementation candidate
-is resubmitted for Web review. Its required adversarial coverage is the
+The amendment itself was documentation-only and has been accepted by Web at
+the SHA recorded below. Its required implementation coverage is the
 acceptance/rejection pair in verification-matrix item 2 plus migration/readiness
 parity in items 4 and 5.
+
+```text
+amendment_scope: v3.0-only
+amendment_reason: resolve P1-06 capture-provenance bound contradiction
+amendment_bound: MAX_CAPTURE_PROVENANCE_BYTES=128
+amendment_review_status: accepted
+amendment_review_sha: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+implementation_authorized: v3.0-only
+```

@@ -38,8 +38,8 @@ from harness_gateway.core.contracts import (
     code_file_list_result_sha256,
     code_file_sha256,
     code_snapshot_list_result_sha256,
-    decode_code_cursor,
-    encode_code_cursor,
+    _decode_code_cursor,
+    _encode_code_cursor,
     CONTEXT_PACKET_SCHEMA_VERSION,
     EVENT_SCHEMA_VERSION,
     MAX_CONTEXT_EVENT_CANDIDATES,
@@ -7309,25 +7309,41 @@ class SQLiteStorage:
         ).fetchone()
         if row is None:
             raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "operation task is absent")
-        return self._task_from_row(row)
+        # Code snapshot scope must fail closed on SQLite storage-class drift.
+        # Do not let ``str()``/``int()`` in the generic row adapter turn a
+        # malformed REAL/BLOB row into an apparently valid task contract.
+        return self._context_task_from_row(row)
 
     @classmethod
     def _code_file_from_row(cls, row: sqlite3.Row) -> CodeFileFact:
         try:
+            text_fields = (
+                "build_id",
+                "file_id",
+                "path_posix",
+                "language",
+                "content_sha256",
+                "file_sha256",
+                "parser_status",
+            )
+            if any(type(row[field]) is not str for field in text_fields):
+                raise TypeError("code file text field has an invalid SQLite type")
             source_provenance_sha256 = row["source_provenance_sha256"]
-            if source_provenance_sha256 is not None and not isinstance(source_provenance_sha256, str):
+            if source_provenance_sha256 is not None and type(source_provenance_sha256) is not str:
                 raise TypeError("source provenance digest is not text")
+            if type(row["file_ordinal"]) is not int or type(row["byte_length"]) is not int:
+                raise TypeError("code file integer field has an invalid SQLite type")
             return CodeFileFact(
-                snapshot_build_id=str(row["build_id"]),
-                file_ordinal=int(row["file_ordinal"]),
-                file_id=str(row["file_id"]),
-                path_posix=str(row["path_posix"]),
-                language=str(row["language"]),
+                snapshot_build_id=row["build_id"],
+                file_ordinal=row["file_ordinal"],
+                file_id=row["file_id"],
+                path_posix=row["path_posix"],
+                language=row["language"],
                 source_provenance_sha256=source_provenance_sha256,
-                byte_length=int(row["byte_length"]),
-                content_sha256=str(row["content_sha256"]),
-                file_sha256=str(row["file_sha256"]),
-                parser_status=str(row["parser_status"]),
+                byte_length=row["byte_length"],
+                content_sha256=row["content_sha256"],
+                file_sha256=row["file_sha256"],
+                parser_status=row["parser_status"],
             )
         except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
             raise CodeSnapshotError(
@@ -7338,23 +7354,43 @@ class SQLiteStorage:
     @classmethod
     def _code_build_from_row(cls, row: sqlite3.Row) -> CodeSnapshotBuild:
         try:
+            text_fields = (
+                "build_id",
+                "project_id",
+                "operation_task_id",
+                "workspace_root_sha256",
+                "capture_provenance",
+                "parser_profile_id",
+                "manifest_sha256",
+                "build_sha256",
+                "created_at",
+                "audit_event_id",
+                "actor",
+                "trace_id",
+                "audit_payload_json",
+                "audit_payload_sha256",
+            )
+            if any(type(row[field]) is not str for field in text_fields):
+                raise TypeError("code build text field has an invalid SQLite type")
+            if type(row["file_count"]) is not int or type(row["total_bytes"]) is not int:
+                raise TypeError("code build integer field has an invalid SQLite type")
             return CodeSnapshotBuild(
-                build_id=str(row["build_id"]),
-                project_id=str(row["project_id"]),
-                operation_task_id=str(row["operation_task_id"]),
-                workspace_root_sha256=str(row["workspace_root_sha256"]),
-                capture_provenance=str(row["capture_provenance"]),
-                parser_profile_id=str(row["parser_profile_id"]),
-                manifest_sha256=str(row["manifest_sha256"]),
-                file_count=int(row["file_count"]),
-                total_bytes=int(row["total_bytes"]),
-                created_at=str(row["created_at"]),
-                audit_event_id=str(row["audit_event_id"]),
-                actor=str(row["actor"]),
-                trace_id=str(row["trace_id"]),
-                audit_payload_json=str(row["audit_payload_json"]),
-                audit_payload_sha256=str(row["audit_payload_sha256"]),
-                build_sha256=str(row["build_sha256"]),
+                build_id=row["build_id"],
+                project_id=row["project_id"],
+                operation_task_id=row["operation_task_id"],
+                workspace_root_sha256=row["workspace_root_sha256"],
+                capture_provenance=row["capture_provenance"],
+                parser_profile_id=row["parser_profile_id"],
+                manifest_sha256=row["manifest_sha256"],
+                file_count=row["file_count"],
+                total_bytes=row["total_bytes"],
+                created_at=row["created_at"],
+                audit_event_id=row["audit_event_id"],
+                actor=row["actor"],
+                trace_id=row["trace_id"],
+                audit_payload_json=row["audit_payload_json"],
+                audit_payload_sha256=row["audit_payload_sha256"],
+                build_sha256=row["build_sha256"],
             )
         except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
             raise CodeSnapshotError(
@@ -7640,7 +7676,10 @@ class SQLiteStorage:
             ).fetchone()
             if event_row is None:
                 raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "code audit event is absent")
-            event = self._event_from_row(event_row)
+            # The generic event adapter intentionally normalizes values for
+            # legacy callers. V3.0 persistence verification must instead
+            # reject any SQLite storage-class drift (REAL/BLOB/etc.).
+            event = self._context_event_from_row(event_row)
             expected_payload = self._code_audit_payload(
                 build_id=build.build_id,
                 build_sha256=build.build_sha256,
@@ -7661,7 +7700,12 @@ class SQLiteStorage:
                 """,
                 (build.operation_task_id, event.sequence),
             ).fetchone()
-            expected_parent = str(parent_row["event_id"]) if parent_row is not None else None
+            if parent_row is not None and type(parent_row["event_id"]) is not str:
+                raise CodeSnapshotError(
+                    CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                    "code parent event identity has an invalid SQLite type",
+                )
+            expected_parent = parent_row["event_id"] if parent_row is not None else None
             if (
                 event.task_id != build.operation_task_id
                 or event.event_type != _CODE_SNAPSHOT_BUILT_EVENT
@@ -7679,9 +7723,20 @@ class SQLiteStorage:
                 "SELECT * FROM code_snapshot_audit_links WHERE build_id = ?",
                 (build.build_id,),
             ).fetchone()
-            if link is None or any(
+            link_fields = (
+                "build_id",
+                "event_id",
+                "task_id",
+                "build_sha256",
+                "actor",
+                "trace_id",
+                "audit_payload_json",
+                "audit_payload_sha256",
+            )
+            if link is None or any(type(link[field]) is not str for field in link_fields) or any(
                 link[field] != expected
                 for field, expected in (
+                    ("build_id", build.build_id),
                     ("event_id", build.audit_event_id),
                     ("task_id", build.operation_task_id),
                     ("build_sha256", build.build_sha256),
@@ -7743,7 +7798,8 @@ class SQLiteStorage:
             or build_event is None
             or link is None
             or child_count is None
-            or int(child_count["count"]) != build.file_count
+            or type(child_count["count"]) is not int
+            or child_count["count"] != build.file_count
         ):
             raise CodeSnapshotError(
                 CodeFailureCode.BUILD_IDENTITY_MISMATCH,
@@ -7775,7 +7831,7 @@ class SQLiteStorage:
             ).fetchall()
             for event_row in event_rows:
                 event_id = event_row["event_id"]
-                if not isinstance(event_id, str):
+                if type(event_id) is not str:
                     raise CodeSnapshotError(
                         CodeFailureCode.BUILD_IDENTITY_MISMATCH,
                         "code audit event identity is invalid",
@@ -7788,7 +7844,7 @@ class SQLiteStorage:
                     """,
                     (event_id,),
                 ).fetchall()
-                if len(link_rows) != 1 or not isinstance(link_rows[0]["build_id"], str):
+                if len(link_rows) != 1 or type(link_rows[0]["build_id"]) is not str:
                     raise CodeSnapshotError(
                         CodeFailureCode.BUILD_IDENTITY_MISMATCH,
                         "code audit event is not linked exactly once",
@@ -7815,6 +7871,22 @@ class SQLiteStorage:
             raise MigrationError("code snapshot history validation failed") from exc
 
     def create_code_snapshot(
+        self,
+        request: CodeSnapshotCreateRequest,
+    ) -> CodeSnapshotCreateResult:
+        """Persist one explicit bounded source manifest.
+
+        The public V3.0 boundary accepts exactly the typed request contract.
+        Deterministic fault-injection factories live on the private helper so
+        callers cannot smuggle an unbounded construction/dict seam into the
+        storage API.
+        """
+
+        return self._create_code_snapshot(
+            request,
+        )
+
+    def _create_code_snapshot(
         self,
         request: CodeSnapshotCreateRequest,
         *,
@@ -7911,8 +7983,9 @@ class SQLiteStorage:
 
         try:
             # A preflight read performs complete historic verification without a
-            # write lock.  The short write transaction below only revalidates the
-            # task/digest row before returning the immutable result.
+            # write lock. The short write transaction must repeat the complete
+            # identity/file/event/link verification before returning an existing
+            # result; checking only build IDs leaves an append-child TOCTOU gap.
             for _attempt in range(2):
                 with self._read_transaction() as transaction:
                     self._code_validate_operation_task(
@@ -7943,16 +8016,22 @@ class SQLiteStorage:
                             workspace_root_sha256,
                             require_nonterminal=True,
                         )
-                        stable_row = transaction.execute(
-                            "SELECT build_id, build_sha256 FROM code_snapshot_builds WHERE build_sha256 = ?",
-                            (build_sha256,),
-                        ).fetchone()
-                        if (
-                            stable_row is not None
-                            and stable_row["build_id"] == existing.build_id
-                            and stable_row["build_sha256"] == existing.build_sha256
-                        ):
-                            return CodeSnapshotCreateResult(existing, False)
+                        stable_existing = self._code_existing_build_for_prepared_snapshot(
+                            transaction,
+                            build_sha256=build_sha256,
+                            project_id=project_id,
+                            operation_task_id=operation_task_id,
+                            workspace_root_sha256=workspace_root_sha256,
+                            capture_provenance=capture_provenance,
+                            parser_profile_id=parser_profile_id,
+                            manifest_sha256=manifest_sha256,
+                            total_bytes=total_bytes,
+                            actor=actor,
+                            trace_id=trace_id,
+                            prepared_files=provisional_files,
+                        )
+                        if stable_existing is not None:
+                            return CodeSnapshotCreateResult(stable_existing, False)
                     continue
 
                 retry_idempotent_read = False
@@ -7977,7 +8056,12 @@ class SQLiteStorage:
                             """,
                             (operation_task_id,),
                         ).fetchone()
-                        parent_event_id = str(parent_row["event_id"]) if parent_row is not None else None
+                        if parent_row is not None and type(parent_row["event_id"]) is not str:
+                            raise CodeSnapshotError(
+                                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                                "code parent event identity has an invalid SQLite type",
+                            )
+                        parent_event_id = parent_row["event_id"] if parent_row is not None else None
                         payload_json = self._code_audit_payload(
                             build_id=build_id,
                             build_sha256=build_sha256,
@@ -8143,7 +8227,7 @@ class SQLiteStorage:
                 after_created_at: str | None = None
                 after_build_id: str | None = None
                 if request.cursor is not None:
-                    cursor = decode_code_cursor(request.cursor)
+                    cursor = _decode_code_cursor(request.cursor)
                     self._code_cursor_fields(
                         cursor,
                         frozenset(
@@ -8214,7 +8298,7 @@ class SQLiteStorage:
                     candidate_more = index + 1 < len(rows)
                     candidate_cursor = None
                     if candidate_more:
-                        candidate_cursor = encode_code_cursor(
+                        candidate_cursor = _encode_code_cursor(
                             {
                                 "after_build_id": build.build_id,
                                 "after_created_at": build.created_at,
@@ -8246,7 +8330,7 @@ class SQLiteStorage:
                 next_cursor = None
                 if more and builds:
                     last = builds[-1]
-                    next_cursor = encode_code_cursor(
+                    next_cursor = _encode_code_cursor(
                         {
                             "after_build_id": last.build_id,
                             "after_created_at": last.created_at,
@@ -8287,9 +8371,15 @@ class SQLiteStorage:
                 ).fetchone()
                 if row is None:
                     raise CodeSnapshotError(CodeFailureCode.BUILD_NOT_FOUND, "snapshot build is absent")
-                build = self._code_build_from_row(row)
-                if build.operation_task_id != request.operation_task_id:
+                # Check the persisted scope using the raw, bounded SQLite
+                # scalar before constructing/validating a potentially foreign
+                # (or corrupted) build row.  Scope is the first applicable
+                # failure and must not be masked by row decoding.
+                if row["operation_task_id"] != request.operation_task_id:
                     raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot build scope differs")
+                if type(row["operation_task_id"]) is not str:
+                    raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "snapshot build scope is invalid")
+                build = self._code_build_from_row(row)
                 self._code_validate_operation_task(
                     transaction,
                     request.operation_task_id,
@@ -8328,9 +8418,13 @@ class SQLiteStorage:
                 ).fetchone()
                 if build_row is None:
                     raise CodeSnapshotError(CodeFailureCode.BUILD_NOT_FOUND, "snapshot build is absent")
-                build = self._code_build_from_row(build_row)
-                if build.operation_task_id != request.operation_task_id:
+                # As with exact lookup, resolve task scope before decoding the
+                # foreign build or its continuation cursor.
+                if build_row["operation_task_id"] != request.operation_task_id:
                     raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot build scope differs")
+                if type(build_row["operation_task_id"]) is not str:
+                    raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "snapshot build scope is invalid")
+                build = self._code_build_from_row(build_row)
                 self._code_validate_operation_task(
                     transaction,
                     request.operation_task_id,
@@ -8343,7 +8437,7 @@ class SQLiteStorage:
                 after_ordinal: int | None = None
                 after_file_id: str | None = None
                 if request.cursor is not None:
-                    cursor = decode_code_cursor(request.cursor)
+                    cursor = _decode_code_cursor(request.cursor)
                     self._code_cursor_fields(
                         cursor,
                         frozenset(
@@ -8405,7 +8499,7 @@ class SQLiteStorage:
                     candidate_more = index + 1 < len(rows)
                     candidate_cursor = None
                     if candidate_more:
-                        candidate_cursor = encode_code_cursor(
+                        candidate_cursor = _encode_code_cursor(
                             {
                                 "after_file_id": fact.file_id,
                                 "after_file_ordinal": fact.file_ordinal,
@@ -8436,7 +8530,7 @@ class SQLiteStorage:
                 next_cursor = None
                 if more and facts:
                     last = facts[-1]
-                    next_cursor = encode_code_cursor(
+                    next_cursor = _encode_code_cursor(
                         {
                             "after_file_id": last.file_id,
                             "after_file_ordinal": last.file_ordinal,

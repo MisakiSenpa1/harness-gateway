@@ -1380,3 +1380,62 @@ production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: commit and push only task/v3-code-snapshot, then submit the exact candidate SHA for ChatGPT Web implementation review
 ```
+
+## 2026-08-07 V3.0 implementation correction after Web review
+
+- ChatGPT Web reviewed predecessor implementation candidate
+  `8433130b7f7f90aa436821cb0743572283489f5a` and returned `changes_requested`
+  with no P0 findings and P1 findings covering persisted SQLite storage types,
+  duplicate-create TOCTOU, the public factory/cursor surface, scoped-read
+  precedence, and finite input-failure mapping.
+- The separately scoped capture-provenance amendment was accepted at exact SHA
+  `36e50ec0aa6c045af1aece5c9e84948ae904ef83`: V3.0 now normatively freezes
+  `MAX_CAPTURE_PROVENANCE_BYTES = 128`; the prior 512-byte table value is
+  superseded only for `capture_provenance`, while source provenance remains 512.
+- The correction candidate is based exactly on that accepted amendment. Runtime
+  and schema fixes add fail-closed `typeof(...)` checks and non-coercive row
+  decoding, repeat complete build/file/event/link verification inside the
+  idempotent write transaction, keep test factories and cursor dictionaries
+  private, check raw task scope before decoding foreign rows, and map V3 input
+  failures to finite `INVALID_PATH`, `INVALID_SNAPSHOT`, or `BOUND_EXCEEDED`
+  codes. No V3.1/V3.2/V3.3/V4, model, delegation, MCP/system, deployment,
+  dependency, experiment, or permanent-ref change was introduced.
+- The focused V3.0 suite now passes 18/18, including REAL/BLOB storage-class
+  rejection, duplicate-child injection, wrong-scope precedence, finite-code
+  boundaries, the accepted 128/129 capture boundary, cursor continuation, and
+  transactional rollback hooks. The complete deterministic suite runs 273
+  tests: 272 passed and one existing Windows directory-link fixture skipped
+  because the account lacks native link privilege.
+- `python -m compileall -q src tests`, `git diff --check`, the scoped
+  allowlist/dependency/immutable-migration checks, and the negative-capability
+  scan passed. `git fsck --full --no-reflogs` exited 0 with only the same four
+  pre-existing dangling blobs (`c3b37cc1`, `e69de29b`, `44979249`,
+  `d10f9151`).
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 8433130b7f7f90aa436821cb0743572283489f5a
+required_base: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+branch: task/v3-code-snapshot
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+amendment_review_status: accepted
+amendment_sha: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+implementation_authorized: v3.0-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+predecessor_review_status: changes-requested
+merge_status: unmerged
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-5 bounded code snapshots with fail-closed persistence checks
+storage_impact: strict V3-owned SQLite storage classes and complete duplicate identity revalidation
+security_impact: bounded finite failures, raw-scope precedence, no coercive persisted-fact reconstruction
+dependency_impact: none
+migration_impact: amended pre-acceptance 0005 schema identity; 0001-0004 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+next_action: create one scoped correction commit descending from the accepted amendment, push only task/v3-code-snapshot, and submit its exact full SHA for ChatGPT Web implementation review
+```

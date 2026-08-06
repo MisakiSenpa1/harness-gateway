@@ -642,3 +642,53 @@ directory-link fixture skipped for account privilege. Compileall and
 `git diff --check` passed; `git fsck --full --no-reflogs` returned exit code 0
 with the four pre-existing dangling blobs. The candidate is ready for exact
 SHA Web implementation review; no permanent ref was changed.
+
+## V3.0 implementation correction (active)
+
+The predecessor candidate `8433130b7f7f90aa436821cb0743572283489f5a` received
+ChatGPT Web `changes_requested` with no P0 findings. The narrowly scoped
+capture-provenance plan amendment was then accepted at
+`36e50ec0aa6c045af1aece5c9e84948ae904ef83`, freezing the V3.0 identifier bound
+at exactly 128 bytes and superseding only the contradictory 512-byte table
+entry. `MAX_SOURCE_PROVENANCE_BYTES` remains 512.
+
+The active correction is based on that accepted amendment and remains strictly
+V3.0-only. It adds exact SQLite storage-class checks/no-coercion loaders,
+complete duplicate identity revalidation inside the write transaction, private
+test/cursor seams, raw-scope-first lookup precedence, finite input failure
+mapping, and adversarial boundary/rollback tests. The focused suite is 18/18;
+the full deterministic suite is 273 tests with 272 passing and one existing
+Windows directory-link privilege skip. No permanent or experiment ref moved;
+no deployment, V3.1/V3.2/V3.3/V4, model, delegation, dependency, MCP, or system
+change is present.
+Compileall, diff check, scoped allowlist/dependency/immutable-migration checks,
+and the negative-capability scan passed; fsck exited 0 with only the four
+pre-existing dangling blobs.
+
+```text
+change_origin: codex-bootstrap
+predecessor_candidate: 8433130b7f7f90aa436821cb0743572283489f5a
+required_base: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+branch: task/v3-code-snapshot
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+amendment_review_status: accepted
+amendment_sha: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+implementation_authorized: v3.0-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+predecessor_review_status: changes-requested
+merge_status: unmerged
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-5 bounded code snapshots with fail-closed persistence checks
+storage_impact: strict V3-owned SQLite types and complete duplicate build/file/event/link verification
+security_impact: bounded finite failures, raw-scope precedence, no coercive persisted-fact reconstruction
+dependency_impact: none
+migration_impact: amended pre-acceptance 0005 schema identity; 0001-0004 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+next_action: create one scoped correction commit descending from the accepted amendment, push only task/v3-code-snapshot, and submit its exact full SHA for ChatGPT Web implementation review
+```

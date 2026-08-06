@@ -12,6 +12,7 @@ import unicodedata
 from dataclasses import InitVar, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from functools import wraps
 from pathlib import Path, PurePosixPath
 from typing import TypeAlias, cast
 from uuid import UUID
@@ -3895,7 +3896,7 @@ class CodeFailureCode(str, Enum):
     CURSOR_ANCHOR_MISMATCH = "cursor_anchor_mismatch"
 
 
-class CodeSnapshotError(HarnessGatewayError):
+class CodeSnapshotError(HarnessGatewayError, ValueError):
     """Bounded, machine-readable V3.0 snapshot failure."""
 
     def __init__(self, code: CodeFailureCode | str, message: str = "code snapshot operation failed") -> None:
@@ -3914,6 +3915,82 @@ class CodeSnapshotError(HarnessGatewayError):
         super().__init__(message)
 
 
+def _code_input_error(error: ValidationError) -> CodeSnapshotError:
+    """Map typed-constructor validation to the finite V3.0 input domain.
+
+    ``ValidationError`` remains the internal/output-contract diagnostic used
+    by the older V1/V2 dataclasses.  V3.0 caller-facing source/request
+    contracts instead expose only the finite ``CodeFailureCode`` set.  Keep
+    the original detail private and return a bounded generic message.
+    """
+
+    field_value = getattr(error, "field", "")
+    reason_value = getattr(error, "reason", "")
+    field = field_value if isinstance(field_value, str) else ""
+    reason = reason_value if isinstance(reason_value, str) else ""
+    # A size/capacity failure is distinct from malformed content.  Match the
+    # validator's bounded wording rather than exposing its field/reason text.
+    reason_lower = reason.lower()
+    if any(
+        marker in reason_lower
+        for marker in (
+            "at most",
+            "exceeds",
+            "bounded",
+            "below the configured bound",
+            "byte bound exceeded",
+        )
+    ):
+        return CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "code snapshot input exceeds a bound")
+    # Paths and the file tuple's canonical path-order/duplicate invariant have
+    # their own finite code.  Other file-tuple shape errors are snapshot errors.
+    if field == "path_posix" or (
+        field == "files"
+        and any(
+            marker in reason_lower
+            for marker in ("path", "duplicate", "ordered", "canonical")
+        )
+    ):
+        return CodeSnapshotError(CodeFailureCode.INVALID_PATH, "code snapshot path input is invalid")
+    if field == "cursor":
+        return CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "code snapshot cursor is invalid")
+    return CodeSnapshotError(CodeFailureCode.INVALID_SNAPSHOT, "code snapshot input is invalid")
+
+
+def _code_input_guard(method):
+    """Convert constructor-only validation into finite V3.0 failures."""
+
+    @wraps(method)
+    def guarded(self):
+        try:
+            return method(self)
+        except CodeSnapshotError:
+            raise
+        except ValidationError as exc:
+            raise _code_input_error(exc) from None
+        except (TypeError, ValueError):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SNAPSHOT, "code snapshot input is invalid") from None
+
+    return guarded
+
+
+def _code_function_guard(function):
+    """Apply the finite V3.0 input domain to public identity helpers."""
+
+    @wraps(function)
+    def guarded(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except CodeSnapshotError:
+            raise
+        except ValidationError as exc:
+            raise _code_input_error(exc) from None
+        except (TypeError, ValueError):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SNAPSHOT, "code snapshot input is invalid") from None
+
+    return guarded
+
+
 def _code_text(value: object, field: str, maximum: int, *, ascii_only: bool = False) -> str:
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         raise ValidationError(field, "must be nonempty NUL-free text")
@@ -3922,7 +3999,7 @@ def _code_text(value: object, field: str, maximum: int, *, ascii_only: bool = Fa
     try:
         encoded = value.encode("ascii" if ascii_only else "utf-8")
     except UnicodeEncodeError as exc:
-        raise ValidationError(field, "must be valid bounded text") from exc
+        raise ValidationError(field, "must be valid UTF-8 text") from exc
     if len(encoded) > maximum:
         raise ValidationError(field, f"must be at most {maximum} bytes")
     return value
@@ -3948,8 +4025,10 @@ def _code_sha(value: object, field: str) -> str:
 
 
 def _code_int(value: object, field: str, minimum: int, maximum: int | None = None) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-        raise ValidationError(field, "must be a bounded integer")
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValidationError(field, "must be an integer")
+    if value < minimum:
+        raise ValidationError(field, "is below the configured bound")
     if maximum is not None and value > maximum:
         raise ValidationError(field, "exceeds the configured bound")
     return value
@@ -3980,7 +4059,7 @@ def _code_result_cursor_text(
     if text is None:
         return None
     try:
-        decoded = decode_code_cursor(text)
+        decoded = _decode_code_cursor(text)
         if expected_kind is not None and decoded.get("kind") != expected_kind:
             raise ValueError("cursor kind differs")
         if expected_fields is not None and frozenset(decoded) != expected_fields:
@@ -4055,7 +4134,7 @@ def _code_source_provenance_text(value: object, field: str = "source_provenance"
     try:
         encoded = normalized.encode("utf-8")
     except UnicodeEncodeError as exc:
-        raise ValidationError(field, "must be valid bounded text") from exc
+        raise ValidationError(field, "must be valid UTF-8 text") from exc
     if len(encoded) > MAX_SOURCE_PROVENANCE_BYTES:
         raise ValidationError(field, f"must be at most {MAX_SOURCE_PROVENANCE_BYTES} bytes")
     return normalized
@@ -4094,6 +4173,7 @@ class CodeSourceFile:
     source_provenance: str | None = None
     source_bytes: bytes = field(default=b"", repr=False, compare=False)
 
+    @_code_input_guard
     def __post_init__(self) -> None:
         object.__setattr__(self, "path_posix", _code_path(self.path_posix))
         object.__setattr__(self, "byte_length", _code_int(self.byte_length, "byte_length", 0, MAX_CODE_FILE_BYTES))
@@ -4117,6 +4197,7 @@ class CodeSourceFile:
             raise ValidationError("source_bytes", "does not match content_sha256")
 
 
+@_code_function_guard
 def code_source_snapshot_sha256(
     *,
     project_id: str,
@@ -4166,6 +4247,7 @@ class CodeSourceSnapshot:
     files: tuple[CodeSourceFile, ...]
     snapshot_sha256: str
 
+    @_code_input_guard
     def __post_init__(self) -> None:
         object.__setattr__(self, "project_id", _code_text(self.project_id, "project_id", MAX_CODE_PROJECT_ID_BYTES))
         object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
@@ -4200,6 +4282,7 @@ class CodeSourceSnapshot:
         return self.snapshot_sha256
 
 
+@_code_function_guard
 def code_file_sha256(source_file: CodeSourceFile, parser_profile_id: str) -> str:
     if not isinstance(source_file, CodeSourceFile):
         raise ValidationError("source_file", "must be CodeSourceFile")
@@ -4217,6 +4300,7 @@ def code_file_sha256(source_file: CodeSourceFile, parser_profile_id: str) -> str
     )
 
 
+@_code_function_guard
 def code_file_id(manifest_sha256: str, path_posix: str) -> str:
     return _code_digest(
         {
@@ -4227,6 +4311,7 @@ def code_file_id(manifest_sha256: str, path_posix: str) -> str:
     )
 
 
+@_code_function_guard
 def code_build_sha256(
     *,
     operation_task_id: str,
@@ -4261,6 +4346,7 @@ class CodeSnapshotCreateRequest:
     actor: str
     trace_id: str
 
+    @_code_input_guard
     def __post_init__(self) -> None:
         if not isinstance(self.snapshot, CodeSourceSnapshot):
             raise ValidationError("snapshot", "must be CodeSourceSnapshot")
@@ -4431,6 +4517,7 @@ def _code_list_result_sha256(
     )
 
 
+@_code_function_guard
 def code_snapshot_list_result_sha256(
     items: tuple[CodeSnapshotBuild, ...],
     next_cursor: str | None,
@@ -4460,6 +4547,7 @@ def code_snapshot_list_result_sha256(
     )
 
 
+@_code_function_guard
 def code_file_list_result_sha256(
     items: tuple[CodeFileFact, ...],
     next_cursor: str | None,
@@ -4497,6 +4585,7 @@ class CodeSnapshotListRequest:
     page_size: int
     cursor: str | None = None
 
+    @_code_input_guard
     def __post_init__(self) -> None:
         object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
         object.__setattr__(self, "project_id", _code_text(self.project_id, "project_id", MAX_CODE_PROJECT_ID_BYTES))
@@ -4559,6 +4648,7 @@ class CodeSnapshotLookupRequest:
     snapshot_build_id: str
     expected_build_sha256: str
 
+    @_code_input_guard
     def __post_init__(self) -> None:
         object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
         object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
@@ -4573,6 +4663,7 @@ class CodeFileListRequest:
     page_size: int
     cursor: str | None = None
 
+    @_code_input_guard
     def __post_init__(self) -> None:
         object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
         object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
@@ -4639,8 +4730,14 @@ class CodeSnapshotCreateResult:
             raise ValidationError("result", "has invalid code snapshot result fields")
 
 
-def encode_code_cursor(value: dict[str, object]) -> str:
-    """Encode one canonical V3 cursor as unpadded base64url."""
+def _encode_code_cursor(value: dict[str, object]) -> str:
+    """Encode one canonical V3 cursor as unpadded base64url.
+
+    Cursor wire values are deliberately kept behind the storage boundary.  A
+    caller receives/returns only the opaque ``str`` field on a request/result;
+    exposing this dictionary encoder would create an unconstrained public JSON
+    seam that is not part of the V3.0 contract.
+    """
 
     raw = _code_canonical_json(value).encode("utf-8")
     encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -4649,7 +4746,7 @@ def encode_code_cursor(value: dict[str, object]) -> str:
     return encoded
 
 
-def decode_code_cursor(value: object) -> dict[str, object]:
+def _decode_code_cursor(value: object) -> dict[str, object]:
     if not isinstance(value, str) or not value or "=" in value:
         raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid")
     try:
@@ -4666,7 +4763,7 @@ def decode_code_cursor(value: object) -> dict[str, object]:
         raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid") from exc
     if not isinstance(parsed, dict) or _code_canonical_json(parsed) != decoded:
         raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor JSON is not canonical")
-    if encode_code_cursor(parsed) != value:
+    if _encode_code_cursor(parsed) != value:
         raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is not canonical")
     return parsed
 

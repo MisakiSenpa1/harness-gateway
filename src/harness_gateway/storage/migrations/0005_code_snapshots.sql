@@ -1,51 +1,67 @@
 CREATE TABLE code_snapshot_builds (
     build_id TEXT PRIMARY KEY
+        CHECK (typeof(build_id) = 'text')
         CHECK (length(build_id) = 36)
         CHECK (instr(build_id, char(0)) = 0),
     project_id TEXT NOT NULL
+        CHECK (typeof(project_id) = 'text')
         CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256)
         CHECK (instr(project_id, char(0)) = 0),
     operation_task_id TEXT NOT NULL
+        CHECK (typeof(operation_task_id) = 'text')
         REFERENCES tasks(task_id) ON UPDATE RESTRICT ON DELETE RESTRICT
         CHECK (length(operation_task_id) = 36),
     workspace_root_sha256 TEXT NOT NULL
+        CHECK (typeof(workspace_root_sha256) = 'text')
         CHECK (length(workspace_root_sha256) = 64)
         CHECK (workspace_root_sha256 GLOB '[0-9a-f]*')
         CHECK (workspace_root_sha256 NOT GLOB '*[^0-9a-f]*'),
     capture_provenance TEXT NOT NULL
+        CHECK (typeof(capture_provenance) = 'text')
         CHECK (length(CAST(capture_provenance AS BLOB)) BETWEEN 1 AND 128)
         CHECK (instr(capture_provenance, char(0)) = 0),
     parser_profile_id TEXT NOT NULL
+        CHECK (typeof(parser_profile_id) = 'text')
         CHECK (length(CAST(parser_profile_id AS BLOB)) BETWEEN 1 AND 128)
         CHECK (instr(parser_profile_id, char(0)) = 0),
     manifest_sha256 TEXT NOT NULL
+        CHECK (typeof(manifest_sha256) = 'text')
         CHECK (length(manifest_sha256) = 64)
         CHECK (manifest_sha256 GLOB '[0-9a-f]*')
         CHECK (manifest_sha256 NOT GLOB '*[^0-9a-f]*'),
     file_count INTEGER NOT NULL
+        CHECK (typeof(file_count) = 'integer')
         CHECK (file_count BETWEEN 0 AND 10000),
     total_bytes INTEGER NOT NULL
+        CHECK (typeof(total_bytes) = 'integer')
         CHECK (total_bytes BETWEEN 0 AND 33554432),
     build_sha256 TEXT NOT NULL
+        CHECK (typeof(build_sha256) = 'text')
         CHECK (length(build_sha256) = 64)
         CHECK (build_sha256 GLOB '[0-9a-f]*')
         CHECK (build_sha256 NOT GLOB '*[^0-9a-f]*'),
     created_at TEXT NOT NULL
+        CHECK (typeof(created_at) = 'text')
         CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 32)
         CHECK (instr(created_at, char(0)) = 0),
     audit_event_id TEXT NOT NULL
+        CHECK (typeof(audit_event_id) = 'text')
         REFERENCES harness_events(event_id) ON UPDATE RESTRICT ON DELETE RESTRICT
         CHECK (length(audit_event_id) = 36),
     actor TEXT NOT NULL
+        CHECK (typeof(actor) = 'text')
         CHECK (length(CAST(actor AS BLOB)) BETWEEN 1 AND 256)
         CHECK (instr(actor, char(0)) = 0),
     trace_id TEXT NOT NULL
+        CHECK (typeof(trace_id) = 'text')
         CHECK (length(CAST(trace_id AS BLOB)) BETWEEN 1 AND 256)
         CHECK (instr(trace_id, char(0)) = 0),
     audit_payload_json TEXT NOT NULL
+        CHECK (typeof(audit_payload_json) = 'text')
         CHECK (length(CAST(audit_payload_json AS BLOB)) BETWEEN 1 AND 65536)
         CHECK (instr(audit_payload_json, char(0)) = 0),
     audit_payload_sha256 TEXT NOT NULL
+        CHECK (typeof(audit_payload_sha256) = 'text')
         CHECK (length(audit_payload_sha256) = 64)
         CHECK (audit_payload_sha256 GLOB '[0-9a-f]*')
         CHECK (audit_payload_sha256 NOT GLOB '*[^0-9a-f]*')
@@ -53,59 +69,77 @@ CREATE TABLE code_snapshot_builds (
 
 CREATE TABLE code_snapshot_files (
     build_id TEXT NOT NULL
+        CHECK (typeof(build_id) = 'text')
         REFERENCES code_snapshot_builds(build_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
     file_ordinal INTEGER NOT NULL
+        CHECK (typeof(file_ordinal) = 'integer')
         CHECK (file_ordinal BETWEEN 0 AND 9999),
     file_id TEXT NOT NULL
+        CHECK (typeof(file_id) = 'text')
         CHECK (length(file_id) = 64)
         CHECK (file_id GLOB '[0-9a-f]*')
         CHECK (file_id NOT GLOB '*[^0-9a-f]*'),
     path_posix TEXT NOT NULL
+        CHECK (typeof(path_posix) = 'text')
         CHECK (length(CAST(path_posix AS BLOB)) BETWEEN 1 AND 4096)
         CHECK (instr(path_posix, char(0)) = 0),
     language TEXT NOT NULL
+        CHECK (typeof(language) = 'text')
         CHECK (length(CAST(language AS BLOB)) BETWEEN 1 AND 32)
         CHECK (instr(language, char(0)) = 0),
     source_provenance_sha256 TEXT
+        CHECK (source_provenance_sha256 IS NULL OR typeof(source_provenance_sha256) = 'text')
         CHECK (source_provenance_sha256 IS NULL OR (length(source_provenance_sha256) = 64 AND source_provenance_sha256 GLOB '[0-9a-f]*' AND source_provenance_sha256 NOT GLOB '*[^0-9a-f]*')),
     byte_length INTEGER NOT NULL
+        CHECK (typeof(byte_length) = 'integer')
         CHECK (byte_length BETWEEN 0 AND 1048576),
     content_sha256 TEXT NOT NULL
+        CHECK (typeof(content_sha256) = 'text')
         CHECK (length(content_sha256) = 64)
         CHECK (content_sha256 GLOB '[0-9a-f]*')
         CHECK (content_sha256 NOT GLOB '*[^0-9a-f]*'),
     file_sha256 TEXT NOT NULL
+        CHECK (typeof(file_sha256) = 'text')
         CHECK (length(file_sha256) = 64)
         CHECK (file_sha256 GLOB '[0-9a-f]*')
         CHECK (file_sha256 NOT GLOB '*[^0-9a-f]*'),
     parser_status TEXT NOT NULL
+        CHECK (typeof(parser_status) = 'text')
         CHECK (parser_status = 'snapshot_only'),
     PRIMARY KEY (build_id, file_ordinal)
 );
 
 CREATE TABLE code_snapshot_audit_links (
     build_id TEXT PRIMARY KEY
+        CHECK (typeof(build_id) = 'text')
         REFERENCES code_snapshot_builds(build_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
     event_id TEXT NOT NULL
+        CHECK (typeof(event_id) = 'text')
         REFERENCES harness_events(event_id) ON UPDATE RESTRICT ON DELETE RESTRICT
         CHECK (length(event_id) = 36),
     task_id TEXT NOT NULL
+        CHECK (typeof(task_id) = 'text')
         REFERENCES tasks(task_id) ON UPDATE RESTRICT ON DELETE RESTRICT
         CHECK (length(task_id) = 36),
     build_sha256 TEXT NOT NULL
+        CHECK (typeof(build_sha256) = 'text')
         CHECK (length(build_sha256) = 64)
         CHECK (build_sha256 GLOB '[0-9a-f]*')
         CHECK (build_sha256 NOT GLOB '*[^0-9a-f]*'),
     actor TEXT NOT NULL
+        CHECK (typeof(actor) = 'text')
         CHECK (length(CAST(actor AS BLOB)) BETWEEN 1 AND 256)
         CHECK (instr(actor, char(0)) = 0),
     trace_id TEXT NOT NULL
+        CHECK (typeof(trace_id) = 'text')
         CHECK (length(CAST(trace_id AS BLOB)) BETWEEN 1 AND 256)
         CHECK (instr(trace_id, char(0)) = 0),
     audit_payload_json TEXT NOT NULL
+        CHECK (typeof(audit_payload_json) = 'text')
         CHECK (length(CAST(audit_payload_json AS BLOB)) BETWEEN 1 AND 65536)
         CHECK (instr(audit_payload_json, char(0)) = 0),
     audit_payload_sha256 TEXT NOT NULL
+        CHECK (typeof(audit_payload_sha256) = 'text')
         CHECK (length(audit_payload_sha256) = 64)
         CHECK (audit_payload_sha256 GLOB '[0-9a-f]*')
         CHECK (audit_payload_sha256 NOT GLOB '*[^0-9a-f]*')
