@@ -713,9 +713,11 @@ The focused V3.0 suite is `18/18`; the complete deterministic suite is `273`
 tests with `272` passed and one existing Windows directory-link privilege skip.
 Compileall, diff/allowlist, immutable-migration, dependency/negative-capability,
 and fsck checks passed. Fsck reports only the four pre-existing dangling blobs.
-The existing documentation-only closeout candidate
-`1ca0118c9f7817dd51aee331525bf55fb712fbd6` is the direct child of the accepted
-implementation and is under Web review. Permanent refs remain at
+The documentation-only closeout predecessor
+`1ca0118c9f7817dd51aee331525bf55fb712fbd6` was reviewed with
+`changes_requested`. Its direct-child documentation correction candidate,
+identified by the exact SHA supplied in the current review handoff, is under
+Web review. Permanent refs remain at
 `075699ac42a5c138f68415589a65845839f8a1c8` until exact closeout acceptance.
 
 ```text
@@ -733,6 +735,7 @@ implementation_review_status: accepted
 accepted_implementation_commit: fe72aee0823d773f2af3110e9f8b816187f97e9d
 closeout_review_status: pending-chatgpt-review
 closeout_candidate_parent: 1ca0118c9f7817dd51aee331525bf55fb712fbd6
+closeout_predecessor_review_status: changes-requested
 merge_status: unmerged
 implementation_scope: v3.0-only
 experiment_eligible: false
