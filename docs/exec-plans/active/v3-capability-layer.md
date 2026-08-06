@@ -4,7 +4,9 @@ Status: V3.0 implementation accepted; documentation-only closeout candidate
 
 Change origin: `codex-bootstrap`
 
-Required base: `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`
+Required planning base: `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`
+
+Required implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
 
 Planning branch: `task/v3-capability-plan`
 
@@ -29,6 +31,15 @@ Implementation branch: `task/v3-code-snapshot`
 
 Implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
 
+Closeout predecessor: `1ca0118c9f7817dd51aee331525bf55fb712fbd6`
+
+Merge status: `unmerged`
+
+Permanent-ref state: `main`, `stable`, and `bootstrap/codex` remain at
+`075699ac42a5c138f68415589a65845839f8a1c8`
+
+Implementation scope: `v3.0-only`
+
 Experiment eligible: `false`
 
 Deployed: `false`
@@ -47,14 +58,19 @@ V3 remains a deterministic capability layer. ChatGPT Web / Mobile remains the
 only primary reasoning and decision agent; Coding Tools MCP remains the sole
 coding execution backend; delegation remains disabled until V4.
 
-## Exact baseline and branch discipline
+## Historical planning baseline and current branch discipline
 
 - Accepted V2.3 implementation: `b4166d30e9190f98c9210266c007f0f0e37e045b`.
 - Accepted V2.3 documentation closeout: `aa78b7104adc117a4e2852aab3509093daa0c07f`.
-- Current post-closeout documentation state on `main`, `stable`, and
-  `bootstrap/codex`: `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
-- Planning branch is created from exact `origin/bootstrap/codex` at that SHA.
-- Only `task/v3-capability-plan` may be pushed by this task. Permanent refs,
+- Historical planning baseline on `main`, `stable`, and `bootstrap/codex` was
+  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`; the planning branch was created
+  from exact `origin/bootstrap/codex` at that SHA.
+- During documentation-only planning, only `task/v3-capability-plan` was
+  pushed. The current V3.0 implementation/closeout branch is
+  `task/v3-code-snapshot`, based on accepted amendment
+  `36e50ec0aa6c045af1aece5c9e84948ae904ef83`.
+- The current permanent refs are still `075699ac42a5c138f68415589a65845839f8a1c8`;
+  only the task branch may be pushed during this review. Permanent refs,
   experiment refs, worktree topology, production state, MCP/system settings,
   and V2 runtime files remain unchanged.
 
@@ -220,7 +236,7 @@ byte-identical fresh graph builds.
 
 ## V3.0 bounded code index
 
-V3.0 adds explicit, storage-owned operations in a later implementation:
+The accepted V3.0 implementation provides explicit, storage-owned operations:
 
 - `create_code_snapshot(CodeSnapshotCreateRequest)` accepts one validated
   snapshot and creates immutable file/build facts;

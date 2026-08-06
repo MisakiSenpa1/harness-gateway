@@ -346,7 +346,10 @@ documentation-only closeout was accepted at
 `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No experiment, deployment,
 MCP/system, V3, or V4 change occurred.
 
-## Active V3 Code Intelligence planning
+## Historical V3 Code Intelligence planning (completed)
+
+This planning snapshot predates the accepted V3.0 implementation; the current
+state is recorded in the V3.0 sections below.
 
 The original roadmap has no V2.4 slice. V3 is the next phase and is currently
 documentation-only: bounded explicit code snapshots, deterministic Python AST
@@ -381,8 +384,9 @@ production_impact: none
 next_action: submit the exact closeout candidate SHA supplied in the review handoff to ChatGPT Web for review; do not begin V3 implementation
 ```
 
-No V3 runtime, dependency, migration, MCP/system change, deployment,
-experiment reference, or V4 delegation behavior is present or authorized.
+At that historical checkpoint, no V3 runtime, dependency, migration, MCP/system
+change, deployment, experiment reference, or V4 delegation behavior was present
+or authorized.
 
 ## V3 plan review correction 2 (superseded historical checkpoint)
 
@@ -709,8 +713,9 @@ The focused V3.0 suite is `18/18`; the complete deterministic suite is `273`
 tests with `272` passed and one existing Windows directory-link privilege skip.
 Compileall, diff/allowlist, immutable-migration, dependency/negative-capability,
 and fsck checks passed. Fsck reports only the four pre-existing dangling blobs.
-The documentation-only closeout is the next linear child on
-`task/v3-code-snapshot`; permanent refs remain at
+The existing documentation-only closeout candidate
+`1ca0118c9f7817dd51aee331525bf55fb712fbd6` is the direct child of the accepted
+implementation and is under Web review. Permanent refs remain at
 `075699ac42a5c138f68415589a65845839f8a1c8` until exact closeout acceptance.
 
 ```text
@@ -727,6 +732,7 @@ implementation_present: true
 implementation_review_status: accepted
 accepted_implementation_commit: fe72aee0823d773f2af3110e9f8b816187f97e9d
 closeout_review_status: pending-chatgpt-review
+closeout_candidate_parent: 1ca0118c9f7817dd51aee331525bf55fb712fbd6
 merge_status: unmerged
 implementation_scope: v3.0-only
 experiment_eligible: false
@@ -738,5 +744,5 @@ dependency_impact: none
 migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
-next_action: create and submit one documentation-only closeout child of fe72aee0823d773f2af3110e9f8b816187f97e9d; do not move permanent refs until closeout acceptance
+next_action: submit the exact closeout candidate SHA supplied in the review handoff; do not move permanent refs until closeout acceptance
 ```
