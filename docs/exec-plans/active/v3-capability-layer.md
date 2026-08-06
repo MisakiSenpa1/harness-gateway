@@ -114,7 +114,7 @@ MAX_IMPACT_ROOTS = 256
 MAX_CONTEXT_CANDIDATES = 10,000
 MAX_CONTEXT_ITEMS = 256
 MAX_CONTEXT_BYTES = 262,144
-MAX_CAPTURE_PROVENANCE_BYTES = 512
+MAX_CAPTURE_PROVENANCE_BYTES = 128
 MAX_SOURCE_PROVENANCE_BYTES = 512
 MAX_SYMBOLS_PER_BUILD = 200,000
 MAX_GRAPH_OMISSIONS_PER_BUILD = 200,000
@@ -125,7 +125,8 @@ MAX_LOOKUP_BYTES = 262,144
 
 `project_id` is nonblank NFC UTF-8 text of at most 256 bytes with no NUL; the
 workspace-root digest is 64 lowercase hexadecimal characters; profile IDs and
-capture-provenance IDs are NFC ASCII identifiers of at most 128 bytes; and
+capture-provenance IDs are NFC ASCII identifiers of at most
+`MAX_CAPTURE_PROVENANCE_BYTES` (exactly 128) bytes; and
 source-provenance input is NFC UTF-8 text of at most
 `MAX_SOURCE_PROVENANCE_BYTES` with no NUL. Language values are finite lowercase
 ASCII tokens of at most 32 bytes and are never guessed.
@@ -173,7 +174,8 @@ partial builds are never exposed.
 for NUL and `MAX_SOURCE_PROVENANCE_BYTES`, and then discarded. Its persisted
 value is `source_provenance_sha256 = sha256(normalized_utf8_bytes)`, or JSON
 `null` when the field is absent. `capture_provenance` is an NFC ASCII ID and is
-included directly. `snapshot_sha256` is the SHA-256 of the canonical compact
+included directly and is bounded by the shared
+`MAX_CAPTURE_PROVENANCE_BYTES = 128` contract constant. `snapshot_sha256` is the SHA-256 of the canonical compact
 sorted-key JSON envelope
 `{snapshot_schema_version:1, project_id, workspace_root_sha256,
 capture_provenance, parser_profile_id, files:[{path_posix, byte_length,
@@ -1001,8 +1003,10 @@ V3 implementation must cover at least:
    reachable after a V3.0-only implementation;
 2. canonical path, UTF-8/BOM/NUL/newline, byte/count, duplicate, digest, task
    workspace, actor/trace, provenance normalization, snapshot/manifest digest
-   parity, and the exact `cpython-3.11.15` parser-profile boundary, including
-   patch-version mismatch and unsupported runtime minors;
+   parity, the exact 128-byte `capture_provenance` acceptance/rejection
+   boundary (including the 129-byte failure), and the exact
+   `cpython-3.11.15` parser-profile boundary, including patch-version mismatch
+   and unsupported runtime minors;
 3. Python AST definitions/imports/relationships, one-symbol method and
    async-method normalization, exact span/qualified-name normalization,
    unsupported syntax/language, deterministic symbol/edge/omission ID
@@ -1017,11 +1021,13 @@ V3 implementation must cover at least:
 4. task-linked `code.snapshot_built`/`code.graph_built` audit linkage,
    exact schema-1 payload bytes, parent-event chains, payload digests,
    HarnessEvent schema/timestamp parity, named SQLite digest-function
-   registration, trigger digest enforcement, nonterminal-task checks,
+   registration, the exported/contract/DDL `capture_provenance` bound parity,
+   trigger digest enforcement, nonterminal-task checks,
    payload/actor/trace parity, event/build corruption, and atomic rollback at
    every insert/precommit point;
 5. schema-4-to-5 and schema-5-to-6 migration atomicity, exact object
-   inventories, rollback, immutable migration identities, FK/polymorphic
+   inventories, the schema-5 `capture_provenance` 128-byte `CHECK`, rollback,
+   immutable migration identities, FK/polymorphic
    endpoint/trigger guards, orphan rows, and readiness digest checks;
 6. reopen/restart, exact duplicate snapshot idempotence and collision failure,
    wrong-task/workspace, changed source/provenance, dangling symbol/edge/
@@ -1072,3 +1078,22 @@ documentation. The substantive plan is accepted at the exact SHA above; this
 linear child records that acceptance for closeout review. Only after closeout
 acceptance may the user authorize one V3 slice for implementation. No V3
 runtime follows automatically from this plan.
+
+## V3.0 implementation-review amendment: capture provenance bound
+
+The accepted plan's original bounds block listed
+`MAX_CAPTURE_PROVENANCE_BYTES = 512`, while the adjacent contract prose
+defined `capture_provenance` as an NFC ASCII identifier of at most 128 bytes.
+That contradiction is resolved narrowly for the V3.0 snapshot slice: the
+canonical bound is exactly **128 UTF-8 bytes**. The 512-byte table entry is
+superseded; it does not authorize a wider V3.0 identifier or a raw capture
+value. The V3.0 contract constant, validation path, schema-5 `CHECK`, exported
+constant, and fixtures must all use this same value. A 128-byte ASCII ID is
+accepted and a 129-byte ID is rejected before any write; no source or capture
+value beyond the bounded identifier is persisted. This amendment changes no
+V3.1, V3.2, or V3.3 behavior and does not authorize another slice.
+
+The amendment is documentation-only until the exact implementation candidate
+is resubmitted for Web review. Its required adversarial coverage is the
+acceptance/rejection pair in verification-matrix item 2 plus migration/readiness
+parity in items 4 and 5.
