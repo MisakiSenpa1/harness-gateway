@@ -1,6 +1,6 @@
 # Codex Plan: V3 Code Intelligence and Bounded Context
 
-Status: substantive plan accepted; documentation-only closeout candidate
+Status: V3.0 implementation accepted; documentation-only closeout candidate
 
 Change origin: `codex-bootstrap`
 
@@ -10,8 +10,8 @@ Planning branch: `task/v3-capability-plan`
 
 Plan scope: `v3-code-intelligence-only`
 
-Implementation authorization: `false` until this plan is accepted and the user
-separately authorizes a V3 slice
+Implementation authorization: `v3.0-only` (user-authorized after plan
+acceptance); V3.1/V3.2/V3.3 remain unauthorized
 
 Plan review status: `accepted`
 
@@ -19,7 +19,15 @@ Accepted plan candidate: `81f50823c29e98c388e52d007897f5f09dc17b55`
 
 Closeout review status: `pending-chatgpt-review`
 
-Implementation present: `false`
+Implementation present: `true`
+
+Accepted V3.0 implementation: `fe72aee0823d773f2af3110e9f8b816187f97e9d`
+
+Implementation review status: `accepted`
+
+Implementation branch: `task/v3-code-snapshot`
+
+Implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
 
 Experiment eligible: `false`
 
@@ -30,9 +38,10 @@ Deployed: `false`
 The accepted V2 capability layer ends at exact-reference cross-session recovery.
 The original architecture roadmap names V3 as the next phase: code index,
 symbols and relationships, impact analysis, and bounded context compression.
-This document freezes that phase as four independently reviewable slices. It
-does not implement V3, add a dependency, move a permanent ref, create an
-experiment, or deploy a service.
+This document freezes that phase as four independently reviewable slices. The
+accepted V3.0 implementation is carried on the dedicated task branch and is
+recorded in the closeout state below; this plan itself does not authorize or
+implement V3.1, V3.2, V3.3, deployment, experiments, or permanent-ref movement.
 
 V3 remains a deterministic capability layer. ChatGPT Web / Mobile remains the
 only primary reasoning and decision agent; Coding Tools MCP remains the sole
@@ -1071,13 +1080,13 @@ these are pre-existing object-store metadata, not candidate corruption. The
 planning branch does not add runtime files, tests, migrations, dependencies, or
 deployment.
 
-## Planning handoff
+## Planning handoff (historical)
 
-This closeout changes only the V3 plan and factual state/architecture
-documentation. The substantive plan is accepted at the exact SHA above; this
-linear child records that acceptance for closeout review. Only after closeout
-acceptance may the user authorize one V3 slice for implementation. No V3
-runtime follows automatically from this plan.
+This historical planning closeout changed only the V3 plan and factual
+state/architecture documentation. The substantive plan was accepted at the
+exact SHA above. The user subsequently authorized V3.0-only implementation;
+that implementation and its separate documentation-only closeout are recorded
+below. No later V3 slice follows automatically.
 
 ## V3.0 implementation-review amendment: capture provenance bound
 

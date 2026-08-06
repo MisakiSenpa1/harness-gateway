@@ -164,20 +164,29 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `implementation_scope: v2.3-only`,
   `experiment_eligible: false`, and `deployed: false`.
 
-## Active V3 Code Intelligence planning
+## Active V3 Code Intelligence state
 
-- The original roadmap's next phase is V3 code index, symbols and
-  relationships, impact analysis, and bounded context compression.
-- The documentation-only plan is
-  `docs/exec-plans/active/v3-capability-layer.md` on
-  `task/v3-capability-plan`, based on exact
-  `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
-- Current state is `plan_review_status: pending-chatgpt-review`,
-  `implementation_authorized: false`, `implementation_present: false`,
-  `experiment_eligible: false`, and `deployed: false`.
-- V3 planning adds no runtime, dependency, migration, MCP/system, deployment,
-  experiment, or V4 delegation behavior. A V3 slice requires separate plan
-  acceptance and explicit user authorization before implementation.
+- The accepted V3 plan is
+  `docs/exec-plans/active/v3-capability-layer.md`, with substantive plan
+  candidate `81f50823c29e98c388e52d007897f5f09dc17b55`.
+- The narrowly scoped V3.0 capture-provenance amendment is accepted at
+  `36e50ec0aa6c045af1aece5c9e84948ae904ef83` and freezes
+  `MAX_CAPTURE_PROVENANCE_BYTES=128`.
+- The user authorized `V3.0-only` implementation. ChatGPT Web accepted exact
+  implementation candidate
+  `fe72aee0823d773f2af3110e9f8b816187f97e9d` on
+  `task/v3-code-snapshot`, descending directly from the accepted amendment.
+  Its documentation-only closeout is the remaining review step before the
+  separately authorized permanent-ref fast-forward.
+- Current state is `implementation_authorized: v3.0-only`,
+  `implementation_present: true`, `implementation_review_status: accepted`,
+  `closeout_review_status: pending-chatgpt-review`, `merge_status: unmerged`,
+  `experiment_eligible: false`, and `deployed: false`. Permanent refs remain
+  at `075699ac42a5c138f68415589a65845839f8a1c8` until exact closeout acceptance.
+- V3.0 is limited to bounded explicit source snapshots and immutable
+  file/build facts. V3.1 AST/symbol/edge parsing, V3.2 impact, V3.3 context
+  compression, V4 delegation, models, MCP/system changes, deployment, and
+  experiments remain out of scope and unauthorized.
 
 ## Non-negotiable boundaries
 

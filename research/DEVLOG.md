@@ -1381,7 +1381,7 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: commit and push only task/v3-code-snapshot, then submit the exact candidate SHA for ChatGPT Web implementation review
 ```
 
-## 2026-08-07 V3.0 implementation correction after Web review
+## 2026-08-07 V3.0 implementation correction after Web review (superseded)
 
 - ChatGPT Web reviewed predecessor implementation candidate
   `8433130b7f7f90aa436821cb0743572283489f5a` and returned `changes_requested`
@@ -1438,4 +1438,54 @@ migration_impact: amended pre-acceptance 0005 schema identity; 0001-0004 immutab
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: create one scoped correction commit descending from the accepted amendment, push only task/v3-code-snapshot, and submit its exact full SHA for ChatGPT Web implementation review
+```
+
+## 2026-08-07 V3.0 implementation accepted; documentation closeout candidate
+
+- ChatGPT Web accepted the exact V3.0 correction candidate
+  `fe72aee0823d773f2af3110e9f8b816187f97e9d` as the direct child of the
+  accepted capture-provenance amendment
+  `36e50ec0aa6c045af1aece5c9e84948ae904ef83`. The review returned no P0, P1,
+  or P2 findings and confirmed the candidate is limited to V3.0.
+- The accepted implementation closes the strict SQLite storage-type,
+  duplicate-write transaction, public-surface, scope-precedence, finite-error,
+  and 128-byte capture-provenance requirements. It adds no V3.1/V3.2/V3.3/V4,
+  model, delegation, MCP/system, deployment, dependency, experiment, or
+  permanent-ref behavior.
+- Verification remains: focused V3.0 `18/18`; complete deterministic suite
+  `273` tests with `272` passed and one existing Windows directory-link
+  privilege skip; compileall, diff/allowlist, immutable-migration,
+  dependency/negative-capability, and fsck checks passed. Fsck reports only the
+  four pre-existing dangling blobs.
+- This linear documentation-only child records the accepted implementation and
+  prepares the closeout review. Permanent refs remain unchanged at
+  `075699ac42a5c138f68415589a65845839f8a1c8` until the exact closeout is
+  accepted.
+
+```text
+change_origin: codex-bootstrap
+required_base: fe72aee0823d773f2af3110e9f8b816187f97e9d
+branch: task/v3-code-snapshot
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+amendment_review_status: accepted
+amendment_sha: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+implementation_authorized: v3.0-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: fe72aee0823d773f2af3110e9f8b816187f97e9d
+closeout_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-5 bounded code snapshots with fail-closed checks
+storage_impact: strict V3-owned types and immutable build/file/audit linkage
+security_impact: bounded finite failures, raw-scope precedence, no source persistence
+dependency_impact: none
+migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not move permanent refs until closeout acceptance
 ```

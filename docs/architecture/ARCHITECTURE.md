@@ -344,18 +344,23 @@ and has no experiment reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 
-### V3 (planning candidate)
+### V3.0 (accepted implementation; closeout pending)
 
-- code index
-- symbols and relationships
-- impact analysis
-- bounded context compression
+The V3 code-intelligence plan is accepted at
+`81f50823c29e98c388e52d007897f5f09dc17b55`, with the V3.0
+capture-provenance amendment accepted at
+`36e50ec0aa6c045af1aece5c9e84948ae904ef83` (`128` UTF-8 bytes). The user
+authorized `V3.0-only`, and ChatGPT Web accepted implementation
+`fe72aee0823d773f2af3110e9f8b816187f97e9d` on `task/v3-code-snapshot`.
+The slice contains only explicit bounded source snapshots, immutable
+file/build facts, task-linked audit linkage, schema-5 storage, exact bounded
+pagination, and fail-closed integrity/idempotence checks. Its documentation-only
+closeout remains under review; permanent refs have not moved from
+`075699ac42a5c138f68415589a65845839f8a1c8`.
 
-The documentation-only plan is
-`docs/exec-plans/active/v3-capability-layer.md` on
-`task/v3-capability-plan`, based on exact
-`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It is pending ChatGPT Web review;
-no V3 runtime is present or authorized.
+V3.1 AST/symbol/edge parsing, V3.2 impact analysis, V3.3 context compression,
+V4 delegation, model calls, MCP/system changes, deployment, and experiments
+remain unauthorized.
 
 ### V4 (planned)
 

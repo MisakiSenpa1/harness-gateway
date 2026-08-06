@@ -202,22 +202,26 @@ Accepted state is `implementation_review_status: accepted`,
 The implementation-specific boundary and verification record are documented in
 `docs/architecture/V2_RECOVERY.md`.
 
-## Active V3 planning
+## Active V3.0 implementation
 
-The next roadmap phase is V3 code intelligence: bounded code indexing,
-deterministic symbols and relationships, bounded impact analysis, and
-mechanical context compression. The documentation-only plan is:
+The V3 code-intelligence plan is accepted at
+`81f50823c29e98c388e52d007897f5f09dc17b55`; its narrowly scoped
+capture-provenance amendment is accepted at
+`36e50ec0aa6c045af1aece5c9e84948ae904ef83` and freezes the V3.0 identifier
+bound at 128 UTF-8 bytes. The user authorized `V3.0-only` implementation, and
+ChatGPT Web accepted the exact candidate
+`fe72aee0823d773f2af3110e9f8b816187f97e9d` on `task/v3-code-snapshot`.
 
-```text
-docs/exec-plans/active/v3-capability-layer.md
-```
-
-The plan is pending ChatGPT Web review on
-`task/v3-capability-plan` from exact baseline
-`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No V3 runtime, dependency,
-migration, MCP/system, deployment, experiment, or V4 delegation behavior has
-been added. V3 implementation requires separate plan acceptance and explicit
-user authorization.
+V3.0 adds only bounded explicit source snapshots, immutable file/build facts,
+task-linked audit linkage, schema-5 persistence, exact bounded pagination, and
+fail-closed/idempotent recovery checks. The focused suite is 18/18; the full
+deterministic suite is 273 tests with 272 passed and one existing Windows
+directory-link privilege skip. The documentation-only closeout remains under
+Web review; permanent refs remain at
+`075699ac42a5c138f68415589a65845839f8a1c8` until that closeout is accepted.
+V3.1 AST/symbol/edge parsing, V3.2 impact, V3.3 context compression, V4
+delegation, models, MCP/system changes, deployment, and experiments remain
+outside this slice.
 
 ## Planned module boundary
 

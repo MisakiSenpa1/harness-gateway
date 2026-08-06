@@ -1,6 +1,6 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-06
+Last updated: 2026-08-07
 
 ## Mission
 
@@ -603,7 +603,7 @@ next_action: submit this exact documentation-only closeout SHA for ChatGPT Web r
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
 
-## V3.0 bounded code snapshots implementation (active review candidate)
+## V3.0 bounded code snapshots implementation (superseded predecessor candidate)
 
 The user explicitly authorized `V3.0-only implementation` after the accepted
 V3 planning closeout. The permanent refs `main`, `stable`, and
@@ -643,7 +643,7 @@ directory-link fixture skipped for account privilege. Compileall and
 with the four pre-existing dangling blobs. The candidate is ready for exact
 SHA Web implementation review; no permanent ref was changed.
 
-## V3.0 implementation correction (active)
+## V3.0 implementation correction (superseded before acceptance)
 
 The predecessor candidate `8433130b7f7f90aa436821cb0743572283489f5a` received
 ChatGPT Web `changes_requested` with no P0 findings. The narrowly scoped
@@ -691,4 +691,52 @@ migration_impact: amended pre-acceptance 0005 schema identity; 0001-0004 immutab
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: create one scoped correction commit descending from the accepted amendment, push only task/v3-code-snapshot, and submit its exact full SHA for ChatGPT Web implementation review
+```
+
+## V3.0 implementation accepted (closeout pending)
+
+ChatGPT Web accepted the exact V3.0 correction candidate
+`fe72aee0823d773f2af3110e9f8b816187f97e9d` as the direct child of the accepted
+capture-provenance amendment
+`36e50ec0aa6c045af1aece5c9e84948ae904ef83`. The review returned no P0, P1,
+or P2 findings. The accepted candidate is limited to bounded explicit source
+snapshots, immutable file/build facts, task-linked audit linkage, schema-5
+persistence, exact bounded pagination, and fail-closed integrity/idempotence
+checks. V3.1/V3.2/V3.3/V4, models, delegation, MCP/system changes, deployment,
+dependencies, experiments, and permanent-ref changes remain out of scope.
+
+The focused V3.0 suite is `18/18`; the complete deterministic suite is `273`
+tests with `272` passed and one existing Windows directory-link privilege skip.
+Compileall, diff/allowlist, immutable-migration, dependency/negative-capability,
+and fsck checks passed. Fsck reports only the four pre-existing dangling blobs.
+The documentation-only closeout is the next linear child on
+`task/v3-code-snapshot`; permanent refs remain at
+`075699ac42a5c138f68415589a65845839f8a1c8` until exact closeout acceptance.
+
+```text
+change_origin: codex-bootstrap
+required_base: fe72aee0823d773f2af3110e9f8b816187f97e9d
+branch: task/v3-code-snapshot
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+amendment_review_status: accepted
+amendment_sha: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+implementation_authorized: v3.0-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: fe72aee0823d773f2af3110e9f8b816187f97e9d
+closeout_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-5 bounded code snapshots with fail-closed checks
+storage_impact: strict V3-owned types and immutable build/file/audit linkage
+security_impact: bounded finite failures, raw-scope precedence, no source persistence
+dependency_impact: none
+migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+next_action: create and submit one documentation-only closeout child of fe72aee0823d773f2af3110e9f8b816187f97e9d; do not move permanent refs until closeout acceptance
 ```
