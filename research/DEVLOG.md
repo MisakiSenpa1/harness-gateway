@@ -1440,7 +1440,10 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: create one scoped correction commit descending from the accepted amendment, push only task/v3-code-snapshot, and submit its exact full SHA for ChatGPT Web implementation review
 ```
 
-## 2026-08-07 V3.0 implementation accepted; documentation closeout candidate
+## Historical 2026-08-07 V3.0 implementation accepted; documentation closeout candidate (superseded)
+
+This checkpoint is superseded by the accepted closeout and permanent-ref state
+recorded below; its pending review fields are retained as chronology only.
 
 - ChatGPT Web accepted the exact V3.0 correction candidate
   `fe72aee0823d773f2af3110e9f8b816187f97e9d` as the direct child of the
@@ -1488,4 +1491,38 @@ migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not move permanent refs until closeout acceptance
+```
+
+## 2026-08-07 V3.0 documentation closeout accepted and permanent-ref synchronization
+
+- ChatGPT Web accepted the exact documentation-only closeout
+  `87592cad2c68288ff546972d4850a31542a9c583` with no P0, P1, or P2 findings.
+  The accepted implementation remains
+  `fe72aee0823d773f2af3110e9f8b816187f97e9d`; the closeout is documentation-only
+  and preserves the V3.0-only boundary.
+- The bare-repository compare-and-swap operation atomically fast-forwarded
+  `main`, `stable`, and `bootstrap/codex` from
+  `075699ac42a5c138f68415589a65845839f8a1c8` to
+  `87592cad2c68288ff546972d4850a31542a9c583`. Remote verification confirmed
+  the three permanent refs and `task/v3-code-snapshot` at the target. The
+  `experiment/v1` ref remains frozen; no additional ref, worktree/index,
+  deployment, or MCP/system state changed.
+- The focused V3.0 suite remains `18/18`; the complete deterministic suite is
+  `273` tests with `272` passed and one existing Windows directory-link
+  privilege skip. Compileall, diff/allowlist, immutable-migration,
+  dependency/negative-capability, and fsck checks remain passed; fsck reports
+  only the four pre-existing dangling blobs.
+
+```text
+change_origin: codex-bootstrap
+closeout_sha: 87592cad2c68288ff546972d4850a31542a9c583
+implementation_authorized: v3.0-only
+implementation_review_status: accepted
+closeout_review_status: accepted
+merge_status: merged
+permanent_ref_state_sha: 87592cad2c68288ff546972d4850a31542a9c583
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+next_action: preserve the accepted V3.0 state; await a separately authorized V3.1 plan and implementation
 ```

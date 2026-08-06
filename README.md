@@ -36,8 +36,9 @@ tests and the authoritative Tokyo VPS verification passed.
 `task/v1-core-skeleton` remains at the accepted implementation commit and
 `experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` now
 carry the accepted V1 runtime, accepted V2.0 Context Foundation, accepted V2.1
-Memory Service, accepted V2.2 Skill Registry, and V2.3 closeout history through
-`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The original V2.3
+Memory Service, accepted V2.2 Skill Registry, V2.3 closeout history through
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`, and the accepted V3.0 closeout
+through `87592cad2c68288ff546972d4850a31542a9c583`. The original V2.3
 documentation closeout is `aa78b7104adc117a4e2852aab3509093daa0c07f`; the
 accepted V2.3 implementation is `b4166d30e9190f98c9210266c007f0f0e37e045b`.
 The V1
@@ -51,9 +52,9 @@ docs/architecture/V1_CORE.md
 The verified upstream Coding Tools MCP V0 comparison baseline lives in the
 separate `adaptive-coding-mcp` repository at `experiment/v0`.
 
-Harness Gateway has not been deployed as a production service. The current
-accepted V2.3 runtime has no MCP transport, Coding Tools MCP client, Tool
-Broker, delegation, or second model loop.
+Harness Gateway has not been deployed as a production service. The accepted
+V2/V3 runtime remains model-free and has no MCP transport, Coding Tools MCP
+client, Tool Broker, delegation, or second model loop.
 
 ## Accepted V2 capability plan
 
@@ -118,8 +119,8 @@ implementation commit. The merged historical `task/v2-memory-service` branch
 was deleted. No production deployment or experiment reference was created.
 The V2.2 plan and separately authorized implementation are accepted. The user
 authorized V2.3-only implementation after the accepted documentation closeout
-on 2026-08-04; the implementation and closeout candidate are recorded in the
-accepted V2.3 section below. Accepted V2.1 state is
+on 2026-08-04; the accepted implementation and closeout are recorded in the
+V2.3 section below. Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -185,9 +186,11 @@ capture/recovery for packet schemas 1, 2, and 3.
 V2.3 remains model-free and does not add MCP transport, a Coding Tools MCP
 client, Tool Broker, deployment, live Skill reads, FTS recovery, automatic
 resume, a second Agent loop, or delegation. The documentation-only closeout
-was accepted at `aa78b7104adc117a4e2852aab3509093daa0c07f`; the current
-permanent ref state is the later post-closeout synchronization
-`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No experiment ref was created.
+was accepted at `aa78b7104adc117a4e2852aab3509093daa0c07f`; the V2.3
+historical post-closeout synchronization was
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The current permanent refs are at
+the accepted V3.0 closeout `87592cad2c68288ff546972d4850a31542a9c583`. No
+experiment ref was created.
 
 Accepted state is `implementation_review_status: accepted`,
 `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
@@ -202,7 +205,7 @@ Accepted state is `implementation_review_status: accepted`,
 The implementation-specific boundary and verification record are documented in
 `docs/architecture/V2_RECOVERY.md`.
 
-## Active V3.0 implementation
+## Accepted V3.0 Code Snapshots
 
 The V3 code-intelligence plan is accepted at
 `81f50823c29e98c388e52d007897f5f09dc17b55`; its narrowly scoped
@@ -214,11 +217,12 @@ ChatGPT Web accepted the exact candidate
 
 V3.0 adds only bounded explicit source snapshots, immutable file/build facts,
 task-linked audit linkage, schema-5 persistence, exact bounded pagination, and
-fail-closed/idempotent recovery checks. The focused suite is 18/18; the full
-deterministic suite is 273 tests with 272 passed and one existing Windows
-directory-link privilege skip. The documentation-only closeout remains under
-Web review; permanent refs remain at
-`075699ac42a5c138f68415589a65845839f8a1c8` until that closeout is accepted.
+fail-closed identity/integrity and duplicate-idempotence checks. The focused
+suite is 18/18; the full deterministic suite is 273 tests with 272 passed and
+one existing Windows directory-link privilege skip. ChatGPT Web accepted the
+documentation-only closeout at
+`87592cad2c68288ff546972d4850a31542a9c583`, and `main`, `stable`, and
+`bootstrap/codex` now point to that exact closeout state.
 V3.1 AST/symbol/edge parsing, V3.2 impact, V3.3 context compression, V4
 delegation, models, MCP/system changes, deployment, and experiments remain
 outside this slice.

@@ -35,8 +35,11 @@ exact-reference recovery implementation is
 `b4166d30e9190f98c9210266c007f0f0e37e045b` and is described in `V2_RECOVERY.md`.
 Its documentation-only closeout `aa78b7104adc117a4e2852aab3509093daa0c07f`
 was accepted; the permanent refs now carry the post-closeout state
-synchronization through `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It adds no
-MCP transport or Agent behavior.
+synchronization through `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` (historical).
+The accepted V3.0 snapshot implementation is
+`fe72aee0823d773f2af3110e9f8b816187f97e9d`; its documentation closeout is
+`87592cad2c68288ff546972d4850a31542a9c583`, now carried by all three
+permanent refs. These slices add no MCP transport or Agent behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -91,16 +94,19 @@ implementation at `79c832388e0cc13bf71db0828d980eaf8a529993` after trusted-mode
 Linux passed 232/232 with zero skips. `main`, `stable`, and `bootstrap/codex`
 carry the accepted closeout history. It remains undeployed and has no
 experiment reference. The user authorized V2.3-only work on 2026-08-04 after
-dedicated plan acceptance. The documentation closeout is accepted at
+dedicated plan acceptance. The V2.3 documentation closeout is accepted at
 `aa78b7104adc117a4e2852aab3509093daa0c07f`; ChatGPT Web accepted the exact
 implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear
-review fixes, and the three permanent refs now point to the post-closeout state
-sync `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. It
-remains undeployed without an experiment reference.
+review fixes, and its historical post-closeout state sync is
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The later V3.0 closeout advanced
+all three permanent refs to `87592cad2c68288ff546972d4850a31542a9c583`.
+The accepted runtime remains undeployed without an experiment reference.
 
-V2 does not plan an MCP transport, Coding Tools MCP client, Tool Broker, code
-index, symbol graph, embeddings, vector search, automatic context compression,
-delegation, additional model call, Agent loop, or production deployment.
+The V2 slices themselves do not add an MCP transport, Coding Tools MCP client,
+Tool Broker, code index, symbol graph, embeddings, vector search, automatic
+context compression, delegation, additional model call, Agent loop, or
+production deployment. V3.0 adds only bounded schema-5 code snapshots and
+immutable file/build facts; V3.1+ and V4 remain separately gated.
 
 ## Narrow waist
 
@@ -344,7 +350,7 @@ and has no experiment reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 
-### V3.0 (accepted implementation; closeout pending)
+### V3.0 (accepted implementation and documentation closeout)
 
 The V3 code-intelligence plan is accepted at
 `81f50823c29e98c388e52d007897f5f09dc17b55`, with the V3.0
@@ -354,9 +360,11 @@ authorized `V3.0-only`, and ChatGPT Web accepted implementation
 `fe72aee0823d773f2af3110e9f8b816187f97e9d` on `task/v3-code-snapshot`.
 The slice contains only explicit bounded source snapshots, immutable
 file/build facts, task-linked audit linkage, schema-5 storage, exact bounded
-pagination, and fail-closed integrity/idempotence checks. Its documentation-only
-closeout remains under review; permanent refs have not moved from
-`075699ac42a5c138f68415589a65845839f8a1c8`.
+pagination, and fail-closed integrity/idempotence checks. ChatGPT Web accepted
+its documentation-only closeout at
+`87592cad2c68288ff546972d4850a31542a9c583`; `main`, `stable`, and
+`bootstrap/codex` now point to that exact state. The runtime remains undeployed
+and no experiment reference was created.
 
 V3.1 AST/symbol/edge parsing, V3.2 impact analysis, V3.3 context compression,
 V4 delegation, model calls, MCP/system changes, deployment, and experiments

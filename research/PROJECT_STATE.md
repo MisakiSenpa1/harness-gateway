@@ -56,10 +56,11 @@ Completed:
 - ChatGPT code review accepted the V1.0 implementation
 - authoritative Tokyo VPS verification passed with all 19 offline tests
 - `task/v1-core-skeleton` retained at the accepted implementation commit
-- `main`, `stable`, and `bootstrap/codex` carrying the accepted V1 runtime,
-  accepted V2.0 Context Foundation, accepted V2.1 Memory Service, and accepted
-  V2.2 Skill Registry through
-  `79c832388e0cc13bf71db0828d980eaf8a529993`
+- Historical V1/V2.2 baseline refs `main`, `stable`, and `bootstrap/codex`
+  carried the accepted V1 runtime, accepted V2.0 Context Foundation, accepted
+  V2.1 Memory Service, and accepted V2.2 Skill Registry through
+  `79c832388e0cc13bf71db0828d980eaf8a529993`; the current V3.0 ref state is
+  recorded below.
 - `experiment/v1` frozen at the accepted commit
 - V1.0 execution plan closed with `review_status: accepted` and
   `experiment_eligible: true`
@@ -71,7 +72,7 @@ Completed:
   Service, Skill Registry, delegation, or second model loop.
 - Coding Tools MCP remains the sole coding execution backend.
 
-## Accepted V2.0, V2.1, and V2.2 baseline
+## Historical V2.0, V2.1, and V2.2 baseline
 
 ChatGPT reviewed and accepted the substantive V2 durable capability-layer plan
 on `task/v2-capability-plan`, prepared from
@@ -99,8 +100,8 @@ complete 68-test deterministic offline suite passed.
 The accepted V2.0 checkpoint remains model-free and read-only. At that
 checkpoint, the database schema was version `1` with only `0001_core.sql`.
 The accepted V2.1 checkpoint used schema version `2` with immutable
-`0001_core.sql` and additive `0002_memory.sql`. The current accepted V2.2
-baseline is schema version `3` with additive `0003_skill_snapshots.sql`; it adds
+`0001_core.sql` and additive `0002_memory.sql`. The accepted V2.2 baseline
+checkpoint was schema version `3` with additive `0003_skill_snapshots.sql`; it added
 no dependency, MCP transport/client, Tool Broker, model call, recovery,
 code/symbol index, embedding/vector search, automatic context compression,
 delegation, Pi/Hermes Agent loop, network installation, plugin execution, or
@@ -146,10 +147,11 @@ V2.2-only implementation, and ChatGPT Web accepted it at
 `79c832388e0cc13bf71db0828d980eaf8a529993`. On 2026-08-04 the user explicitly
 authorized V2.3 planning and V2.3-only implementation, subject to the accepted
 dedicated-plan review checkpoint. The dedicated plan, implementation, and
-documentation-only closeout are accepted; the permanent refs now point to
-the post-closeout state synchronization
+documentation-only closeout are accepted; the V2.3 historical permanent-ref
+state was the post-closeout synchronization
 `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` (the original documentation-only
-closeout is `aa78b7104adc117a4e2852aab3509093daa0c07f`).
+closeout is `aa78b7104adc117a4e2852aab3509093daa0c07f`). The later V3.0
+closeout state is recorded below.
 Accepted V2.1 state is
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
@@ -351,8 +353,8 @@ MCP/system, V3, or V4 change occurred.
 This planning snapshot predates the accepted V3.0 implementation; the current
 state is recorded in the V3.0 sections below.
 
-The original roadmap has no V2.4 slice. V3 is the next phase and is currently
-documentation-only: bounded explicit code snapshots, deterministic Python AST
+The original roadmap has no V2.4 slice. V3 was documentation-only at this
+historical checkpoint: bounded explicit code snapshots, deterministic Python AST
 symbols and syntactic relationships, exact-build forward/reverse impact
 analysis, and mechanical bounded code-context selection.
 
@@ -572,7 +574,7 @@ next_action: run the accepted 255-test baseline, compileall, diff/allowlist/iden
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
 
-## V3 substantive plan acceptance (documentation-only closeout candidate)
+## Historical V3 substantive plan acceptance (documentation-only checkpoint)
 
 ChatGPT Web accepted exact plan candidate
 `81f50823c29e98c388e52d007897f5f09dc17b55` as the direct child of
@@ -697,9 +699,13 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: create one scoped correction commit descending from the accepted amendment, push only task/v3-code-snapshot, and submit its exact full SHA for ChatGPT Web implementation review
 ```
 
-## V3.0 implementation accepted (closeout pending)
+## Historical V3.0 implementation accepted (pre-closeout checkpoint)
 
-ChatGPT Web accepted the exact V3.0 correction candidate
+The fields in this section record the state before the closeout review and
+permanent-ref fast-forward; the current accepted state is recorded below.
+
+At this historical pre-closeout checkpoint, ChatGPT Web had accepted the exact
+V3.0 correction candidate
 `fe72aee0823d773f2af3110e9f8b816187f97e9d` as the direct child of the accepted
 capture-provenance amendment
 `36e50ec0aa6c045af1aece5c9e84948ae904ef83`. The review returned no P0, P1,
@@ -720,11 +726,10 @@ The documentation-only closeout predecessor
 `changes_requested`; its direct correction child
 `13e4a729b55393cf5b3d14155c56ad962acd5db9` was likewise reviewed with
 `changes_requested`. The documentation-state correction base
-`f595b3c6d017f659b816638cbf87b25ba4cde3b2` is its direct child. The exact
-documentation-only child supplied in the current review handoff is the direct
-child of that state-correction base and is under Web review. Permanent refs
-remain at
-`075699ac42a5c138f68415589a65845839f8a1c8` until exact closeout acceptance.
+`f595b3c6d017f659b816638cbf87b25ba4cde3b2` is its direct child. At that
+checkpoint, the exact documentation-only child supplied in the review handoff
+was the direct child of that state-correction base and was under Web review.
+The pending ref state shown below is historical.
 
 ```text
 change_origin: codex-bootstrap
@@ -759,4 +764,50 @@ migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: submit the exact closeout candidate SHA supplied in the review handoff; do not move permanent refs until closeout acceptance
+```
+
+## Current V3.0 accepted closeout and permanent-ref state
+
+ChatGPT Web accepted the exact documentation-only V3.0 closeout
+`87592cad2c68288ff546972d4850a31542a9c583` with no P0, P1, or P2 findings.
+The closeout records the already accepted implementation
+`fe72aee0823d773f2af3110e9f8b816187f97e9d`, preserves the V3.0-only scope, and
+adds no runtime, test, migration, dependency, MCP/system, deployment,
+experiment, model, or delegation behavior.
+
+The permanent refs `main`, `stable`, and `bootstrap/codex` were then atomically
+fast-forwarded through the bare-repository compare-and-swap path from
+`075699ac42a5c138f68415589a65845839f8a1c8` to
+`87592cad2c68288ff546972d4850a31542a9c583`. Remote verification confirmed all
+three refs and `task/v3-code-snapshot` at the target; `experiment/v1` remains
+frozen at `76ce55a65522a8adf75304de76404394ae784bca`. No worktree/index,
+additional ref, deployment, or MCP/system state changed.
+
+```text
+change_origin: codex-bootstrap
+closeout_sha: 87592cad2c68288ff546972d4850a31542a9c583
+branch: task/v3-code-snapshot
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+amendment_review_status: accepted
+amendment_sha: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
+implementation_authorized: v3.0-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: fe72aee0823d773f2af3110e9f8b816187f97e9d
+closeout_review_status: accepted
+merge_status: merged
+permanent_ref_state_sha: 87592cad2c68288ff546972d4850a31542a9c583
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-5 bounded code snapshots with fail-closed checks
+storage_impact: strict V3-owned types and immutable build/file/audit linkage
+security_impact: bounded finite failures, raw-scope precedence, no source persistence
+dependency_impact: none
+migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+next_action: preserve the accepted V3.0 state; await a separately authorized V3.1 plan and implementation
 ```

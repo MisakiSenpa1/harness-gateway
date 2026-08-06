@@ -27,8 +27,10 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
   be moved.
 - `main`, `stable`, and `bootstrap/codex` carry the accepted V1 runtime,
   accepted V2.0 Context Foundation, accepted V2.1 Memory Service, accepted
-  V2.2 Skill Registry, and the accepted V2.3 closeout history through the
-  post-closeout state synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
+  V2.2 Skill Registry, the accepted V2.3 closeout history through the
+  post-closeout state synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`,
+  and the accepted V3.0 closeout through
+  `87592cad2c68288ff546972d4850a31542a9c583`.
   The accepted V2.3 implementation commit is
   `b4166d30e9190f98c9210266c007f0f0e37e045b`; the original documentation
   closeout remains `aa78b7104adc117a4e2852aab3509093daa0c07f`.
@@ -164,7 +166,7 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `implementation_scope: v2.3-only`,
   `experiment_eligible: false`, and `deployed: false`.
 
-## Active V3 Code Intelligence state
+## Accepted V3.0 Code Snapshots state
 
 - The accepted V3 plan is
   `docs/exec-plans/active/v3-capability-layer.md`, with substantive plan
@@ -176,13 +178,16 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   implementation candidate
   `fe72aee0823d773f2af3110e9f8b816187f97e9d` on
   `task/v3-code-snapshot`, descending directly from the accepted amendment.
-  Its documentation-only closeout is the remaining review step before the
-  separately authorized permanent-ref fast-forward.
+- ChatGPT Web accepted the documentation-only closeout at
+  `87592cad2c68288ff546972d4850a31542a9c583` with no P0, P1, or P2 findings.
+  The permanent refs `main`, `stable`, and `bootstrap/codex` were atomically
+  fast-forwarded to that exact closeout SHA; the experiment ref remains frozen.
 - Current state is `implementation_authorized: v3.0-only`,
   `implementation_present: true`, `implementation_review_status: accepted`,
-  `closeout_review_status: pending-chatgpt-review`, `merge_status: unmerged`,
-  `experiment_eligible: false`, and `deployed: false`. Permanent refs remain
-  at `075699ac42a5c138f68415589a65845839f8a1c8` until exact closeout acceptance.
+  `closeout_review_status: accepted`, `merge_status: merged`,
+  `closeout_sha: 87592cad2c68288ff546972d4850a31542a9c583`,
+  `permanent_ref_state_sha: 87592cad2c68288ff546972d4850a31542a9c583`,
+  `experiment_eligible: false`, and `deployed: false`.
 - V3.0 is limited to bounded explicit source snapshots and immutable
   file/build facts. V3.1 AST/symbol/edge parsing, V3.2 impact, V3.3 context
   compression, V4 delegation, models, MCP/system changes, deployment, and

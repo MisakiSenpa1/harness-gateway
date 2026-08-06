@@ -1,6 +1,6 @@
 # Codex Plan: V3 Code Intelligence and Bounded Context
 
-Status: V3.0 implementation accepted; documentation-only closeout candidate
+Status: V3.0 implementation and documentation closeout accepted
 
 Change origin: `codex-bootstrap`
 
@@ -19,7 +19,9 @@ Plan review status: `accepted`
 
 Accepted plan candidate: `81f50823c29e98c388e52d007897f5f09dc17b55`
 
-Closeout review status: `pending-chatgpt-review`
+Closeout review status: `accepted`
+
+Closeout SHA: `87592cad2c68288ff546972d4850a31542a9c583`
 
 Implementation present: `true`
 
@@ -31,12 +33,16 @@ Implementation branch: `task/v3-code-snapshot`
 
 Implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
 
-Closeout predecessor: `1ca0118c9f7817dd51aee331525bf55fb712fbd6`
+Closeout predecessor chain: `1ca0118c9f7817dd51aee331525bf55fb712fbd6` →
+`0ce33640bd85fdd9927ad461c30b5648c6d0a732` →
+`13e4a729b55393cf5b3d14155c56ad962acd5db9` →
+`f595b3c6d017f659b816638cbf87b25ba4cde3b2` → accepted closeout
+`87592cad2c68288ff546972d4850a31542a9c583`
 
-Merge status: `unmerged`
+Merge status: `merged`
 
-Permanent-ref state: `main`, `stable`, and `bootstrap/codex` remain at
-`075699ac42a5c138f68415589a65845839f8a1c8`
+Permanent-ref state: `main`, `stable`, and `bootstrap/codex` point to
+`87592cad2c68288ff546972d4850a31542a9c583`
 
 Implementation scope: `v3.0-only`
 
@@ -52,7 +58,8 @@ symbols and relationships, impact analysis, and bounded context compression.
 This document freezes that phase as four independently reviewable slices. The
 accepted V3.0 implementation is carried on the dedicated task branch and is
 recorded in the closeout state below; this plan itself does not authorize or
-implement V3.1, V3.2, V3.3, deployment, experiments, or permanent-ref movement.
+implement V3.1, V3.2, V3.3, deployment, or experiments. Permanent-ref movement
+is a separate, atomic closeout operation and is recorded after acceptance.
 
 V3 remains a deterministic capability layer. ChatGPT Web / Mobile remains the
 only primary reasoning and decision agent; Coding Tools MCP remains the sole
@@ -69,8 +76,9 @@ coding execution backend; delegation remains disabled until V4.
   pushed. The current V3.0 implementation/closeout branch is
   `task/v3-code-snapshot`, based on accepted amendment
   `36e50ec0aa6c045af1aece5c9e84948ae904ef83`.
-- The current permanent refs are still `075699ac42a5c138f68415589a65845839f8a1c8`;
-  only the task branch may be pushed during this review. Permanent refs,
+- The documentation-only closeout `87592cad2c68288ff546972d4850a31542a9c583`
+  was accepted and the three permanent refs were atomically fast-forwarded to
+  it. The review/task branches remain retained under repository policy;
   experiment refs, worktree topology, production state, MCP/system settings,
   and V2 runtime files remain unchanged.
 
@@ -1130,4 +1138,30 @@ amendment_bound: MAX_CAPTURE_PROVENANCE_BYTES=128
 amendment_review_status: accepted
 amendment_review_sha: 36e50ec0aa6c045af1aece5c9e84948ae904ef83
 implementation_authorized: v3.0-only
+```
+
+## V3.0 accepted closeout state
+
+ChatGPT Web accepted the exact documentation-only closeout
+`87592cad2c68288ff546972d4850a31542a9c583` with no P0, P1, or P2 findings.
+The accepted implementation is
+`fe72aee0823d773f2af3110e9f8b816187f97e9d`; the closeout adds no runtime,
+test, migration, dependency, MCP/system, deployment, experiment, model, or
+delegation behavior. The permanent refs `main`, `stable`, and `bootstrap/codex`
+were atomically fast-forwarded from
+`075699ac42a5c138f68415589a65845839f8a1c8` to the closeout SHA. The review
+branch remains retained under repository policy, and `experiment/v1` remains
+frozen.
+
+```text
+closeout_review_status: accepted
+closeout_sha: 87592cad2c68288ff546972d4850a31542a9c583
+merge_status: merged
+permanent_ref_state_sha: 87592cad2c68288ff546972d4850a31542a9c583
+implementation_authorized: v3.0-only
+implementation_review_status: accepted
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+next_action: preserve V3.0; require a separately accepted V3.1 plan and explicit authorization before further work
 ```
