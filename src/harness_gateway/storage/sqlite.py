@@ -13,9 +13,33 @@ from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 from typing import Callable, Iterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from harness_gateway.core.contracts import (
+    CODE_PARSER_STATUS_SNAPSHOT_ONLY,
+    MAX_CODE_FILES,
+    MAX_LOOKUP_BYTES,
+    MAX_LOOKUP_ITEMS,
+    MAX_PAGE_SIZE,
+    CodeFileFact,
+    CodeFileListRequest,
+    CodeFileListResult,
+    CodeFailureCode,
+    CodeSnapshotBuild,
+    CodeSnapshotCreateRequest,
+    CodeSnapshotCreateResult,
+    CodeSnapshotError,
+    CodeSnapshotListRequest,
+    CodeSnapshotListResult,
+    CodeSnapshotLookupRequest,
+    CodeSourceFile,
+    code_build_sha256,
+    code_file_id,
+    code_file_list_result_sha256,
+    code_file_sha256,
+    code_snapshot_list_result_sha256,
+    decode_code_cursor,
+    encode_code_cursor,
     CONTEXT_PACKET_SCHEMA_VERSION,
     EVENT_SCHEMA_VERSION,
     MAX_CONTEXT_EVENT_CANDIDATES,
@@ -149,6 +173,11 @@ _CREATE_SCHEMA_OBJECT_PATTERN = re.compile(
     r"(?P<name>[a-z0-9_]+)\b",
     re.IGNORECASE,
 )
+_CODE_CREATE_SCHEMA_OBJECT_PATTERN = re.compile(
+    r"^CREATE (?:(?:UNIQUE|VIRTUAL) )?(?:TABLE|INDEX|TRIGGER|VIEW) "
+    r"(?P<name>[a-z0-9_]+)\b",
+    re.IGNORECASE,
+)
 _MIGRATION_PACKAGE = "harness_gateway.storage.migrations"
 _MEMORY_MIGRATION_VERSION = 2
 _MEMORY_MIGRATION_NAME = "0002_memory.sql"
@@ -156,11 +185,14 @@ _SKILL_MIGRATION_VERSION = 3
 _SKILL_MIGRATION_NAME = "0003_skill_snapshots.sql"
 _RECOVERY_MIGRATION_VERSION = 4
 _RECOVERY_MIGRATION_NAME = "0004_recovery.sql"
+_CODE_MIGRATION_VERSION = 5
+_CODE_MIGRATION_NAME = "0005_code_snapshots.sql"
 _MEMORY_FTS_PROBE_TABLE = "memory_fts5_capability_probe"
 _MEMORY_CREATED_EVENT = "memory.created"
 _MEMORY_UPDATED_EVENT = "memory.updated"
 _SKILL_REGISTRY_BUILT_EVENT = "skill.registry_built"
 _RECOVERY_MANIFEST_CREATED_EVENT = "recovery.manifest_created"
+_CODE_SNAPSHOT_BUILT_EVENT = "code.snapshot_built"
 
 _RECOVERY_REQUIRED_TABLE_NAMES = frozenset(
     {
@@ -819,6 +851,116 @@ _SKILL_REQUIRED_FOREIGN_KEYS = {
     ),
 }
 
+_CODE_REQUIRED_TABLE_COLUMNS = {
+    "code_snapshot_builds": (
+        "build_id", "project_id", "operation_task_id", "workspace_root_sha256",
+        "capture_provenance", "parser_profile_id", "manifest_sha256", "file_count",
+        "total_bytes", "build_sha256", "created_at", "audit_event_id", "actor",
+        "trace_id", "audit_payload_json", "audit_payload_sha256",
+    ),
+    "code_snapshot_files": (
+        "build_id", "file_ordinal", "file_id", "path_posix", "language",
+        "source_provenance_sha256", "byte_length", "content_sha256", "file_sha256",
+        "parser_status",
+    ),
+    "code_snapshot_audit_links": (
+        "build_id", "event_id", "task_id", "build_sha256", "actor", "trace_id",
+        "audit_payload_json", "audit_payload_sha256",
+    ),
+}
+_CODE_REQUIRED_INDEX_COLUMNS = {
+    "idx_code_snapshot_builds_scope_order": (
+        "operation_task_id", "project_id", "workspace_root_sha256", "created_at", "build_id",
+    ),
+    "idx_code_snapshot_files_build_order": ("build_id", "file_ordinal", "file_id"),
+    "idx_code_snapshot_files_build_path": ("build_id", "path_posix"),
+    "ux_code_snapshot_builds_build_digest": ("build_sha256",),
+    "ux_code_snapshot_builds_audit_event": ("audit_event_id",),
+    "ux_code_snapshot_files_build_file_id": ("build_id", "file_id"),
+    "ux_code_snapshot_files_build_path": ("build_id", "path_posix"),
+    "ux_code_snapshot_audit_links_event_id": ("event_id",),
+}
+_CODE_REQUIRED_TRIGGER_NAMES = frozenset(
+    {
+        "trg_code_snapshot_builds_no_update",
+        "trg_code_snapshot_builds_no_delete",
+        "trg_code_snapshot_files_no_update",
+        "trg_code_snapshot_files_no_delete",
+        "trg_code_snapshot_audit_links_no_update",
+        "trg_code_snapshot_audit_links_no_delete",
+        "trg_code_snapshot_builds_task_guard",
+        "trg_code_snapshot_audit_links_exact_guard",
+    }
+)
+_CODE_REQUIRED_TRIGGER_TABLES = {
+    "trg_code_snapshot_builds_no_update": "code_snapshot_builds",
+    "trg_code_snapshot_builds_no_delete": "code_snapshot_builds",
+    "trg_code_snapshot_files_no_update": "code_snapshot_files",
+    "trg_code_snapshot_files_no_delete": "code_snapshot_files",
+    "trg_code_snapshot_audit_links_no_update": "code_snapshot_audit_links",
+    "trg_code_snapshot_audit_links_no_delete": "code_snapshot_audit_links",
+    "trg_code_snapshot_builds_task_guard": "code_snapshot_builds",
+    "trg_code_snapshot_audit_links_exact_guard": "code_snapshot_audit_links",
+}
+_CODE_REQUIRED_INDEX_TABLES = {
+    **{name: "code_snapshot_builds" for name in (
+        "idx_code_snapshot_builds_scope_order",
+        "ux_code_snapshot_builds_build_digest",
+        "ux_code_snapshot_builds_audit_event",
+    )},
+    **{name: "code_snapshot_files" for name in (
+        "idx_code_snapshot_files_build_order",
+        "idx_code_snapshot_files_build_path",
+        "ux_code_snapshot_files_build_file_id",
+        "ux_code_snapshot_files_build_path",
+    )},
+    "ux_code_snapshot_audit_links_event_id": "code_snapshot_audit_links",
+}
+# SQLite creates one unnamed autoindex for each composite/single-column
+# primary key in this migration.  Compare the origin and columns rather than
+# trusting the generated name so an amended UNIQUE constraint cannot silently
+# widen the frozen V3.0 inventory.
+_CODE_REQUIRED_AUTOINDEX_SIGNATURES = {
+    "code_snapshot_builds": frozenset({
+        ("pk", ("build_id",)),
+    }),
+    "code_snapshot_files": frozenset({
+        ("pk", ("build_id", "file_ordinal")),
+    }),
+    "code_snapshot_audit_links": frozenset({
+        ("pk", ("build_id",)),
+    }),
+}
+_CODE_UNIQUE_INDEX_NAMES = frozenset(
+    {
+        "ux_code_snapshot_builds_build_digest",
+        "ux_code_snapshot_builds_audit_event",
+        "ux_code_snapshot_files_build_file_id",
+        "ux_code_snapshot_files_build_path",
+        "ux_code_snapshot_audit_links_event_id",
+    }
+)
+_CODE_REQUIRED_FOREIGN_KEYS = {
+    "code_snapshot_builds": frozenset(
+        {
+            ("tasks", (("operation_task_id", "task_id"),), "RESTRICT", "RESTRICT"),
+            ("harness_events", (("audit_event_id", "event_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+    "code_snapshot_files": frozenset(
+        {
+            ("code_snapshot_builds", (("build_id", "build_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+    "code_snapshot_audit_links": frozenset(
+        {
+            ("code_snapshot_builds", (("build_id", "build_id"),), "RESTRICT", "RESTRICT"),
+            ("harness_events", (("event_id", "event_id"),), "RESTRICT", "RESTRICT"),
+            ("tasks", (("task_id", "task_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+}
+
 _SCHEMA_MIGRATIONS_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY CHECK (version > 0),
@@ -854,6 +996,37 @@ def _utc_timestamp() -> str:
         .isoformat(timespec="microseconds")
         .replace("+00:00", "Z")
     )
+
+
+def _harness_sha256_utf8(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _reject_json_constant(_token: str) -> None:
+    raise ValueError("non-finite JSON constants are not accepted")
+
+
+def _harness_canonical_json(value: object) -> str | None:
+    """Return compact sorted-key JSON text, or NULL for an invalid value."""
+
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = json.loads(
+            value,
+            parse_constant=_reject_json_constant,
+        )
+        return json.dumps(
+            parsed,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError, json.JSONDecodeError, UnicodeEncodeError):
+        return None
 
 
 def _canonical_schema_sql(value: str) -> str:
@@ -943,6 +1116,31 @@ def _recovery_schema_definitions(script: str) -> dict[str, str]:
         definitions[name] = canonical
     if frozenset(definitions) != required_names:
         raise MigrationError("recovery migration does not define the exact schema objects")
+    return definitions
+
+
+def _code_schema_definitions(script: str) -> dict[str, str]:
+    required_names = (
+        frozenset(_CODE_REQUIRED_TABLE_COLUMNS)
+        | frozenset(_CODE_REQUIRED_INDEX_COLUMNS)
+        | _CODE_REQUIRED_TRIGGER_NAMES
+    )
+    definitions: dict[str, str] = {}
+    for statement in _sql_statements(script):
+        canonical = _canonical_schema_sql(statement)
+        if not canonical.upper().startswith("CREATE "):
+            raise MigrationError("code migration contains a non-CREATE statement")
+        match = _CODE_CREATE_SCHEMA_OBJECT_PATTERN.match(canonical)
+        if match is None:
+            raise MigrationError("code migration contains an unsupported CREATE statement")
+        name = match.group("name").lower()
+        if name not in required_names:
+            raise MigrationError(f"code migration defines unexpected schema object: {name}")
+        if name in definitions:
+            raise MigrationError(f"code migration defines {name} more than once")
+        definitions[name] = canonical
+    if frozenset(definitions) != required_names:
+        raise MigrationError("code migration does not define the exact schema objects")
     return definitions
 
 
@@ -1064,6 +1262,7 @@ class SQLiteStorage:
         self._journal_mode: str | None = None
         self._memory_search_ready = False
         self._skill_repository_ready = False
+        self._code_snapshot_ready = False
         self._memory_failure_injector: Callable[[str], None] | None = None
         self._skill_failure_injector: Callable[[str], None] | None = None
 
@@ -1079,6 +1278,7 @@ class SQLiteStorage:
         try:
             self._memory_search_ready = False
             self._skill_repository_ready = False
+            self._code_snapshot_ready = False
             if self._connection is None:
                 self._database_path.parent.mkdir(parents=True, exist_ok=True)
                 connection = sqlite3.connect(
@@ -1133,14 +1333,29 @@ class SQLiteStorage:
                 if recovery_migration is not None
                 else None
             )
+            code_migration = next(
+                (
+                    migration
+                    for migration in migrations
+                    if migration.version == _CODE_MIGRATION_VERSION
+                    and migration.name == _CODE_MIGRATION_NAME
+                ),
+                None,
+            )
+            code_schema_definitions = (
+                _code_schema_definitions(code_migration.sql)
+                if code_migration is not None
+                else None
+            )
             if memory_migration is not None:
                 self._probe_memory_fts5()
-            memory_migration_applied, skill_migration_applied = (
+            memory_migration_applied, skill_migration_applied, code_migration_applied = (
                 self._verify_and_apply_migrations(
                     migrations,
                     memory_schema_definitions,
                     skill_schema_definitions,
                     recovery_schema_definitions,
+                    code_schema_definitions,
                 )
             )
             if memory_schema_definitions is not None:
@@ -1166,6 +1381,14 @@ class SQLiteStorage:
                         recovery_schema_definitions,
                     )
                     self._verify_recovery_history_readiness(transaction)
+            if code_schema_definitions is not None:
+                if not code_migration_applied:
+                    with self._read_transaction() as transaction:
+                        self._verify_code_schema_readiness(
+                            transaction,
+                            code_schema_definitions,
+                        )
+                self._code_snapshot_ready = True
         except (MigrationError, MemoryServiceError, StorageError, ValidationError):
             self.close()
             raise
@@ -1181,6 +1404,7 @@ class SQLiteStorage:
         self._journal_mode = None
         self._memory_search_ready = False
         self._skill_repository_ready = False
+        self._code_snapshot_ready = False
         if connection is not None:
             connection.close()
 
@@ -1665,6 +1889,8 @@ class SQLiteStorage:
         schema_version: int,
     ) -> HarnessEvent:
         self._require_connection()
+        if event_type == _CODE_SNAPSHOT_BUILT_EVENT:
+            raise StorageError("code snapshot audit events are storage-owned")
         try:
             with self._transaction() as transaction:
                 task = transaction.execute(
@@ -4713,6 +4939,32 @@ class SQLiteStorage:
 
     def _configure_connection(self) -> None:
         connection = self._require_connection()
+        try:
+            connection.create_function(
+                "harness_sha256_utf8",
+                1,
+                _harness_sha256_utf8,
+                deterministic=True,
+            )
+            connection.create_function(
+                "harness_canonical_json",
+                1,
+                _harness_canonical_json,
+                deterministic=True,
+            )
+            probe = connection.execute(
+                "SELECT harness_sha256_utf8(?) AS digest", ("harness",)
+            ).fetchone()
+            if probe is None or probe["digest"] != hashlib.sha256(b"harness").hexdigest():
+                raise StorageError("deterministic SHA-256 SQLite function is unavailable")
+            canonical_probe = connection.execute(
+                "SELECT harness_canonical_json(?) AS payload",
+                ('{"b":2,"a":1}',),
+            ).fetchone()
+            if canonical_probe is None or canonical_probe["payload"] != '{"a":1,"b":2}':
+                raise StorageError("deterministic canonical JSON SQLite function is unavailable")
+        except (sqlite3.Error, TypeError) as exc:
+            raise StorageError("deterministic SHA-256 SQLite function is unavailable") from exc
         connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
         connection.execute("PRAGMA foreign_keys = ON")
         foreign_keys = connection.execute("PRAGMA foreign_keys").fetchone()
@@ -6464,6 +6716,133 @@ class SQLiteStorage:
         except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
             raise MigrationError("recovery history validation failed") from exc
 
+    def _verify_code_schema_readiness(
+        self,
+        connection: sqlite3.Connection,
+        expected_definitions: dict[str, str],
+    ) -> None:
+        """Verify the exact additive V3.0 schema and all persisted build facts."""
+
+        required_names = (
+            frozenset(_CODE_REQUIRED_TABLE_COLUMNS)
+            | frozenset(_CODE_REQUIRED_INDEX_COLUMNS)
+            | _CODE_REQUIRED_TRIGGER_NAMES
+        )
+        if frozenset(expected_definitions) != required_names:
+            raise MigrationError("code schema definition set is invalid")
+        placeholders = ",".join("?" for _ in required_names)
+        try:
+            rows = connection.execute(
+                f"SELECT name, type, tbl_name, sql FROM sqlite_schema WHERE name IN ({placeholders})",
+                tuple(sorted(required_names)),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise MigrationError("code schema object query failed") from exc
+        objects: dict[str, sqlite3.Row] = {}
+        for row in rows:
+            name = row["name"]
+            if not isinstance(name, str) or name in objects:
+                raise MigrationError("code schema object set is invalid")
+            objects[name] = row
+        if frozenset(objects) != required_names:
+            raise MigrationError("code schema object set is incomplete")
+        for name, row in objects.items():
+            definition = row["sql"]
+            if not isinstance(definition, str) or _canonical_schema_sql(definition) != expected_definitions[name]:
+                raise MigrationError("code schema object differs")
+
+        try:
+            owned_rows = connection.execute(
+                f"""
+                SELECT name, type, tbl_name, sql
+                FROM sqlite_schema
+                WHERE (type IN ('table', 'index', 'trigger', 'view') AND name GLOB 'code_*')
+                   OR (type IN ('index', 'trigger', 'view') AND tbl_name GLOB 'code_*')
+                """,
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise MigrationError("code owned-object query failed") from exc
+        for row in owned_rows:
+            name = row["name"]
+            if not isinstance(name, str):
+                raise MigrationError("code owned object name is invalid")
+            if name.startswith("sqlite_autoindex_"):
+                continue
+            if name not in required_names:
+                raise MigrationError("code schema has an unexpected object")
+
+        try:
+            for table_name, expected_columns in _CODE_REQUIRED_TABLE_COLUMNS.items():
+                row = objects[table_name]
+                if row["type"] != "table" or row["tbl_name"] != table_name:
+                    raise MigrationError("code table definition is invalid")
+                columns = tuple(item["name"] for item in connection.execute(f'PRAGMA table_info("{table_name}")').fetchall())
+                if columns != expected_columns:
+                    raise MigrationError("code table columns differ")
+            for index_name, expected_columns in _CODE_REQUIRED_INDEX_COLUMNS.items():
+                table_name = _CODE_REQUIRED_INDEX_TABLES[index_name]
+                matches = [item for item in connection.execute(f'PRAGMA index_list("{table_name}")').fetchall() if item["name"] == index_name]
+                if len(matches) != 1 or bool(matches[0]["unique"]) != (index_name in _CODE_UNIQUE_INDEX_NAMES):
+                    raise MigrationError("code index flags differ")
+                info_rows = connection.execute(f'PRAGMA index_info("{index_name}")').fetchall()
+                columns = tuple(item["name"] for item in sorted(info_rows, key=lambda item: int(item["seqno"])))
+                if columns != expected_columns:
+                    raise MigrationError("code index columns differ")
+            for table_name, expected_signatures in _CODE_REQUIRED_AUTOINDEX_SIGNATURES.items():
+                actual_signatures: list[tuple[str, tuple[str, ...]]] = []
+                for index in connection.execute(f'PRAGMA index_list("{table_name}")').fetchall():
+                    origin = str(index["origin"]).lower()
+                    if origin not in {"pk", "u"}:
+                        continue
+                    info_rows = connection.execute(
+                        f'PRAGMA index_info("{index["name"]}")'
+                    ).fetchall()
+                    columns = tuple(
+                        str(item["name"])
+                        for item in sorted(info_rows, key=lambda item: int(item["seqno"]))
+                    )
+                    actual_signatures.append((origin, columns))
+                if sorted(actual_signatures) != sorted(expected_signatures):
+                    raise MigrationError("code autoindex inventory differs")
+            for trigger_name, table_name in _CODE_REQUIRED_TRIGGER_TABLES.items():
+                row = objects[trigger_name]
+                if row["type"] != "trigger" or row["tbl_name"] != table_name:
+                    raise MigrationError("code trigger table differs")
+            for table_name, expected_keys in _CODE_REQUIRED_FOREIGN_KEYS.items():
+                groups: dict[int, list[sqlite3.Row]] = {}
+                for row in connection.execute(f'PRAGMA foreign_key_list("{table_name}")').fetchall():
+                    groups.setdefault(int(row["id"]), []).append(row)
+                actual_keys = set()
+                for grouped_rows in groups.values():
+                    ordered_rows = sorted(grouped_rows, key=lambda item: int(item["seq"]))
+                    first = ordered_rows[0]
+                    actual_keys.add(
+                        (
+                            str(first["table"]),
+                            tuple((str(item["from"]), str(item["to"])) for item in ordered_rows),
+                            str(first["on_update"]).upper(),
+                            str(first["on_delete"]).upper(),
+                        )
+                    )
+                if frozenset(actual_keys) != expected_keys:
+                    raise MigrationError("code foreign-key definitions differ")
+            probe = connection.execute("SELECT harness_sha256_utf8(?) AS digest", ("code",)).fetchone()
+            if probe is None or probe["digest"] != hashlib.sha256(b"code").hexdigest():
+                raise MigrationError("code SHA-256 function is unavailable")
+            canonical_probe = connection.execute(
+                "SELECT harness_canonical_json(?) AS payload",
+                ('{"z":0,"a":1}',),
+            ).fetchone()
+            if canonical_probe is None or canonical_probe["payload"] != '{"a":1,"z":0}':
+                raise MigrationError("code canonical JSON function is unavailable")
+            if connection.execute("PRAGMA foreign_key_check").fetchall():
+                raise MigrationError("code foreign-key check failed")
+            self._verify_code_persisted_rows(connection)
+        except MigrationError:
+            raise
+        except (KeyError, IndexError, TypeError, ValueError, sqlite3.Error) as exc:
+            raise MigrationError("code schema readiness inspection failed") from exc
+
     def _ensure_schema_migrations_table(self) -> None:
         try:
             with self._transaction() as transaction:
@@ -6477,10 +6856,12 @@ class SQLiteStorage:
         memory_schema_definitions: dict[str, str] | None,
         skill_schema_definitions: dict[str, str] | None,
         recovery_schema_definitions: dict[str, str] | None,
-    ) -> tuple[bool, bool]:
+        code_schema_definitions: dict[str, str] | None,
+    ) -> tuple[bool, bool, bool]:
         discovered = {migration.version: migration for migration in migrations}
         memory_migration_applied = False
         skill_migration_applied = False
+        code_migration_applied = False
         try:
             with self._transaction() as transaction:
                 applied_rows = transaction.execute(
@@ -6532,6 +6913,13 @@ class SQLiteStorage:
                         skill_schema_definitions,
                     )
                     skill_migration_applied = True
+                if (
+                    _CODE_MIGRATION_VERSION in applied_versions
+                    and code_schema_definitions is not None
+                ):
+                    # Full V3 readiness can scan every immutable build and must
+                    # run after this checksum transaction releases its write lock.
+                    code_migration_applied = False
 
                 if (
                     _SKILL_MIGRATION_VERSION in discovered
@@ -6596,6 +6984,19 @@ class SQLiteStorage:
                             skill_schema_definitions,
                         )
                         skill_migration_applied = True
+                    if (
+                        migration.version == _CODE_MIGRATION_VERSION
+                        and migration.name == _CODE_MIGRATION_NAME
+                    ):
+                        if code_schema_definitions is None:
+                            raise MigrationError(
+                                "code migration schema definitions are unavailable"
+                            )
+                        self._verify_code_schema_readiness(
+                            transaction,
+                            code_schema_definitions,
+                        )
+                        code_migration_applied = True
                 if (
                     _RECOVERY_MIGRATION_VERSION in discovered
                     and recovery_schema_definitions is not None
@@ -6616,7 +7017,7 @@ class SQLiteStorage:
             raise
         except sqlite3.Error as exc:
             raise MigrationError("migration application failed") from exc
-        return memory_migration_applied, skill_migration_applied
+        return memory_migration_applied, skill_migration_applied, code_migration_applied
 
     def _discover_migrations(self) -> list[_Migration]:
         try:
@@ -6683,6 +7084,13 @@ class SQLiteStorage:
             raise MigrationError(
                 f"migration version {_RECOVERY_MIGRATION_VERSION:04d} must be "
                 f"named {_RECOVERY_MIGRATION_NAME}"
+            )
+        if len(ordered) >= _CODE_MIGRATION_VERSION and (
+            ordered[_CODE_MIGRATION_VERSION - 1].name != _CODE_MIGRATION_NAME
+        ):
+            raise MigrationError(
+                f"migration version {_CODE_MIGRATION_VERSION:04d} must be "
+                f"named {_CODE_MIGRATION_NAME}"
             )
         return ordered
 
@@ -6871,6 +7279,1186 @@ class SQLiteStorage:
         except (IndexError, KeyError, TypeError) as exc:
             raise StorageError("persisted event row violates the contract") from exc
         return cls._event_from_row(row)
+
+    # ------------------------------------------------------------------
+    # V3.0 bounded code snapshot repository
+    # ------------------------------------------------------------------
+
+    def _require_code_snapshot_ready(self) -> sqlite3.Connection:
+        connection = self._require_connection()
+        if not self._code_snapshot_ready:
+            raise StorageError("code snapshot repository is not initialized")
+        return connection
+
+    @staticmethod
+    def _code_root_digest(workspace_root: str) -> str:
+        return hashlib.sha256(workspace_root.encode("utf-8")).hexdigest()
+
+    def _code_load_operation_task(
+        self,
+        connection: sqlite3.Connection,
+        operation_task_id: str,
+    ) -> TaskRecord:
+        row = connection.execute(
+            """
+            SELECT task_id, workspace_root, title, objective, parent_task_id,
+                   status, version, created_at, updated_at
+            FROM tasks WHERE task_id = ?
+            """,
+            (operation_task_id,),
+        ).fetchone()
+        if row is None:
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "operation task is absent")
+        return self._task_from_row(row)
+
+    @classmethod
+    def _code_file_from_row(cls, row: sqlite3.Row) -> CodeFileFact:
+        try:
+            source_provenance_sha256 = row["source_provenance_sha256"]
+            if source_provenance_sha256 is not None and not isinstance(source_provenance_sha256, str):
+                raise TypeError("source provenance digest is not text")
+            return CodeFileFact(
+                snapshot_build_id=str(row["build_id"]),
+                file_ordinal=int(row["file_ordinal"]),
+                file_id=str(row["file_id"]),
+                path_posix=str(row["path_posix"]),
+                language=str(row["language"]),
+                source_provenance_sha256=source_provenance_sha256,
+                byte_length=int(row["byte_length"]),
+                content_sha256=str(row["content_sha256"]),
+                file_sha256=str(row["file_sha256"]),
+                parser_status=str(row["parser_status"]),
+            )
+        except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "persisted code file fact is invalid",
+            ) from exc
+
+    @classmethod
+    def _code_build_from_row(cls, row: sqlite3.Row) -> CodeSnapshotBuild:
+        try:
+            return CodeSnapshotBuild(
+                build_id=str(row["build_id"]),
+                project_id=str(row["project_id"]),
+                operation_task_id=str(row["operation_task_id"]),
+                workspace_root_sha256=str(row["workspace_root_sha256"]),
+                capture_provenance=str(row["capture_provenance"]),
+                parser_profile_id=str(row["parser_profile_id"]),
+                manifest_sha256=str(row["manifest_sha256"]),
+                file_count=int(row["file_count"]),
+                total_bytes=int(row["total_bytes"]),
+                created_at=str(row["created_at"]),
+                audit_event_id=str(row["audit_event_id"]),
+                actor=str(row["actor"]),
+                trace_id=str(row["trace_id"]),
+                audit_payload_json=str(row["audit_payload_json"]),
+                audit_payload_sha256=str(row["audit_payload_sha256"]),
+                build_sha256=str(row["build_sha256"]),
+            )
+        except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "persisted code snapshot build is invalid",
+            ) from exc
+
+    @staticmethod
+    def _code_file_digest_from_fact(
+        fact: CodeFileFact,
+        parser_profile_id: str,
+    ) -> str:
+        value = {
+            "byte_length": fact.byte_length,
+            "content_sha256": fact.content_sha256,
+            "file_schema_version": 1,
+            "language": fact.language,
+            "parser_profile_id": parser_profile_id,
+            "path_posix": fact.path_posix,
+            "source_provenance_sha256": fact.source_provenance_sha256,
+        }
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def _code_manifest_sha_from_build_files(
+        build: CodeSnapshotBuild,
+        files: tuple[CodeFileFact, ...],
+    ) -> str:
+        encoded = json.dumps(
+            {
+                "capture_provenance": build.capture_provenance,
+                "files": [
+                    {
+                        "byte_length": item.byte_length,
+                        "content_sha256": item.content_sha256,
+                        "language": item.language,
+                        "path_posix": item.path_posix,
+                        "source_provenance_sha256": item.source_provenance_sha256,
+                    }
+                    for item in files
+                ],
+                "parser_profile_id": build.parser_profile_id,
+                "project_id": build.project_id,
+                "snapshot_schema_version": 1,
+                "workspace_root_sha256": build.workspace_root_sha256,
+            },
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def _code_build_value(build: CodeSnapshotBuild) -> dict[str, object]:
+        return {
+            "actor": build.actor,
+            "audit_event_id": build.audit_event_id,
+            "audit_payload_json": build.audit_payload_json,
+            "audit_payload_sha256": build.audit_payload_sha256,
+            "build_id": build.build_id,
+            "build_sha256": build.build_sha256,
+            "capture_provenance": build.capture_provenance,
+            "created_at": build.created_at,
+            "file_count": build.file_count,
+            "manifest_sha256": build.manifest_sha256,
+            "operation_task_id": build.operation_task_id,
+            "parser_profile_id": build.parser_profile_id,
+            "project_id": build.project_id,
+            "total_bytes": build.total_bytes,
+            "trace_id": build.trace_id,
+            "workspace_root_sha256": build.workspace_root_sha256,
+        }
+
+    @staticmethod
+    def _code_file_value(fact: CodeFileFact) -> dict[str, object]:
+        return {
+            "byte_length": fact.byte_length,
+            "content_sha256": fact.content_sha256,
+            "file_id": fact.file_id,
+            "file_ordinal": fact.file_ordinal,
+            "file_sha256": fact.file_sha256,
+            "language": fact.language,
+            "parser_status": fact.parser_status,
+            "path_posix": fact.path_posix,
+            "snapshot_build_id": fact.snapshot_build_id,
+            "source_provenance_sha256": fact.source_provenance_sha256,
+        }
+
+    @staticmethod
+    def _code_result_byte_count(
+        values: tuple[dict[str, object], ...],
+        next_cursor: str | None,
+        returned_count: int,
+        result_sha256: str,
+    ) -> int:
+        return len(
+            json.dumps(
+                {
+                    "items": list(values),
+                    "next_cursor": next_cursor,
+                    "returned_count": returned_count,
+                    "result_sha256": result_sha256,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        )
+
+    @staticmethod
+    def _code_audit_payload(
+        *,
+        build_id: str,
+        build_sha256: str,
+        project_id: str,
+        operation_task_id: str,
+        parent_event_id: str | None,
+        actor: str,
+        trace_id: str,
+        manifest_sha256: str,
+        file_count: int,
+        total_bytes: int,
+    ) -> str:
+        return canonicalize_event_payload(
+            {
+                "actor": actor,
+                "build_id": build_id,
+                "build_sha256": build_sha256,
+                "event_kind": _CODE_SNAPSHOT_BUILT_EVENT,
+                "file_count": file_count,
+                "manifest_sha256": manifest_sha256,
+                "parent_event_id": parent_event_id,
+                "project_id": project_id,
+                "schema_version": 1,
+                "task_id": operation_task_id,
+                "total_bytes": total_bytes,
+                "trace_id": trace_id,
+            }
+        )
+
+    def _code_validate_operation_task(
+        self,
+        connection: sqlite3.Connection,
+        operation_task_id: str,
+        workspace_root_sha256: str,
+        *,
+        require_nonterminal: bool,
+    ) -> TaskRecord:
+        task = self._code_load_operation_task(connection, operation_task_id)
+        if self._code_root_digest(task.workspace_root) != workspace_root_sha256:
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "workspace root does not match task")
+        if require_nonterminal and task.status in TERMINAL_TASK_STATUSES:
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "operation task is terminal")
+        return task
+
+    @classmethod
+    def _code_expected_file_fact(
+        cls,
+        *,
+        source_file: CodeSourceFile,
+        build_id: str,
+        manifest_sha256: str,
+        parser_profile_id: str,
+        ordinal: int,
+    ) -> CodeFileFact:
+        provenance_sha = (
+            hashlib.sha256(source_file.source_provenance.encode("utf-8")).hexdigest()
+            if source_file.source_provenance is not None
+            else None
+        )
+        return CodeFileFact(
+            snapshot_build_id=build_id,
+            file_ordinal=ordinal,
+            file_id=code_file_id(manifest_sha256, source_file.path_posix),
+            path_posix=source_file.path_posix,
+            language=source_file.language,
+            source_provenance_sha256=provenance_sha,
+            byte_length=source_file.byte_length,
+            content_sha256=source_file.content_sha256,
+            file_sha256=code_file_sha256(source_file, parser_profile_id),
+            parser_status=CODE_PARSER_STATUS_SNAPSHOT_ONLY,
+        )
+
+    def _code_existing_build_for_prepared_snapshot(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        build_sha256: str,
+        project_id: str,
+        operation_task_id: str,
+        workspace_root_sha256: str,
+        capture_provenance: str,
+        parser_profile_id: str,
+        manifest_sha256: str,
+        total_bytes: int,
+        actor: str,
+        trace_id: str,
+        prepared_files: tuple[CodeFileFact, ...],
+    ) -> CodeSnapshotBuild | None:
+        """Verify an existing identity outside a V3.0 write transaction."""
+
+        row = connection.execute(
+            "SELECT * FROM code_snapshot_builds WHERE build_sha256 = ?",
+            (build_sha256,),
+        ).fetchone()
+        if row is None:
+            return None
+        existing = self._code_build_from_row(row)
+        existing_files = self._verify_code_build_rows(connection, existing)
+        expected_existing_files = tuple(
+            replace(fact, snapshot_build_id=existing.build_id)
+            for fact in prepared_files
+        )
+        if (
+            existing.project_id != project_id
+            or existing.operation_task_id != operation_task_id
+            or existing.workspace_root_sha256 != workspace_root_sha256
+            or existing.capture_provenance != capture_provenance
+            or existing.parser_profile_id != parser_profile_id
+            or existing.manifest_sha256 != manifest_sha256
+            or existing.file_count != len(prepared_files)
+            or existing.total_bytes != total_bytes
+            or existing.actor != actor
+            or existing.trace_id != trace_id
+            or existing.build_sha256 != build_sha256
+            or existing_files != expected_existing_files
+        ):
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "existing code build identity differs",
+            )
+        return existing
+
+    def _verify_code_build_rows(
+        self,
+        connection: sqlite3.Connection,
+        build: CodeSnapshotBuild,
+    ) -> tuple[CodeFileFact, ...]:
+        try:
+            file_rows = connection.execute(
+                "SELECT * FROM code_snapshot_files WHERE build_id = ? ORDER BY file_ordinal ASC, file_id ASC",
+                (build.build_id,),
+            ).fetchall()
+            files = tuple(self._code_file_from_row(row) for row in file_rows)
+            path_bytes = tuple(item.path_posix.encode("utf-8") for item in files)
+            if (
+                len(files) != build.file_count
+                or tuple(item.file_ordinal for item in files) != tuple(range(len(files)))
+                or path_bytes != tuple(sorted(path_bytes))
+                or len(set(path_bytes)) != len(path_bytes)
+                or sum(item.byte_length for item in files) != build.total_bytes
+                or any(item.snapshot_build_id != build.build_id for item in files)
+                or any(self._code_file_digest_from_fact(item, build.parser_profile_id) != item.file_sha256 for item in files)
+                or any(item.file_id != code_file_id(build.manifest_sha256, item.path_posix) for item in files)
+                or self._code_manifest_sha_from_build_files(build, files) != build.manifest_sha256
+            ):
+                raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "code file facts differ")
+            expected_build_sha = code_build_sha256(
+                operation_task_id=build.operation_task_id,
+                manifest_sha256=build.manifest_sha256,
+                ordered_file_sha256=tuple(item.file_sha256 for item in files),
+                file_count=build.file_count,
+                total_bytes=build.total_bytes,
+            )
+            if build.build_sha256 != expected_build_sha:
+                raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "code build digest differs")
+            event_row = connection.execute(
+                """
+                SELECT sequence, event_id, task_id, event_type, actor, trace_id,
+                       parent_event_id, payload_json, occurred_at, schema_version
+                FROM harness_events WHERE event_id = ?
+                """,
+                (build.audit_event_id,),
+            ).fetchone()
+            if event_row is None:
+                raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "code audit event is absent")
+            event = self._event_from_row(event_row)
+            expected_payload = self._code_audit_payload(
+                build_id=build.build_id,
+                build_sha256=build.build_sha256,
+                project_id=build.project_id,
+                operation_task_id=build.operation_task_id,
+                parent_event_id=event.parent_event_id,
+                actor=build.actor,
+                trace_id=build.trace_id,
+                manifest_sha256=build.manifest_sha256,
+                file_count=build.file_count,
+                total_bytes=build.total_bytes,
+            )
+            parent_row = connection.execute(
+                """
+                SELECT event_id FROM harness_events
+                WHERE task_id = ? AND sequence < ?
+                ORDER BY sequence DESC LIMIT 1
+                """,
+                (build.operation_task_id, event.sequence),
+            ).fetchone()
+            expected_parent = str(parent_row["event_id"]) if parent_row is not None else None
+            if (
+                event.task_id != build.operation_task_id
+                or event.event_type != _CODE_SNAPSHOT_BUILT_EVENT
+                or event.schema_version != EVENT_SCHEMA_VERSION
+                or event.actor != build.actor
+                or event.trace_id != build.trace_id
+                or event.parent_event_id != expected_parent
+                or event.occurred_at != build.created_at
+                or event.payload_json != build.audit_payload_json
+                or event.payload_json != expected_payload
+                or hashlib.sha256(event.payload_json.encode("utf-8")).hexdigest() != build.audit_payload_sha256
+            ):
+                raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "code audit event differs")
+            link = connection.execute(
+                "SELECT * FROM code_snapshot_audit_links WHERE build_id = ?",
+                (build.build_id,),
+            ).fetchone()
+            if link is None or any(
+                link[field] != expected
+                for field, expected in (
+                    ("event_id", build.audit_event_id),
+                    ("task_id", build.operation_task_id),
+                    ("build_sha256", build.build_sha256),
+                    ("actor", build.actor),
+                    ("trace_id", build.trace_id),
+                    ("audit_payload_json", build.audit_payload_json),
+                    ("audit_payload_sha256", build.audit_payload_sha256),
+                )
+            ):
+                raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "code audit link differs")
+            return files
+        except CodeSnapshotError:
+            raise
+        except (sqlite3.Error, IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "code build verification failed") from exc
+
+    @staticmethod
+    def _code_precommit_fk_check(
+        connection: sqlite3.Connection,
+        build: CodeSnapshotBuild,
+    ) -> None:
+        """Check only the newly materialized build's bounded FK reachability."""
+
+        build_task = connection.execute(
+            """
+            SELECT 1
+            FROM code_snapshot_builds AS build
+            JOIN tasks AS task ON task.task_id = build.operation_task_id
+            WHERE build.build_id = ?
+            """,
+            (build.build_id,),
+        ).fetchone()
+        build_event = connection.execute(
+            """
+            SELECT 1
+            FROM code_snapshot_builds AS build
+            JOIN harness_events AS event ON event.event_id = build.audit_event_id
+            WHERE build.build_id = ?
+            """,
+            (build.build_id,),
+        ).fetchone()
+        link = connection.execute(
+            """
+            SELECT 1
+            FROM code_snapshot_audit_links AS link
+            JOIN code_snapshot_builds AS build ON build.build_id = link.build_id
+            JOIN harness_events AS event ON event.event_id = link.event_id
+            JOIN tasks AS task ON task.task_id = link.task_id
+            WHERE link.build_id = ?
+            """,
+            (build.build_id,),
+        ).fetchone()
+        child_count = connection.execute(
+            "SELECT count(*) AS count FROM code_snapshot_files WHERE build_id = ?",
+            (build.build_id,),
+        ).fetchone()
+        if (
+            build_task is None
+            or build_event is None
+            or link is None
+            or child_count is None
+            or int(child_count["count"]) != build.file_count
+        ):
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "code snapshot foreign-key reachability failed",
+            )
+
+    def _verify_code_persisted_rows(self, connection: sqlite3.Connection) -> None:
+        try:
+            rows = connection.execute(
+                "SELECT * FROM code_snapshot_builds ORDER BY created_at ASC, build_id ASC"
+            ).fetchall()
+            for row in rows:
+                build = self._code_build_from_row(row)
+                self._code_validate_operation_task(
+                    connection,
+                    build.operation_task_id,
+                    build.workspace_root_sha256,
+                    require_nonterminal=False,
+                )
+                self._verify_code_build_rows(connection, build)
+            event_rows = connection.execute(
+                """
+                SELECT event_id
+                FROM harness_events
+                WHERE event_type = ?
+                ORDER BY sequence ASC
+                """,
+                (_CODE_SNAPSHOT_BUILT_EVENT,),
+            ).fetchall()
+            for event_row in event_rows:
+                event_id = event_row["event_id"]
+                if not isinstance(event_id, str):
+                    raise CodeSnapshotError(
+                        CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                        "code audit event identity is invalid",
+                    )
+                link_rows = connection.execute(
+                    """
+                    SELECT build_id
+                    FROM code_snapshot_audit_links
+                    WHERE event_id = ?
+                    """,
+                    (event_id,),
+                ).fetchall()
+                if len(link_rows) != 1 or not isinstance(link_rows[0]["build_id"], str):
+                    raise CodeSnapshotError(
+                        CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                        "code audit event is not linked exactly once",
+                    )
+                build_row = connection.execute(
+                    "SELECT * FROM code_snapshot_builds WHERE build_id = ?",
+                    (link_rows[0]["build_id"],),
+                ).fetchone()
+                if build_row is None:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                        "code audit link build is absent",
+                    )
+                build = self._code_build_from_row(build_row)
+                if build.audit_event_id != event_id:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                        "code audit event differs from its build",
+                    )
+                self._verify_code_build_rows(connection, build)
+        except CodeSnapshotError as exc:
+            raise MigrationError(f"code snapshot history is corrupt: {exc.code}") from exc
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise MigrationError("code snapshot history validation failed") from exc
+
+    def create_code_snapshot(
+        self,
+        request: CodeSnapshotCreateRequest,
+        *,
+        build_id_factory: Callable[[], object] | None = None,
+        event_id_factory: Callable[[], object] | None = None,
+        timestamp_factory: Callable[[], str] | None = None,
+    ) -> CodeSnapshotCreateResult:
+        """Persist one explicit bounded source manifest without persisting source bytes."""
+
+        self._require_code_snapshot_ready()
+        if not isinstance(request, CodeSnapshotCreateRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SNAPSHOT, "request is invalid")
+        if build_id_factory is not None and not callable(build_id_factory):
+            raise ValidationError("build_id_factory", "must be callable")
+        if event_id_factory is not None and not callable(event_id_factory):
+            raise ValidationError("event_id_factory", "must be callable")
+        if timestamp_factory is not None and not callable(timestamp_factory):
+            raise ValidationError("timestamp_factory", "must be callable")
+        snapshot = request.snapshot
+        build_id = str((uuid4 if build_id_factory is None else build_id_factory)())
+        event_id = str((uuid4 if event_id_factory is None else event_id_factory)())
+        created_at = (utc_timestamp if timestamp_factory is None else timestamp_factory)()
+        try:
+            # Materialize only immutable metadata before acquiring a write lock.
+            # CodeSourceFile.source_bytes never appear in provisional_files.
+            project_id = snapshot.project_id
+            operation_task_id = snapshot.operation_task_id
+            workspace_root_sha256 = snapshot.workspace_root_sha256
+            capture_provenance = snapshot.capture_provenance
+            parser_profile_id = snapshot.parser_profile_id
+            manifest_sha256 = snapshot.snapshot_sha256
+            actor = request.actor
+            trace_id = request.trace_id
+            provisional_files = tuple(
+                self._code_expected_file_fact(
+                    source_file=source_file,
+                    build_id=build_id,
+                    manifest_sha256=manifest_sha256,
+                    parser_profile_id=parser_profile_id,
+                    ordinal=ordinal,
+                )
+                for ordinal, source_file in enumerate(snapshot.files)
+            )
+            file_count = len(provisional_files)
+            total_bytes = sum(item.byte_length for item in provisional_files)
+            build_sha256 = code_build_sha256(
+                operation_task_id=operation_task_id,
+                manifest_sha256=manifest_sha256,
+                ordered_file_sha256=tuple(item.file_sha256 for item in provisional_files),
+                file_count=file_count,
+                total_bytes=total_bytes,
+            )
+            # Validate generated identity/timestamp values before the lock without
+            # retaining the caller's source snapshot across the transaction.
+            provisional_payload_json = self._code_audit_payload(
+                build_id=build_id,
+                build_sha256=build_sha256,
+                project_id=project_id,
+                operation_task_id=operation_task_id,
+                parent_event_id=None,
+                actor=actor,
+                trace_id=trace_id,
+                manifest_sha256=manifest_sha256,
+                file_count=file_count,
+                total_bytes=total_bytes,
+            )
+            CodeSnapshotBuild(
+                build_id=build_id,
+                project_id=project_id,
+                operation_task_id=operation_task_id,
+                workspace_root_sha256=workspace_root_sha256,
+                capture_provenance=capture_provenance,
+                parser_profile_id=parser_profile_id,
+                manifest_sha256=manifest_sha256,
+                file_count=file_count,
+                total_bytes=total_bytes,
+                created_at=created_at,
+                audit_event_id=event_id,
+                actor=actor,
+                trace_id=trace_id,
+                audit_payload_json=provisional_payload_json,
+                audit_payload_sha256=hashlib.sha256(provisional_payload_json.encode("utf-8")).hexdigest(),
+                build_sha256=build_sha256,
+            )
+        except CodeSnapshotError:
+            raise
+        except (ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SNAPSHOT, "prepared snapshot is invalid") from exc
+
+        # Deliberately drop all direct references to CodeSourceSnapshot and its
+        # source bytes before a BEGIN IMMEDIATE transaction is opened.
+        del snapshot
+        del request
+
+        try:
+            # A preflight read performs complete historic verification without a
+            # write lock.  The short write transaction below only revalidates the
+            # task/digest row before returning the immutable result.
+            for _attempt in range(2):
+                with self._read_transaction() as transaction:
+                    self._code_validate_operation_task(
+                        transaction,
+                        operation_task_id,
+                        workspace_root_sha256,
+                        require_nonterminal=True,
+                    )
+                    existing = self._code_existing_build_for_prepared_snapshot(
+                        transaction,
+                        build_sha256=build_sha256,
+                        project_id=project_id,
+                        operation_task_id=operation_task_id,
+                        workspace_root_sha256=workspace_root_sha256,
+                        capture_provenance=capture_provenance,
+                        parser_profile_id=parser_profile_id,
+                        manifest_sha256=manifest_sha256,
+                        total_bytes=total_bytes,
+                        actor=actor,
+                        trace_id=trace_id,
+                        prepared_files=provisional_files,
+                    )
+                if existing is not None:
+                    with self._transaction() as transaction:
+                        self._code_validate_operation_task(
+                            transaction,
+                            operation_task_id,
+                            workspace_root_sha256,
+                            require_nonterminal=True,
+                        )
+                        stable_row = transaction.execute(
+                            "SELECT build_id, build_sha256 FROM code_snapshot_builds WHERE build_sha256 = ?",
+                            (build_sha256,),
+                        ).fetchone()
+                        if (
+                            stable_row is not None
+                            and stable_row["build_id"] == existing.build_id
+                            and stable_row["build_sha256"] == existing.build_sha256
+                        ):
+                            return CodeSnapshotCreateResult(existing, False)
+                    continue
+
+                retry_idempotent_read = False
+                with self._transaction() as transaction:
+                    self._code_validate_operation_task(
+                        transaction,
+                        operation_task_id,
+                        workspace_root_sha256,
+                        require_nonterminal=True,
+                    )
+                    collision = transaction.execute(
+                        "SELECT build_id FROM code_snapshot_builds WHERE build_sha256 = ?",
+                        (build_sha256,),
+                    ).fetchone()
+                    if collision is not None:
+                        retry_idempotent_read = True
+                    else:
+                        parent_row = transaction.execute(
+                            """
+                            SELECT event_id FROM harness_events
+                            WHERE task_id = ? ORDER BY sequence DESC LIMIT 1
+                            """,
+                            (operation_task_id,),
+                        ).fetchone()
+                        parent_event_id = str(parent_row["event_id"]) if parent_row is not None else None
+                        payload_json = self._code_audit_payload(
+                            build_id=build_id,
+                            build_sha256=build_sha256,
+                            project_id=project_id,
+                            operation_task_id=operation_task_id,
+                            parent_event_id=parent_event_id,
+                            actor=actor,
+                            trace_id=trace_id,
+                            manifest_sha256=manifest_sha256,
+                            file_count=file_count,
+                            total_bytes=total_bytes,
+                        )
+                        payload_sha256 = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+                        build = CodeSnapshotBuild(
+                            build_id=build_id,
+                            project_id=project_id,
+                            operation_task_id=operation_task_id,
+                            workspace_root_sha256=workspace_root_sha256,
+                            capture_provenance=capture_provenance,
+                            parser_profile_id=parser_profile_id,
+                            manifest_sha256=manifest_sha256,
+                            file_count=file_count,
+                            total_bytes=total_bytes,
+                            created_at=created_at,
+                            audit_event_id=event_id,
+                            actor=actor,
+                            trace_id=trace_id,
+                            audit_payload_json=payload_json,
+                            audit_payload_sha256=payload_sha256,
+                            build_sha256=build_sha256,
+                        )
+                        self._insert_event(
+                            transaction,
+                            event_id=event_id,
+                            task_id=build.operation_task_id,
+                            event_type=_CODE_SNAPSHOT_BUILT_EVENT,
+                            actor=build.actor,
+                            trace_id=build.trace_id,
+                            parent_event_id=parent_event_id,
+                            payload_json=payload_json,
+                            occurred_at=build.created_at,
+                            schema_version=EVENT_SCHEMA_VERSION,
+                        )
+                        transaction.execute(
+                            """
+                            INSERT INTO code_snapshot_builds(
+                                build_id, project_id, operation_task_id, workspace_root_sha256,
+                                capture_provenance, parser_profile_id, manifest_sha256, file_count,
+                                total_bytes, build_sha256, created_at, audit_event_id, actor, trace_id,
+                                audit_payload_json, audit_payload_sha256
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                build.build_id, build.project_id, build.operation_task_id,
+                                build.workspace_root_sha256, build.capture_provenance,
+                                build.parser_profile_id, build.manifest_sha256, build.file_count,
+                                build.total_bytes, build.build_sha256, build.created_at,
+                                build.audit_event_id, build.actor, build.trace_id,
+                                build.audit_payload_json, build.audit_payload_sha256,
+                            ),
+                        )
+                        transaction.executemany(
+                            """
+                            INSERT INTO code_snapshot_files(
+                                build_id, file_ordinal, file_id, path_posix, language,
+                                source_provenance_sha256, byte_length, content_sha256, file_sha256,
+                                parser_status
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            tuple(
+                                (
+                                    fact.snapshot_build_id, fact.file_ordinal, fact.file_id,
+                                    fact.path_posix, fact.language, fact.source_provenance_sha256,
+                                    fact.byte_length, fact.content_sha256, fact.file_sha256,
+                                    fact.parser_status,
+                                )
+                                for fact in provisional_files
+                            ),
+                        )
+                        transaction.execute(
+                            """
+                            INSERT INTO code_snapshot_audit_links(
+                                build_id, event_id, task_id, build_sha256, actor, trace_id,
+                                audit_payload_json, audit_payload_sha256
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                build.build_id, build.audit_event_id, build.operation_task_id,
+                                build.build_sha256, build.actor, build.trace_id,
+                                build.audit_payload_json, build.audit_payload_sha256,
+                            ),
+                        )
+                        self._verify_code_build_rows(transaction, build)
+                        self._code_precommit_fk_check(transaction, build)
+                        return CodeSnapshotCreateResult(build, True)
+                if retry_idempotent_read:
+                    continue
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "code snapshot identity changed during creation",
+            )
+        except CodeSnapshotError:
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "code snapshot transaction identity failed",
+            ) from exc
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "code snapshot transaction failed",
+            ) from exc
+
+    @staticmethod
+    def _code_cursor_fields(value: dict[str, object], expected: frozenset[str]) -> None:
+        if frozenset(value) != expected:
+            raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor fields differ")
+
+    @staticmethod
+    def _code_cursor_is_uuid(value: object) -> bool:
+        if not isinstance(value, str):
+            return False
+        try:
+            return str(UUID(value)) == value
+        except (TypeError, ValueError, AttributeError):
+            return False
+
+    @staticmethod
+    def _code_cursor_is_sha256(value: object) -> bool:
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    @staticmethod
+    def _code_cursor_is_timestamp(value: object) -> bool:
+        if not isinstance(value, str) or re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z", value
+        ) is None:
+            return False
+        try:
+            parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+        except ValueError:
+            return False
+        return (
+            parsed.utcoffset() == timezone.utc.utcoffset(parsed)
+            and parsed.isoformat(timespec="microseconds").replace("+00:00", "Z") == value
+        )
+
+    def list_code_snapshots(
+        self,
+        request: CodeSnapshotListRequest,
+    ) -> CodeSnapshotListResult:
+        self._require_code_snapshot_ready()
+        if not isinstance(request, CodeSnapshotListRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot list request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_validate_operation_task(
+                    transaction,
+                    request.operation_task_id,
+                    request.workspace_root_sha256,
+                    require_nonterminal=False,
+                )
+                after_created_at: str | None = None
+                after_build_id: str | None = None
+                if request.cursor is not None:
+                    cursor = decode_code_cursor(request.cursor)
+                    self._code_cursor_fields(
+                        cursor,
+                        frozenset(
+                            {
+                                "kind", "operation_task_id", "project_id",
+                                "workspace_root_sha256", "after_created_at",
+                                "after_build_id", "anchor_build_sha256",
+                            }
+                        ),
+                    )
+                    if (
+                        cursor["kind"] != "snapshot"
+                        or cursor["operation_task_id"] != request.operation_task_id
+                        or cursor["project_id"] != request.project_id
+                        or cursor["workspace_root_sha256"] != request.workspace_root_sha256
+                        or not self._code_cursor_is_timestamp(cursor["after_created_at"])
+                        or not self._code_cursor_is_uuid(cursor["after_build_id"])
+                        or not self._code_cursor_is_sha256(cursor["anchor_build_sha256"])
+                    ):
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "snapshot cursor scope differs")
+                    anchor = transaction.execute(
+                        """
+                        SELECT build_sha256 FROM code_snapshot_builds
+                        WHERE operation_task_id = ? AND project_id = ?
+                          AND workspace_root_sha256 = ? AND created_at = ? AND build_id = ?
+                        """,
+                        (
+                            request.operation_task_id, request.project_id,
+                            request.workspace_root_sha256, cursor["after_created_at"],
+                            cursor["after_build_id"],
+                        ),
+                    ).fetchone()
+                    if anchor is None or anchor["build_sha256"] != cursor["anchor_build_sha256"]:
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_ANCHOR_MISMATCH, "snapshot cursor anchor differs")
+                    after_created_at = cursor["after_created_at"]
+                    after_build_id = cursor["after_build_id"]
+                if after_created_at is None:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_snapshot_builds
+                        WHERE operation_task_id = ? AND project_id = ? AND workspace_root_sha256 = ?
+                        ORDER BY created_at ASC, build_id ASC LIMIT ?
+                        """,
+                        (request.operation_task_id, request.project_id, request.workspace_root_sha256, request.page_size + 1),
+                    ).fetchall()
+                else:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_snapshot_builds
+                        WHERE operation_task_id = ? AND project_id = ? AND workspace_root_sha256 = ?
+                          AND (created_at > ? OR (created_at = ? AND build_id > ?))
+                        ORDER BY created_at ASC, build_id ASC LIMIT ?
+                        """,
+                        (
+                            request.operation_task_id, request.project_id, request.workspace_root_sha256,
+                            after_created_at, after_created_at, after_build_id, request.page_size + 1,
+                        ),
+                    ).fetchall()
+                builds: list[CodeSnapshotBuild] = []
+                values: list[dict[str, object]] = []
+                more = False
+                for index, row in enumerate(rows[:request.page_size]):
+                    build = self._code_build_from_row(row)
+                    self._verify_code_build_rows(transaction, build)
+                    value = self._code_build_value(build)
+                    candidate_builds = tuple(builds + [build])
+                    candidate_values = tuple(values + [value])
+                    candidate_more = index + 1 < len(rows)
+                    candidate_cursor = None
+                    if candidate_more:
+                        candidate_cursor = encode_code_cursor(
+                            {
+                                "after_build_id": build.build_id,
+                                "after_created_at": build.created_at,
+                                "anchor_build_sha256": build.build_sha256,
+                                "kind": "snapshot",
+                                "operation_task_id": request.operation_task_id,
+                                "project_id": request.project_id,
+                                "workspace_root_sha256": request.workspace_root_sha256,
+                            }
+                        )
+                    candidate_result_sha = code_snapshot_list_result_sha256(
+                        candidate_builds,
+                        candidate_cursor,
+                        len(candidate_builds),
+                    )
+                    if self._code_result_byte_count(
+                        candidate_values,
+                        candidate_cursor,
+                        len(candidate_builds),
+                        candidate_result_sha,
+                    ) > MAX_LOOKUP_BYTES:
+                        if not builds:
+                            raise CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "snapshot result item is too large")
+                        more = True
+                        break
+                    builds.append(build)
+                    values.append(value)
+                    more = candidate_more
+                next_cursor = None
+                if more and builds:
+                    last = builds[-1]
+                    next_cursor = encode_code_cursor(
+                        {
+                            "after_build_id": last.build_id,
+                            "after_created_at": last.created_at,
+                            "anchor_build_sha256": last.build_sha256,
+                            "kind": "snapshot",
+                            "operation_task_id": request.operation_task_id,
+                            "project_id": request.project_id,
+                            "workspace_root_sha256": request.workspace_root_sha256,
+                        }
+                    )
+                result_sha256 = code_snapshot_list_result_sha256(
+                    tuple(builds), next_cursor, len(builds)
+                )
+                return CodeSnapshotListResult(
+                    items=tuple(builds),
+                    next_cursor=next_cursor,
+                    returned_count=len(builds),
+                    result_sha256=result_sha256,
+                )
+        except CodeSnapshotError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "snapshot list failed") from exc
+
+    def get_code_snapshot(
+        self,
+        request: CodeSnapshotLookupRequest,
+    ) -> CodeSnapshotBuild:
+        self._require_code_snapshot_ready()
+        if not isinstance(request, CodeSnapshotLookupRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot lookup request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_load_operation_task(transaction, request.operation_task_id)
+                row = transaction.execute(
+                    "SELECT * FROM code_snapshot_builds WHERE build_id = ?",
+                    (request.snapshot_build_id,),
+                ).fetchone()
+                if row is None:
+                    raise CodeSnapshotError(CodeFailureCode.BUILD_NOT_FOUND, "snapshot build is absent")
+                build = self._code_build_from_row(row)
+                if build.operation_task_id != request.operation_task_id:
+                    raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot build scope differs")
+                self._code_validate_operation_task(
+                    transaction,
+                    request.operation_task_id,
+                    build.workspace_root_sha256,
+                    require_nonterminal=False,
+                )
+                if build.build_sha256 != request.expected_build_sha256:
+                    raise CodeSnapshotError(CodeFailureCode.DIGEST_MISMATCH, "expected build digest differs")
+                self._verify_code_build_rows(transaction, build)
+                if self._code_result_byte_count(
+                    (self._code_build_value(build),),
+                    None,
+                    1,
+                    code_snapshot_list_result_sha256((build,), None, 1),
+                ) > MAX_LOOKUP_BYTES:
+                    raise CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "snapshot result is too large")
+                return build
+        except CodeSnapshotError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "snapshot lookup failed") from exc
+
+    def list_code_files(
+        self,
+        request: CodeFileListRequest,
+    ) -> CodeFileListResult:
+        self._require_code_snapshot_ready()
+        if not isinstance(request, CodeFileListRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "file list request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_load_operation_task(transaction, request.operation_task_id)
+                build_row = transaction.execute(
+                    "SELECT * FROM code_snapshot_builds WHERE build_id = ?",
+                    (request.snapshot_build_id,),
+                ).fetchone()
+                if build_row is None:
+                    raise CodeSnapshotError(CodeFailureCode.BUILD_NOT_FOUND, "snapshot build is absent")
+                build = self._code_build_from_row(build_row)
+                if build.operation_task_id != request.operation_task_id:
+                    raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot build scope differs")
+                self._code_validate_operation_task(
+                    transaction,
+                    request.operation_task_id,
+                    build.workspace_root_sha256,
+                    require_nonterminal=False,
+                )
+                if build.build_sha256 != request.expected_build_sha256:
+                    raise CodeSnapshotError(CodeFailureCode.DIGEST_MISMATCH, "expected build digest differs")
+                self._verify_code_build_rows(transaction, build)
+                after_ordinal: int | None = None
+                after_file_id: str | None = None
+                if request.cursor is not None:
+                    cursor = decode_code_cursor(request.cursor)
+                    self._code_cursor_fields(
+                        cursor,
+                        frozenset(
+                            {
+                                "kind", "operation_task_id", "snapshot_build_id",
+                                "anchor_file_sha256", "after_file_ordinal", "after_file_id",
+                            }
+                        ),
+                    )
+                    if (
+                        cursor["kind"] != "file"
+                        or cursor["operation_task_id"] != request.operation_task_id
+                        or cursor["snapshot_build_id"] != request.snapshot_build_id
+                        or isinstance(cursor["after_file_ordinal"], bool)
+                        or not isinstance(cursor["after_file_ordinal"], int)
+                        or cursor["after_file_ordinal"] < 0
+                        or cursor["after_file_ordinal"] >= MAX_CODE_FILES
+                        or not self._code_cursor_is_sha256(cursor["after_file_id"])
+                        or not self._code_cursor_is_sha256(cursor["anchor_file_sha256"])
+                    ):
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "file cursor scope differs")
+                    anchor = transaction.execute(
+                        """
+                        SELECT file_sha256 FROM code_snapshot_files
+                        WHERE build_id = ? AND file_ordinal = ? AND file_id = ?
+                        """,
+                        (request.snapshot_build_id, cursor["after_file_ordinal"], cursor["after_file_id"]),
+                    ).fetchone()
+                    if anchor is None or anchor["file_sha256"] != cursor["anchor_file_sha256"]:
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_ANCHOR_MISMATCH, "file cursor anchor differs")
+                    after_ordinal = cursor["after_file_ordinal"]
+                    after_file_id = cursor["after_file_id"]
+                if after_ordinal is None:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_snapshot_files WHERE build_id = ?
+                        ORDER BY file_ordinal ASC, file_id ASC LIMIT ?
+                        """,
+                        (request.snapshot_build_id, request.page_size + 1),
+                    ).fetchall()
+                else:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_snapshot_files
+                        WHERE build_id = ?
+                          AND (file_ordinal > ? OR (file_ordinal = ? AND file_id > ?))
+                        ORDER BY file_ordinal ASC, file_id ASC LIMIT ?
+                        """,
+                        (request.snapshot_build_id, after_ordinal, after_ordinal, after_file_id, request.page_size + 1),
+                    ).fetchall()
+                facts: list[CodeFileFact] = []
+                values: list[dict[str, object]] = []
+                more = False
+                for index, row in enumerate(rows[:request.page_size]):
+                    fact = self._code_file_from_row(row)
+                    value = self._code_file_value(fact)
+                    candidate_facts = tuple(facts + [fact])
+                    candidate_values = tuple(values + [value])
+                    candidate_more = index + 1 < len(rows)
+                    candidate_cursor = None
+                    if candidate_more:
+                        candidate_cursor = encode_code_cursor(
+                            {
+                                "after_file_id": fact.file_id,
+                                "after_file_ordinal": fact.file_ordinal,
+                                "anchor_file_sha256": fact.file_sha256,
+                                "kind": "file",
+                                "operation_task_id": request.operation_task_id,
+                                "snapshot_build_id": request.snapshot_build_id,
+                            }
+                        )
+                    candidate_result_sha = code_file_list_result_sha256(
+                        candidate_facts,
+                        candidate_cursor,
+                        len(candidate_facts),
+                    )
+                    if self._code_result_byte_count(
+                        candidate_values,
+                        candidate_cursor,
+                        len(candidate_facts),
+                        candidate_result_sha,
+                    ) > MAX_LOOKUP_BYTES:
+                        if not facts:
+                            raise CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "file result item is too large")
+                        more = True
+                        break
+                    facts.append(fact)
+                    values.append(value)
+                    more = candidate_more
+                next_cursor = None
+                if more and facts:
+                    last = facts[-1]
+                    next_cursor = encode_code_cursor(
+                        {
+                            "after_file_id": last.file_id,
+                            "after_file_ordinal": last.file_ordinal,
+                            "anchor_file_sha256": last.file_sha256,
+                            "kind": "file",
+                            "operation_task_id": request.operation_task_id,
+                            "snapshot_build_id": request.snapshot_build_id,
+                        }
+                    )
+                result_sha256 = code_file_list_result_sha256(
+                    tuple(facts), next_cursor, len(facts)
+                )
+                return CodeFileListResult(
+                    items=tuple(facts),
+                    next_cursor=next_cursor,
+                    returned_count=len(facts),
+                    result_sha256=result_sha256,
+                )
+        except CodeSnapshotError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "file list failed") from exc
 
     # ------------------------------------------------------------------
     # V2.3 exact-reference recovery repository

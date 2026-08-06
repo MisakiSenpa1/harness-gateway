@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -3848,6 +3850,825 @@ def compute_recovery_manifest_sha256(manifest: RecoveryManifest) -> str:
     """Compatibility alias for callers that use an explicit compute prefix."""
 
     return recovery_manifest_sha256(manifest)
+
+
+# ---------------------------------------------------------------------------
+# V3.0 bounded code snapshots
+# ---------------------------------------------------------------------------
+
+CODE_SOURCE_SNAPSHOT_SCHEMA_VERSION = 1
+CODE_FILE_SCHEMA_VERSION = 1
+CODE_BUILD_SCHEMA_VERSION = 5
+CODE_RESULT_SCHEMA_VERSION = 1
+CODE_PARSER_STATUS_SNAPSHOT_ONLY = "snapshot_only"
+
+MAX_CODE_FILES = 10_000
+MAX_CODE_FILE_BYTES = 1_048_576
+MAX_CODE_SNAPSHOT_BYTES = 33_554_432
+MAX_CAPTURE_PROVENANCE_BYTES = 128
+MAX_SOURCE_PROVENANCE_BYTES = 512
+MAX_CODE_PROJECT_ID_BYTES = 256
+MAX_CODE_IDENTIFIER_BYTES = 128
+MAX_CODE_LANGUAGE_BYTES = 32
+MAX_CODE_PATH_BYTES = 4_096
+MAX_CODE_ACTOR_BYTES = 256
+MAX_CODE_TRACE_ID_BYTES = 256
+MAX_CODE_AUDIT_PAYLOAD_BYTES = 65_536
+MAX_CODE_ERROR_MESSAGE_BYTES = 2_048
+MAX_PAGE_SIZE = 256
+MAX_LOOKUP_ITEMS = 256
+MAX_LOOKUP_BYTES = 262_144
+MAX_CODE_CURSOR_BYTES = 4_096
+
+
+class CodeFailureCode(str, Enum):
+    """Finite public V3.0 snapshot failure codes."""
+
+    INVALID_SCOPE = "invalid_scope"
+    INVALID_PATH = "invalid_path"
+    INVALID_SNAPSHOT = "invalid_snapshot"
+    BOUND_EXCEEDED = "bound_exceeded"
+    DIGEST_MISMATCH = "digest_mismatch"
+    BUILD_IDENTITY_MISMATCH = "build_identity_mismatch"
+    BUILD_NOT_FOUND = "build_not_found"
+    CURSOR_SCOPE_MISMATCH = "cursor_scope_mismatch"
+    CURSOR_ANCHOR_MISMATCH = "cursor_anchor_mismatch"
+
+
+class CodeSnapshotError(HarnessGatewayError):
+    """Bounded, machine-readable V3.0 snapshot failure."""
+
+    def __init__(self, code: CodeFailureCode | str, message: str = "code snapshot operation failed") -> None:
+        try:
+            self.code = code if isinstance(code, CodeFailureCode) else CodeFailureCode(code)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("code must be a finite CodeFailureCode") from exc
+        if not isinstance(message, str) or not message or "\x00" in message:
+            raise ValueError("code snapshot error message must be bounded text")
+        try:
+            message_bytes = message.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("code snapshot error message must be valid UTF-8") from exc
+        if len(message_bytes) > MAX_CODE_ERROR_MESSAGE_BYTES:
+            raise ValueError("code snapshot error message exceeds its bound")
+        super().__init__(message)
+
+
+def _code_text(value: object, field: str, maximum: int, *, ascii_only: bool = False) -> str:
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValidationError(field, "must be nonempty NUL-free text")
+    if unicodedata.normalize("NFC", value) != value:
+        raise ValidationError(field, "must be NFC-normalized text")
+    try:
+        encoded = value.encode("ascii" if ascii_only else "utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValidationError(field, "must be valid bounded text") from exc
+    if len(encoded) > maximum:
+        raise ValidationError(field, f"must be at most {maximum} bytes")
+    return value
+
+
+def _code_uuid(value: object, field: str) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise ValidationError(field, "must be a canonical UUID")
+    try:
+        parsed = UUID(value)
+    except (ValueError, AttributeError) as exc:
+        raise ValidationError(field, "must be a canonical UUID") from exc
+    canonical = str(parsed)
+    if value != canonical:
+        raise ValidationError(field, "must be a canonical lowercase UUID")
+    return canonical
+
+
+def _code_sha(value: object, field: str) -> str:
+    if not isinstance(value, str) or _LOWERCASE_SHA256_PATTERN.fullmatch(value) is None:
+        raise ValidationError(field, "must be a lowercase SHA-256 digest")
+    return value
+
+
+def _code_int(value: object, field: str, minimum: int, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ValidationError(field, "must be a bounded integer")
+    if maximum is not None and value > maximum:
+        raise ValidationError(field, "exceeds the configured bound")
+    return value
+
+
+def _code_cursor_text(value: object, field: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValidationError(field, "must be nonempty encoded cursor or null")
+    try:
+        byte_count = len(value.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValidationError(field, "must be valid UTF-8 cursor text") from exc
+    if byte_count > MAX_CODE_CURSOR_BYTES:
+        raise ValidationError(field, "exceeds the cursor byte bound")
+    return value
+
+
+def _code_result_cursor_text(
+    value: object,
+    field: str,
+    *,
+    expected_kind: str | None = None,
+    expected_fields: frozenset[str] | None = None,
+) -> str | None:
+    text = _code_cursor_text(value, field)
+    if text is None:
+        return None
+    try:
+        decoded = decode_code_cursor(text)
+        if expected_kind is not None and decoded.get("kind") != expected_kind:
+            raise ValueError("cursor kind differs")
+        if expected_fields is not None and frozenset(decoded) != expected_fields:
+            raise ValueError("cursor fields differ")
+        if expected_kind == "snapshot":
+            _code_uuid(decoded["operation_task_id"], "cursor.operation_task_id")
+            _code_text(decoded["project_id"], "cursor.project_id", MAX_CODE_PROJECT_ID_BYTES)
+            _code_sha(decoded["workspace_root_sha256"], "cursor.workspace_root_sha256")
+            _code_timestamp(decoded["after_created_at"], "cursor.after_created_at")
+            _code_uuid(decoded["after_build_id"], "cursor.after_build_id")
+            _code_sha(decoded["anchor_build_sha256"], "cursor.anchor_build_sha256")
+        elif expected_kind == "file":
+            _code_uuid(decoded["operation_task_id"], "cursor.operation_task_id")
+            _code_uuid(decoded["snapshot_build_id"], "cursor.snapshot_build_id")
+            _code_int(decoded["after_file_ordinal"], "cursor.after_file_ordinal", 0, MAX_CODE_FILES - 1)
+            _code_sha(decoded["after_file_id"], "cursor.after_file_id")
+            _code_sha(decoded["anchor_file_sha256"], "cursor.anchor_file_sha256")
+    except (CodeSnapshotError, TypeError, ValueError) as exc:
+        raise ValidationError(field, "must be a canonical encoded cursor") from exc
+    return text
+
+
+def _code_timestamp(value: object, field: str) -> str:
+    """Validate the one fixed UTC timestamp representation used by V3.0."""
+
+    if (
+        not isinstance(value, str)
+        or _FIXED_UTC_TIMESTAMP_PATTERN.fullmatch(value) is None
+    ):
+        raise ValidationError(field, "must be a fixed-microsecond UTC timestamp")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as exc:
+        raise ValidationError(field, "must be a valid UTC timestamp") from exc
+    if parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+        raise ValidationError(field, "must use UTC")
+    if parsed.isoformat(timespec="microseconds").replace("+00:00", "Z") != value:
+        raise ValidationError(field, "must use canonical UTC spelling")
+    return value
+
+
+def _code_path(value: object, field: str = "path_posix") -> str:
+    text = _code_text(value, field, MAX_CODE_PATH_BYTES)
+    if "\\" in text or text.startswith("/"):
+        raise ValidationError(field, "must be a relative POSIX path")
+    components = text.split("/")
+    if any(component in {"", ".", ".."} for component in components):
+        raise ValidationError(field, "contains an invalid path component")
+    if "/".join(components) != text:
+        raise ValidationError(field, "must use canonical POSIX spelling")
+    return text
+
+
+def _code_language(value: object) -> str:
+    text = _code_text(value, "language", MAX_CODE_LANGUAGE_BYTES, ascii_only=True)
+    if text.lower() != text or not re.fullmatch(r"[a-z][a-z0-9_-]*", text):
+        raise ValidationError("language", "must be a lowercase ASCII token")
+    return text
+
+
+def _code_identifier(value: object, field: str, maximum: int) -> str:
+    text = _code_text(value, field, maximum, ascii_only=True)
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*", text) is None:
+        raise ValidationError(field, "must be an ASCII identifier")
+    return text
+
+
+def _code_source_provenance_text(value: object, field: str = "source_provenance") -> str:
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValidationError(field, "must be nonempty NUL-free text")
+    normalized = unicodedata.normalize("NFC", value)
+    try:
+        encoded = normalized.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValidationError(field, "must be valid bounded text") from exc
+    if len(encoded) > MAX_SOURCE_PROVENANCE_BYTES:
+        raise ValidationError(field, f"must be at most {MAX_SOURCE_PROVENANCE_BYTES} bytes")
+    return normalized
+
+
+def _code_provenance_digest(value: object, field: str = "source_provenance") -> str | None:
+    if value is None:
+        return None
+    text = _code_source_provenance_text(value, field)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _code_canonical_json(value: object) -> str:
+    try:
+        return json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise ValidationError("code", "value is not canonical UTF-8 JSON") from exc
+
+
+def _code_digest(value: object) -> str:
+    return hashlib.sha256(_code_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSourceFile:
+    path_posix: str
+    byte_length: int
+    content_sha256: str
+    language: str
+    source_provenance: str | None = None
+    source_bytes: bytes = field(default=b"", repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "path_posix", _code_path(self.path_posix))
+        object.__setattr__(self, "byte_length", _code_int(self.byte_length, "byte_length", 0, MAX_CODE_FILE_BYTES))
+        object.__setattr__(self, "content_sha256", _code_sha(self.content_sha256, "content_sha256"))
+        object.__setattr__(self, "language", _code_language(self.language))
+        if self.source_provenance is not None:
+            object.__setattr__(self, "source_provenance", _code_source_provenance_text(self.source_provenance))
+        if not isinstance(self.source_bytes, bytes):
+            raise ValidationError("source_bytes", "must be bytes")
+        if len(self.source_bytes) != self.byte_length:
+            raise ValidationError("source_bytes", "byte length does not match byte_length")
+        if self.source_bytes.startswith(b"\xef\xbb\xbf"):
+            raise ValidationError("source_bytes", "must not contain a UTF-8 BOM")
+        if b"\x00" in self.source_bytes:
+            raise ValidationError("source_bytes", "must not contain NUL bytes")
+        try:
+            self.source_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValidationError("source_bytes", "must be valid UTF-8") from exc
+        if hashlib.sha256(self.source_bytes).hexdigest() != self.content_sha256:
+            raise ValidationError("source_bytes", "does not match content_sha256")
+
+
+def code_source_snapshot_sha256(
+    *,
+    project_id: str,
+    operation_task_id: str,
+    workspace_root_sha256: str,
+    capture_provenance: str,
+    parser_profile_id: str,
+    files: tuple[CodeSourceFile, ...],
+) -> str:
+    _code_uuid(operation_task_id, "operation_task_id")  # excluded from manifest identity by design
+    project_id = _code_text(project_id, "project_id", MAX_CODE_PROJECT_ID_BYTES)
+    workspace_root_sha256 = _code_sha(workspace_root_sha256, "workspace_root_sha256")
+    capture_provenance = _code_identifier(capture_provenance, "capture_provenance", MAX_CAPTURE_PROVENANCE_BYTES)
+    parser_profile_id = _code_identifier(parser_profile_id, "parser_profile_id", MAX_CODE_IDENTIFIER_BYTES)
+    if not isinstance(files, tuple) or not all(isinstance(item, CodeSourceFile) for item in files):
+        raise ValidationError("files", "must be a tuple of CodeSourceFile")
+    deltas: list[dict[str, object]] = []
+    for source_file in files:
+        deltas.append(
+            {
+                "byte_length": source_file.byte_length,
+                "content_sha256": source_file.content_sha256,
+                "language": source_file.language,
+                "path_posix": source_file.path_posix,
+                "source_provenance_sha256": _code_provenance_digest(source_file.source_provenance),
+            }
+        )
+    return _code_digest(
+        {
+            "capture_provenance": capture_provenance,
+            "files": deltas,
+            "parser_profile_id": parser_profile_id,
+            "project_id": project_id,
+            "snapshot_schema_version": CODE_SOURCE_SNAPSHOT_SCHEMA_VERSION,
+            "workspace_root_sha256": workspace_root_sha256,
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSourceSnapshot:
+    project_id: str
+    operation_task_id: str
+    workspace_root_sha256: str
+    capture_provenance: str
+    parser_profile_id: str
+    files: tuple[CodeSourceFile, ...]
+    snapshot_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "project_id", _code_text(self.project_id, "project_id", MAX_CODE_PROJECT_ID_BYTES))
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "workspace_root_sha256", _code_sha(self.workspace_root_sha256, "workspace_root_sha256"))
+        object.__setattr__(self, "capture_provenance", _code_identifier(self.capture_provenance, "capture_provenance", MAX_CAPTURE_PROVENANCE_BYTES))
+        object.__setattr__(self, "parser_profile_id", _code_identifier(self.parser_profile_id, "parser_profile_id", MAX_CODE_IDENTIFIER_BYTES))
+        if not isinstance(self.files, tuple) or len(self.files) > MAX_CODE_FILES:
+            raise ValidationError("files", "must be a bounded tuple")
+        if not all(isinstance(item, CodeSourceFile) for item in self.files):
+            raise ValidationError("files", "must contain CodeSourceFile values")
+        paths = tuple(item.path_posix.encode("utf-8") for item in self.files)
+        if paths != tuple(sorted(paths)) or len(set(paths)) != len(paths):
+            raise ValidationError("files", "must be unique and canonical path ordered")
+        total_bytes = sum(item.byte_length for item in self.files)
+        if total_bytes > MAX_CODE_SNAPSHOT_BYTES:
+            raise ValidationError("files", "snapshot byte bound exceeded")
+        if any(hashlib.sha256(item.source_bytes).hexdigest() != item.content_sha256 for item in self.files):
+            raise ValidationError("files", "source bytes do not match content digests")
+        expected = code_source_snapshot_sha256(
+            project_id=self.project_id,
+            operation_task_id=self.operation_task_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+            capture_provenance=self.capture_provenance,
+            parser_profile_id=self.parser_profile_id,
+            files=self.files,
+        )
+        if self.snapshot_sha256 != expected:
+            raise CodeSnapshotError(CodeFailureCode.DIGEST_MISMATCH, "snapshot digest does not match descriptors")
+
+    @property
+    def manifest_sha256(self) -> str:
+        return self.snapshot_sha256
+
+
+def code_file_sha256(source_file: CodeSourceFile, parser_profile_id: str) -> str:
+    if not isinstance(source_file, CodeSourceFile):
+        raise ValidationError("source_file", "must be CodeSourceFile")
+    profile = _code_identifier(parser_profile_id, "parser_profile_id", MAX_CODE_IDENTIFIER_BYTES)
+    return _code_digest(
+        {
+            "byte_length": source_file.byte_length,
+            "content_sha256": source_file.content_sha256,
+            "file_schema_version": CODE_FILE_SCHEMA_VERSION,
+            "language": source_file.language,
+            "parser_profile_id": profile,
+            "path_posix": source_file.path_posix,
+            "source_provenance_sha256": _code_provenance_digest(source_file.source_provenance),
+        }
+    )
+
+
+def code_file_id(manifest_sha256: str, path_posix: str) -> str:
+    return _code_digest(
+        {
+            "file_id_schema_version": 1,
+            "path_posix": _code_path(path_posix),
+            "snapshot_manifest_sha256": _code_sha(manifest_sha256, "snapshot_manifest_sha256"),
+        }
+    )
+
+
+def code_build_sha256(
+    *,
+    operation_task_id: str,
+    manifest_sha256: str,
+    ordered_file_sha256: tuple[str, ...],
+    file_count: int,
+    total_bytes: int,
+) -> str:
+    file_count = _code_int(file_count, "file_count", 0, MAX_CODE_FILES)
+    total_bytes = _code_int(total_bytes, "total_bytes", 0, MAX_CODE_SNAPSHOT_BYTES)
+    if not isinstance(ordered_file_sha256, tuple):
+        raise ValidationError("ordered_file_sha256", "must be a tuple")
+    if len(ordered_file_sha256) != file_count:
+        raise ValidationError("ordered_file_sha256", "must match file_count")
+    for ordinal, digest in enumerate(ordered_file_sha256):
+        _code_sha(digest, f"ordered_file_sha256[{ordinal}]")
+    return _code_digest(
+        {
+            "build_schema_version": CODE_BUILD_SCHEMA_VERSION,
+            "file_count": file_count,
+            "manifest_sha256": _code_sha(manifest_sha256, "manifest_sha256"),
+            "operation_task_id": _code_uuid(operation_task_id, "operation_task_id"),
+            "ordered_file_sha256": list(ordered_file_sha256),
+            "total_bytes": total_bytes,
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSnapshotCreateRequest:
+    snapshot: CodeSourceSnapshot
+    actor: str
+    trace_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.snapshot, CodeSourceSnapshot):
+            raise ValidationError("snapshot", "must be CodeSourceSnapshot")
+        object.__setattr__(self, "actor", _code_text(self.actor, "actor", MAX_CODE_ACTOR_BYTES))
+        object.__setattr__(self, "trace_id", _code_text(self.trace_id, "trace_id", MAX_CODE_TRACE_ID_BYTES))
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSnapshotBuild:
+    build_id: str
+    project_id: str
+    operation_task_id: str
+    workspace_root_sha256: str
+    capture_provenance: str
+    parser_profile_id: str
+    manifest_sha256: str
+    file_count: int
+    total_bytes: int
+    created_at: str
+    audit_event_id: str
+    actor: str
+    trace_id: str
+    audit_payload_json: str
+    audit_payload_sha256: str
+    build_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "build_id", _code_uuid(self.build_id, "build_id"))
+        object.__setattr__(self, "project_id", _code_text(self.project_id, "project_id", MAX_CODE_PROJECT_ID_BYTES))
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "workspace_root_sha256", _code_sha(self.workspace_root_sha256, "workspace_root_sha256"))
+        object.__setattr__(self, "capture_provenance", _code_identifier(self.capture_provenance, "capture_provenance", MAX_CAPTURE_PROVENANCE_BYTES))
+        object.__setattr__(self, "parser_profile_id", _code_identifier(self.parser_profile_id, "parser_profile_id", MAX_CODE_IDENTIFIER_BYTES))
+        object.__setattr__(self, "manifest_sha256", _code_sha(self.manifest_sha256, "manifest_sha256"))
+        object.__setattr__(self, "file_count", _code_int(self.file_count, "file_count", 0, MAX_CODE_FILES))
+        object.__setattr__(self, "total_bytes", _code_int(self.total_bytes, "total_bytes", 0, MAX_CODE_SNAPSHOT_BYTES))
+        object.__setattr__(self, "created_at", _code_timestamp(self.created_at, "created_at"))
+        object.__setattr__(self, "audit_event_id", _code_uuid(self.audit_event_id, "audit_event_id"))
+        object.__setattr__(self, "actor", _code_text(self.actor, "actor", MAX_CODE_ACTOR_BYTES))
+        object.__setattr__(self, "trace_id", _code_text(self.trace_id, "trace_id", MAX_CODE_TRACE_ID_BYTES))
+        object.__setattr__(self, "audit_payload_json", _code_text(self.audit_payload_json, "audit_payload_json", MAX_CODE_AUDIT_PAYLOAD_BYTES))
+        object.__setattr__(self, "audit_payload_sha256", _code_sha(self.audit_payload_sha256, "audit_payload_sha256"))
+        object.__setattr__(self, "build_sha256", _code_sha(self.build_sha256, "build_sha256"))
+        try:
+            payload_value = json.loads(self.audit_payload_json)
+        except json.JSONDecodeError as exc:
+            raise ValidationError("audit_payload_json", "must be canonical JSON") from exc
+        if (
+            not isinstance(payload_value, dict)
+            or _code_canonical_json(payload_value) != self.audit_payload_json
+            or hashlib.sha256(self.audit_payload_json.encode("utf-8")).hexdigest()
+            != self.audit_payload_sha256
+        ):
+            raise ValidationError("audit_payload_json", "must match its canonical digest")
+        expected_payload_keys = {
+            "schema_version", "event_kind", "task_id", "parent_event_id",
+            "actor", "trace_id", "project_id", "build_id", "manifest_sha256",
+            "file_count", "total_bytes", "build_sha256",
+        }
+        if set(payload_value) != expected_payload_keys:
+            raise ValidationError("audit_payload_json", "has the wrong code audit fields")
+        if (
+            type(payload_value.get("schema_version")) is not int
+            or payload_value.get("schema_version") != 1
+            or payload_value.get("event_kind") != "code.snapshot_built"
+        ):
+            raise ValidationError("audit_payload_json", "has the wrong code audit kind")
+        if payload_value.get("task_id") != self.operation_task_id:
+            raise ValidationError("audit_payload_json", "task identity differs")
+        if payload_value.get("actor") != self.actor or payload_value.get("trace_id") != self.trace_id:
+            raise ValidationError("audit_payload_json", "actor or trace identity differs")
+        if payload_value.get("project_id") != self.project_id or payload_value.get("build_id") != self.build_id:
+            raise ValidationError("audit_payload_json", "build scope differs")
+        if payload_value.get("manifest_sha256") != self.manifest_sha256 or payload_value.get("build_sha256") != self.build_sha256:
+            raise ValidationError("audit_payload_json", "build digest differs")
+        if (
+            type(payload_value.get("file_count")) is not int
+            or type(payload_value.get("total_bytes")) is not int
+            or payload_value.get("file_count") != self.file_count
+            or payload_value.get("total_bytes") != self.total_bytes
+        ):
+            raise ValidationError("audit_payload_json", "build counts differ")
+        parent_event_id = payload_value.get("parent_event_id")
+        if parent_event_id is not None:
+            _code_uuid(parent_event_id, "parent_event_id")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeFileFact:
+    snapshot_build_id: str
+    file_ordinal: int
+    file_id: str
+    path_posix: str
+    language: str
+    source_provenance_sha256: str | None
+    byte_length: int
+    content_sha256: str
+    file_sha256: str
+    parser_status: str = CODE_PARSER_STATUS_SNAPSHOT_ONLY
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
+        object.__setattr__(self, "file_ordinal", _code_int(self.file_ordinal, "file_ordinal", 0, MAX_CODE_FILES - 1))
+        object.__setattr__(self, "file_id", _code_sha(self.file_id, "file_id"))
+        object.__setattr__(self, "path_posix", _code_path(self.path_posix))
+        object.__setattr__(self, "language", _code_language(self.language))
+        if self.source_provenance_sha256 is not None:
+            object.__setattr__(self, "source_provenance_sha256", _code_sha(self.source_provenance_sha256, "source_provenance_sha256"))
+        object.__setattr__(self, "byte_length", _code_int(self.byte_length, "byte_length", 0, MAX_CODE_FILE_BYTES))
+        object.__setattr__(self, "content_sha256", _code_sha(self.content_sha256, "content_sha256"))
+        object.__setattr__(self, "file_sha256", _code_sha(self.file_sha256, "file_sha256"))
+        if self.parser_status != CODE_PARSER_STATUS_SNAPSHOT_ONLY:
+            raise ValidationError("parser_status", "must be snapshot_only")
+
+
+def _code_snapshot_build_value(build: CodeSnapshotBuild) -> dict[str, object]:
+    return {
+        "actor": build.actor,
+        "audit_event_id": build.audit_event_id,
+        "audit_payload_json": build.audit_payload_json,
+        "audit_payload_sha256": build.audit_payload_sha256,
+        "build_id": build.build_id,
+        "build_sha256": build.build_sha256,
+        "capture_provenance": build.capture_provenance,
+        "created_at": build.created_at,
+        "file_count": build.file_count,
+        "manifest_sha256": build.manifest_sha256,
+        "operation_task_id": build.operation_task_id,
+        "parser_profile_id": build.parser_profile_id,
+        "project_id": build.project_id,
+        "total_bytes": build.total_bytes,
+        "trace_id": build.trace_id,
+        "workspace_root_sha256": build.workspace_root_sha256,
+    }
+
+
+def _code_file_fact_value(fact: CodeFileFact) -> dict[str, object]:
+    return {
+        "byte_length": fact.byte_length,
+        "content_sha256": fact.content_sha256,
+        "file_id": fact.file_id,
+        "file_ordinal": fact.file_ordinal,
+        "file_sha256": fact.file_sha256,
+        "language": fact.language,
+        "parser_status": fact.parser_status,
+        "path_posix": fact.path_posix,
+        "snapshot_build_id": fact.snapshot_build_id,
+        "source_provenance_sha256": fact.source_provenance_sha256,
+    }
+
+
+def _code_list_result_sha256(
+    result_kind: str,
+    values: tuple[dict[str, object], ...],
+    next_cursor: str | None,
+    returned_count: int,
+) -> str:
+    if result_kind not in {"snapshot", "file"}:
+        raise ValidationError("result_kind", "must be a finite code result kind")
+    return _code_digest(
+        {
+            "items": list(values),
+            "next_cursor": next_cursor,
+            "result_kind": result_kind,
+            "result_schema_version": CODE_RESULT_SCHEMA_VERSION,
+            "returned_count": returned_count,
+        }
+    )
+
+
+def code_snapshot_list_result_sha256(
+    items: tuple[CodeSnapshotBuild, ...],
+    next_cursor: str | None,
+    returned_count: int,
+) -> str:
+    if not isinstance(items, tuple) or not all(isinstance(item, CodeSnapshotBuild) for item in items):
+        raise ValidationError("items", "must be a tuple of CodeSnapshotBuild")
+    next_cursor = _code_result_cursor_text(
+        next_cursor,
+        "next_cursor",
+        expected_kind="snapshot",
+        expected_fields=frozenset(
+            {
+                "kind", "operation_task_id", "project_id", "workspace_root_sha256",
+                "after_created_at", "after_build_id", "anchor_build_sha256",
+            }
+        ),
+    )
+    _code_int(returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS)
+    if returned_count != len(items):
+        raise ValidationError("returned_count", "must equal item count")
+    return _code_list_result_sha256(
+        "snapshot",
+        tuple(_code_snapshot_build_value(item) for item in items),
+        next_cursor,
+        returned_count,
+    )
+
+
+def code_file_list_result_sha256(
+    items: tuple[CodeFileFact, ...],
+    next_cursor: str | None,
+    returned_count: int,
+) -> str:
+    if not isinstance(items, tuple) or not all(isinstance(item, CodeFileFact) for item in items):
+        raise ValidationError("items", "must be a tuple of CodeFileFact")
+    next_cursor = _code_result_cursor_text(
+        next_cursor,
+        "next_cursor",
+        expected_kind="file",
+        expected_fields=frozenset(
+            {
+                "kind", "operation_task_id", "snapshot_build_id",
+                "anchor_file_sha256", "after_file_ordinal", "after_file_id",
+            }
+        ),
+    )
+    _code_int(returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS)
+    if returned_count != len(items):
+        raise ValidationError("returned_count", "must equal item count")
+    return _code_list_result_sha256(
+        "file",
+        tuple(_code_file_fact_value(item) for item in items),
+        next_cursor,
+        returned_count,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSnapshotListRequest:
+    operation_task_id: str
+    project_id: str
+    workspace_root_sha256: str
+    page_size: int
+    cursor: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "project_id", _code_text(self.project_id, "project_id", MAX_CODE_PROJECT_ID_BYTES))
+        object.__setattr__(self, "workspace_root_sha256", _code_sha(self.workspace_root_sha256, "workspace_root_sha256"))
+        object.__setattr__(self, "page_size", _code_int(self.page_size, "page_size", 1, MAX_PAGE_SIZE))
+        object.__setattr__(self, "cursor", _code_cursor_text(self.cursor, "cursor"))
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSnapshotListResult:
+    items: tuple[CodeSnapshotBuild, ...]
+    next_cursor: str | None
+    returned_count: int
+    result_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.items, tuple) or not all(isinstance(item, CodeSnapshotBuild) for item in self.items):
+            raise ValidationError("items", "must be a tuple of CodeSnapshotBuild")
+        object.__setattr__(self, "returned_count", _code_int(self.returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS))
+        if self.returned_count != len(self.items):
+            raise ValidationError("returned_count", "must equal item count")
+        object.__setattr__(
+            self,
+            "next_cursor",
+            _code_result_cursor_text(
+                self.next_cursor,
+                "next_cursor",
+                expected_kind="snapshot",
+                expected_fields=frozenset(
+                    {
+                        "kind", "operation_task_id", "project_id", "workspace_root_sha256",
+                        "after_created_at", "after_build_id", "anchor_build_sha256",
+                    }
+                ),
+            ),
+        )
+        object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
+        if self.result_sha256 != code_snapshot_list_result_sha256(
+            self.items,
+            self.next_cursor,
+            self.returned_count,
+        ):
+            raise ValidationError("result_sha256", "does not match the result envelope")
+        if len(
+            _code_canonical_json(
+                {
+                    "items": [_code_snapshot_build_value(item) for item in self.items],
+                    "next_cursor": self.next_cursor,
+                    "returned_count": self.returned_count,
+                    "result_sha256": self.result_sha256,
+                }
+            ).encode("utf-8")
+        ) > MAX_LOOKUP_BYTES:
+            raise ValidationError("result", "exceeds the lookup byte bound")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSnapshotLookupRequest:
+    operation_task_id: str
+    snapshot_build_id: str
+    expected_build_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
+        object.__setattr__(self, "expected_build_sha256", _code_sha(self.expected_build_sha256, "expected_build_sha256"))
+
+
+@dataclass(frozen=True, slots=True)
+class CodeFileListRequest:
+    operation_task_id: str
+    snapshot_build_id: str
+    expected_build_sha256: str
+    page_size: int
+    cursor: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
+        object.__setattr__(self, "expected_build_sha256", _code_sha(self.expected_build_sha256, "expected_build_sha256"))
+        object.__setattr__(self, "page_size", _code_int(self.page_size, "page_size", 1, MAX_PAGE_SIZE))
+        object.__setattr__(self, "cursor", _code_cursor_text(self.cursor, "cursor"))
+
+
+@dataclass(frozen=True, slots=True)
+class CodeFileListResult:
+    items: tuple[CodeFileFact, ...]
+    next_cursor: str | None
+    returned_count: int
+    result_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.items, tuple) or not all(isinstance(item, CodeFileFact) for item in self.items):
+            raise ValidationError("items", "must be a tuple of CodeFileFact")
+        object.__setattr__(self, "returned_count", _code_int(self.returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS))
+        if self.returned_count != len(self.items):
+            raise ValidationError("returned_count", "must equal item count")
+        object.__setattr__(
+            self,
+            "next_cursor",
+            _code_result_cursor_text(
+                self.next_cursor,
+                "next_cursor",
+                expected_kind="file",
+                expected_fields=frozenset(
+                    {
+                        "kind", "operation_task_id", "snapshot_build_id",
+                        "anchor_file_sha256", "after_file_ordinal", "after_file_id",
+                    }
+                ),
+            ),
+        )
+        object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
+        if self.result_sha256 != code_file_list_result_sha256(
+            self.items,
+            self.next_cursor,
+            self.returned_count,
+        ):
+            raise ValidationError("result_sha256", "does not match the result envelope")
+        if len(
+            _code_canonical_json(
+                {
+                    "items": [_code_file_fact_value(item) for item in self.items],
+                    "next_cursor": self.next_cursor,
+                    "returned_count": self.returned_count,
+                    "result_sha256": self.result_sha256,
+                }
+            ).encode("utf-8")
+        ) > MAX_LOOKUP_BYTES:
+            raise ValidationError("result", "exceeds the lookup byte bound")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSnapshotCreateResult:
+    build: CodeSnapshotBuild
+    created: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.build, CodeSnapshotBuild) or not isinstance(self.created, bool):
+            raise ValidationError("result", "has invalid code snapshot result fields")
+
+
+def encode_code_cursor(value: dict[str, object]) -> str:
+    """Encode one canonical V3 cursor as unpadded base64url."""
+
+    raw = _code_canonical_json(value).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    if len(encoded) > MAX_CODE_CURSOR_BYTES:
+        raise ValidationError("cursor", "exceeds the cursor byte bound")
+    return encoded
+
+
+def decode_code_cursor(value: object) -> dict[str, object]:
+    if not isinstance(value, str) or not value or "=" in value:
+        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid")
+    try:
+        if len(value.encode("utf-8")) > MAX_CODE_CURSOR_BYTES:
+            raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid")
+    except UnicodeEncodeError as exc:
+        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid") from exc
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        decoded = raw.decode("utf-8")
+        parsed = json.loads(decoded)
+    except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError, UnicodeEncodeError) as exc:
+        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid") from exc
+    if not isinstance(parsed, dict) or _code_canonical_json(parsed) != decoded:
+        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor JSON is not canonical")
+    if encode_code_cursor(parsed) != value:
+        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is not canonical")
+    return parsed
 
 
 @dataclass(frozen=True, slots=True)

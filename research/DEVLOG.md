@@ -1324,3 +1324,59 @@ migration_impact: planning-only; migrations 0001-0004 immutable
 production_impact: none
 next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not begin V3 implementation
 ```
+
+## 2026-08-06 V3.0 bounded code snapshots implementation candidate
+
+- The user explicitly authorized `V3.0-only implementation` after the accepted
+  V3 plan closeout. Permanent refs `main`, `stable`, and `bootstrap/codex` were
+  already atomically fast-forwarded to `075699ac42a5c138f68415589a65845839f8a1c8`;
+  this implementation branch was created from that exact base and did not move
+  any permanent or experiment ref.
+- Implemented only the bounded explicit source-snapshot slice: strict
+  canonical path/UTF-8/BOM/NUL/provenance validation, deterministic snapshot,
+  file, and build identities, ephemeral source bytes, task/workspace scope,
+  immutable schema-5 `0005_code_snapshots.sql` rows and triggers, linked
+  `code.snapshot_built` audit events, reopen/readiness reachability and digest
+  checks, exact keyset cursors/result digests, bounded list/get operations, and
+  idempotent collision handling. Added no parser, AST, symbols, edges, impact,
+  context compression, model, delegation, MCP/system, deployment, dependency,
+  or experiment behavior.
+- Added migration/readiness regression coverage for schema-4-to-5 atomic
+  rollback/retry, V3.1 object rejection, orphan audit events, immutable rows,
+  cursor/result binding, source-byte non-persistence, and the exact SQLite
+  autoindex inventory. The focused V3.0 suite passed 12/12. The complete
+  deterministic offline suite ran 267 tests: 266 passed and one existing
+  Windows directory-link fixture skipped because the account lacks the native
+  link privilege.
+- `python -m compileall -q src tests` and `git diff --check` passed. `git fsck
+  --full --no-reflogs` exited 0 and reported only the four pre-existing dangling
+  blobs (`c3b37cc1`, `e69de29b`, `44979249`, `d10f9151`).
+- The accepted plan contains a contradictory capture-provenance bound (512 in
+  the bounds table versus 128 for the NFC ASCII identifier contract). V3.0
+  treats `capture_provenance` as the specified identifier and consistently
+  enforces 128 bytes in contracts, SQL, and state documentation; no broader
+  raw capture value is persisted.
+
+```text
+change_origin: codex-bootstrap
+required_base: 075699ac42a5c138f68415589a65845839f8a1c8
+branch: task/v3-code-snapshot
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.0-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v3.0-only
+experiment_eligible: false
+deployed: false
+runtime_impact: additive schema-5 bounded code snapshots only
+storage_impact: three immutable code snapshot tables, eight named indexes, eight triggers
+security_impact: explicit bounded input, no-follow/no-live-read boundary, no raw-source persistence, fail-closed audit/readiness checks
+dependency_impact: none
+migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable; schema-4 rollback verified
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+next_action: commit and push only task/v3-code-snapshot, then submit the exact candidate SHA for ChatGPT Web implementation review
+```

@@ -1,6 +1,6 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-05
+Last updated: 2026-08-06
 
 ## Mission
 
@@ -602,3 +602,43 @@ next_action: submit this exact documentation-only closeout SHA for ChatGPT Web r
 
 No V3 runtime or authorization, permanent-ref move, experiment, deployment,
 MCP/system change, dependency, or V4 delegation behavior is present.
+
+## V3.0 bounded code snapshots implementation (active review candidate)
+
+The user explicitly authorized `V3.0-only implementation` after the accepted
+V3 planning closeout. The permanent refs `main`, `stable`, and
+`bootstrap/codex` were separately authorized and atomically fast-forwarded to
+the accepted closeout state `075699ac42a5c138f68415589a65845839f8a1c8`.
+The implementation branch `task/v3-code-snapshot` was created from that exact
+base and is the only branch carrying the candidate runtime changes.
+
+The candidate adds only V3.0 bounded explicit source snapshots and immutable
+file/build facts: strict NFC/path/UTF-8/provenance validation, deterministic
+manifest/file/build identities, source-byte non-persistence, task/workspace
+scope, task-linked `code.snapshot_built` audit linkage, schema-5 migration
+`0005_code_snapshots.sql`, immutable rows/triggers, reopen reachability and
+digest verification, exact keyset cursors, bounded list/get operations, and
+idempotent collision handling. SQLite registers deterministic SHA-256 and
+canonical-JSON functions for the schema-5 audit guards. V3.1 AST/symbol/edge
+parsing, V3.2 impact traversal, V3.3 context compression, models, delegation,
+MCP/system changes, deployment, and experiment refs remain out of scope.
+The V3.0 `capture_provenance` field is an NFC ASCII identifier and uses the
+128-byte identifier bound stated in the plan's contract prose; no broader raw
+capture value is persisted.
+
+The V3.0 candidate currently has `implementation_present: true`,
+`implementation_authorized: v3.0-only`,
+`implementation_review_status: pending-chatgpt-review`,
+`change_origin: codex-bootstrap`, `experiment_eligible: false`, and
+`deployed: false`. No permanent ref has been changed by the implementation
+branch and no V3.1/V4 work has started. The accepted planning document remains
+the immutable scope specification; this section records the later user
+authorization and candidate state.
+
+The focused V3.0 suite contains 12 deterministic tests, including schema-4 to
+schema-5 rollback/retry and frozen autoindex-inventory coverage. The complete
+offline suite executed 267 tests: 266 passed and one existing Windows
+directory-link fixture skipped for account privilege. Compileall and
+`git diff --check` passed; `git fsck --full --no-reflogs` returned exit code 0
+with the four pre-existing dangling blobs. The candidate is ready for exact
+SHA Web implementation review; no permanent ref was changed.
