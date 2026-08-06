@@ -715,9 +715,11 @@ Compileall, diff/allowlist, immutable-migration, dependency/negative-capability,
 and fsck checks passed. Fsck reports only the four pre-existing dangling blobs.
 The documentation-only closeout predecessor
 `1ca0118c9f7817dd51aee331525bf55fb712fbd6` was reviewed with
-`changes_requested`. Its direct-child documentation correction candidate,
-identified by the exact SHA supplied in the current review handoff, is under
-Web review. Permanent refs remain at
+`changes_requested`. Its direct correction child
+`0ce33640bd85fdd9927ad461c30b5648c6d0a732` was also reviewed with
+`changes_requested`. The exact documentation-only child supplied in the current
+review handoff is the direct child of `0ce33640bd85fdd9927ad461c30b5648c6d0a732`
+and is under Web review. Permanent refs remain at
 `075699ac42a5c138f68415589a65845839f8a1c8` until exact closeout acceptance.
 
 ```text
@@ -734,8 +736,10 @@ implementation_present: true
 implementation_review_status: accepted
 accepted_implementation_commit: fe72aee0823d773f2af3110e9f8b816187f97e9d
 closeout_review_status: pending-chatgpt-review
-closeout_candidate_parent: 1ca0118c9f7817dd51aee331525bf55fb712fbd6
+closeout_original_predecessor: 1ca0118c9f7817dd51aee331525bf55fb712fbd6
 closeout_predecessor_review_status: changes-requested
+closeout_candidate_parent: 0ce33640bd85fdd9927ad461c30b5648c6d0a732
+closeout_candidate_parent_review_status: changes-requested
 merge_status: unmerged
 implementation_scope: v3.0-only
 experiment_eligible: false
