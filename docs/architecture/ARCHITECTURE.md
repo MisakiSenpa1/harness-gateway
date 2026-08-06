@@ -142,6 +142,16 @@ V2.3 additively defines `RecoveryManifest`, exact source references,
 bounded keyset cursors, and `RecoverySnapshot`. These contracts are independent
 of ContextPacket schema numbering and route only through explicit manifest UUIDs.
 
+Accepted V3.0 additively defines the explicit `CodeSourceSnapshot` input and
+bounded snapshot/build/file contracts, immutable file and build facts, exact
+bounded pagination, and task-linked `code.snapshot_built` audit linkage. The
+schema-5 `0005_code_snapshots.sql` migration owns those rows and fail-closed
+identity/integrity checks; source bytes are validated before persistence and are
+never stored. No AST, symbol, edge, impact, or context-compression contract is
+part of V3.0. V3.1 remains unauthorized and may begin only after separate user
+authorization under the accepted V3 plan, followed by separate implementation
+review.
+
 Future target contracts may still include:
 
 - `ToolInvocation`
@@ -293,6 +303,13 @@ Accepted V2.3 adds only `0004_recovery.sql`, with four append-only recovery
 tables, six named indexes, twelve immutable/insert-validation triggers, and
 exact schema/readiness verification. Existing migrations remain byte-identical;
 the accepted database schema is version `4`.
+
+Accepted V3.0 adds only `0005_code_snapshots.sql`, advancing the database schema
+to version `5`. It stores explicit bounded snapshot manifests, immutable file
+facts, immutable build facts, and task-linked audit linkage with deterministic
+digests and exact pagination keys. Existing migrations `0001_core.sql` through
+`0004_recovery.sql` remain byte-identical. V3.0 has no AST/symbol/edge/impact or
+context-compression storage; those later slices remain separately gated.
 
 The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision

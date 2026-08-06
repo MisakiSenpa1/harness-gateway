@@ -2,6 +2,10 @@
 
 Last updated: 2026-08-07
 
+State-source rule: all versioned sections before the final **Current V3.0
+accepted closeout and permanent-ref state** section are historical checkpoints.
+Only that final section is authoritative for the repository's present state.
+
 ## Mission
 
 Build an MCP-native ChatGPT Harness with a Pi-inspired narrow waist,
@@ -59,7 +63,7 @@ Completed:
 - Historical V1/V2.2 baseline refs `main`, `stable`, and `bootstrap/codex`
   carried the accepted V1 runtime, accepted V2.0 Context Foundation, accepted
   V2.1 Memory Service, and accepted V2.2 Skill Registry through
-  `79c832388e0cc13bf71db0828d980eaf8a529993`; the current V3.0 ref state is
+  `79c832388e0cc13bf71db0828d980eaf8a529993`; the later V3.0 ref state is
   recorded below.
 - `experiment/v1` frozen at the accepted commit
 - V1.0 execution plan closed with `review_status: accepted` and
@@ -152,7 +156,7 @@ state was the post-closeout synchronization
 `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` (the original documentation-only
 closeout is `aa78b7104adc117a4e2852aab3509093daa0c07f`). The later V3.0
 closeout state is recorded below.
-Accepted V2.1 state is
+At that historical V2.1 checkpoint, the recorded state was
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 9bae07eb4dc91a7722b0d17ce50a26484b4b4dd4`,
 `implementation_authorized: v2.1-only`,
@@ -161,7 +165,7 @@ Accepted V2.1 state is
 `merge_status: merged`,
 `implementation_scope: v2.1-only`, and `experiment_eligible: false`.
 
-## Accepted V2.2 Skill Registry
+## Historical V2.2 Skill Registry (accepted checkpoint)
 
 ChatGPT Web accepted the documentation-only V2.2 Skill Registry plan at
 substantive candidate `0f751bbdd972a9921f2d41485be7e0ce3325eba1` on
@@ -207,9 +211,10 @@ The linear review-fix candidate uses Linux O_PATH component handles with exact
 kernel dentry spelling and upgrades only the final allowed root to a readable
 directory FD. Native fixtures are workspace-contained, schema-3/service roots
 are host-native, and the isolated Windows ctypes mapping test supplies its
-missing cross-host last-error primitive. Refresh precommit now reconstructs
-only the current bounded build; repository-wide integrity, FK, reachability,
-and corruption verification remains initialization/reopen readiness behavior.
+missing cross-host last-error primitive. At that historical checkpoint, refresh
+precommit reconstructed only the bounded build then under consideration;
+repository-wide integrity, FK, reachability, and corruption verification was
+initialization/reopen readiness behavior.
 A regression with 24 unrelated task/event/build histories traces the write SQL
 and proves no global verifier, integrity/FK pragma, or unscoped history read is
 used by normal persistence.
@@ -224,8 +229,8 @@ The complete deterministic Windows suite executes 232 tests on both CPython
 this account lacks link-creation privilege. Native Windows traversal and
 hard-link rejection pass. Compileall, migration/dependency identity, negative-
 capability scans and diff checks passed; that closeout's fsck run reported four
-then-existing dangling blobs. This is a historical checkpoint, not a claim
-about the current object store.
+then-existing dangling blobs in the object store at that historical run. This
+is a checkpoint fact, not a claim about the current object store.
 
 After explicit user authorization and exact documentation closeout acceptance,
 `main`, `stable`, and `bootstrap/codex` were atomically fast-forwarded to the
@@ -233,7 +238,7 @@ accepted V2.2 closeout history. The review branch remains available because the
 central repository prohibits branch deletion. No deployment or experiment
 reference was created.
 
-Current accepted state is `review_status: accepted`,
+At that historical V2.2 checkpoint, the recorded state was `review_status: accepted`,
 `plan_review_status: accepted`,
 `accepted_plan_candidate: 0f751bbdd972a9921f2d41485be7e0ce3325eba1`,
 `implementation_authorized: v2.2-only`, `implementation_present: true`,
@@ -245,8 +250,9 @@ Current accepted state is `review_status: accepted`,
 
 ## Historical V2.3 Cross-session Recovery planning (completed)
 
-This planning narrative is historical; the current accepted state is recorded
-after the review history below.
+This planning narrative is a historical checkpoint; the accepted V2.3 state is
+recorded in the historical acceptance records below, while the sole current
+repository state is recorded in the final V3.0 section.
 
 The user explicitly authorized V2.3 planning and V2.3-only implementation on
 2026-08-04. Desktop Codex created and pushed only the documentation branch
@@ -275,8 +281,8 @@ ChatGPT Web reviewed documentation candidate
 `9808357be2007ddb2144f739acc392fd7a5ce19e` with synchronized repository state
 and requested three P1 corrections: prove event omission ranks against the
 task-scoped event prefix, bind every cursor to its project/task and durable
-anchor, and give operation-task absence one finite failure code. The current
-linear documentation correction freezes a bounded 1,001-row event-prefix proof,
+anchor, and give operation-task absence one finite failure code. The subsequent
+linear documentation correction froze a bounded 1,001-row event-prefix proof,
 scope-bound/anchor-validated cursors, explicit cursor/task failures, and narrower
 provenance attribution. It changes no runtime, test, dependency, or migration.
 
@@ -286,15 +292,15 @@ were both specified for the same missing/misplaced event row. The new linear
 correction makes `event_horizon_mismatch` the sole code for event-row and event-
 omission-anchor failures inside the captured horizon; `omission_anchor_missing`
 and `omission_anchor_mismatch` remain only for Memory/Skill anchors after the
-event proof succeeds. Read steps, precedence, scenario mapping, and tests now
-use that single classification. No runtime, test, dependency, or migration
-changes are present.
+event proof succeeds. Read steps, precedence, scenario mapping, and tests at
+that checkpoint used that single classification. No runtime, test, dependency,
+or migration changes are present.
 
 Web then reviewed correction `c050aa4450d57e64d631c0b084796a39104ee639` and
 found one remaining P1: event content-digest drift was assigned
 `reference_digest_mismatch` after a successful event-horizon proof, but the
 global precedence list did not place that failure unambiguously and the tests
-did not freeze a compound corruption result. The current linear correction
+did not freeze a compound corruption result. The subsequent linear correction
 narrowly reserves the earlier structural/canonical-digest category for
 `manifest_corruption`, places event content-digest failure after the horizon
 and before Memory/Skill reference failures, and adds explicit event-drift and
@@ -309,11 +315,12 @@ diff, trusted-mode Linux `232/232`, compile validation, migration identities,
 and fsck integrity. The substantive plan and documentation-only closeout are
 accepted; the accepted implementation is retained on
 `task/v2-cross-session-recovery`, and its documentation closeout remains the
-original checkpoint `aa78b7104adc117a4e2852aab3509093daa0c07f`; the current
-three permanent refs carry the later synchronization
+original checkpoint `aa78b7104adc117a4e2852aab3509093daa0c07f`; the three
+permanent refs then carried the later synchronization
 `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`.
 
-Current V2.3 state is `plan_review_status: accepted`,
+At that historical V2.3 acceptance checkpoint, the recorded state was
+`plan_review_status: accepted`,
 `accepted_plan_candidate: 650c4906fad66efd2bfd9dab457f475a684e31d9`,
 `plan_closeout_sha: 23653056b053c76496fbff68824c13fdb0d48300`,
 `implementation_authorized: v2.3-only`,
@@ -327,7 +334,7 @@ Current V2.3 state is `plan_review_status: accepted`,
 `merge_status: merged`,
 `experiment_eligible: false`, and `deployed: false`.
 
-## Accepted V2.3 implementation
+## Historical V2.3 implementation (accepted checkpoint)
 
 The implementation branch was created from the exact accepted closeout
 `23653056b053c76496fbff68824c13fdb0d48300`. The first candidate
@@ -335,34 +342,34 @@ The implementation branch was created from the exact accepted closeout
 P0 findings and six P1 plus one P2 coverage finding. Its linear fix
 `43e42e459934b5eb31194a17c41695b4ed687065` received four additional P1
 boundary findings. The final linear fix candidate descends from that SHA and
-remains additive schema-4 recovery only:
+was additive schema-4 recovery only:
 exact task/event/memory/skill references, bounded omissions, durable cursors,
 integrity checks, and explicit manifest recovery. It adds atomic schema-4
 migration/readiness, exact recovery-object readiness, stronger insert guards,
 monotonic snapshot reuse, workspace/watermark parity, orphan detection, and a
 23-case focused recovery matrix. ChatGPT Web accepted the final candidate
-`b4166d30e9190f98c9210266c007f0f0e37e045b` with no P0/P1/P2 findings. The
-documentation-only closeout was accepted at
+`b4166d30e9190f98c9210266c007f0f0e37e045b` with no P0/P1/P2 findings. At that
+historical checkpoint, the documentation-only closeout was accepted at
 `aa78b7104adc117a4e2852aab3509093daa0c07f`; `main`, `stable`, and
-`bootstrap/codex` now carry the later post-closeout state synchronization
+`bootstrap/codex` carried the later post-closeout state synchronization
 `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. No experiment, deployment,
 MCP/system, V3, or V4 change occurred.
 
 ## Historical V3 Code Intelligence planning (completed)
 
-This planning snapshot predates the accepted V3.0 implementation; the current
-state is recorded in the V3.0 sections below.
+This planning snapshot predates the accepted V3.0 implementation; the later
+accepted state is recorded in the final V3.0 section below.
 
 The original roadmap has no V2.4 slice. V3 was documentation-only at this
 historical checkpoint: bounded explicit code snapshots, deterministic Python AST
 symbols and syntactic relationships, exact-build forward/reverse impact
 analysis, and mechanical bounded code-context selection.
 
-The active plan is
+At that historical checkpoint, the plan was
 `docs/exec-plans/active/v3-capability-layer.md` on
 `task/v3-capability-plan`, created from exact post-closeout baseline
 `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The branch changes only planning
-and factual documentation. Its current state is:
+and factual documentation. Its recorded state at that checkpoint was:
 
 ```text
 change_origin: codex-bootstrap
@@ -509,7 +516,7 @@ omission representation nullable and deterministic, freezing null-first
 omission target/span ordering across indexes/cursors/anchors, and closing the
 finite code-context candidate tags plus persisted-versus-traversal relationship
 orientation. It also states graph-digest parity in terms of complete build
-identity, aligns the current schema-5/schema-6 storage summary, extends the
+identity, aligns the then-proposed schema-5/schema-6 storage summary, extends the
 verification matrix, and preserves chronological correction history.
 
 ```text
@@ -632,22 +639,24 @@ The V3.0 `capture_provenance` field is an NFC ASCII identifier and uses the
 128-byte identifier bound stated in the plan's contract prose; no broader raw
 capture value is persisted.
 
-The V3.0 candidate currently has `implementation_present: true`,
+At that historical checkpoint, the V3.0 candidate had
+`implementation_present: true`,
 `implementation_authorized: v3.0-only`,
 `implementation_review_status: pending-chatgpt-review`,
 `change_origin: codex-bootstrap`, `experiment_eligible: false`, and
 `deployed: false`. No permanent ref has been changed by the implementation
-branch and no V3.1/V4 work has started. The accepted planning document remains
+branch and no V3.1/V4 work had started. The accepted planning document served as
 the immutable scope specification; this section records the later user
-authorization and candidate state.
+authorization and candidate state at that checkpoint.
 
 The focused V3.0 suite contains 12 deterministic tests, including schema-4 to
 schema-5 rollback/retry and frozen autoindex-inventory coverage. The complete
 offline suite executed 267 tests: 266 passed and one existing Windows
 directory-link fixture skipped for account privilege. Compileall and
 `git diff --check` passed; `git fsck --full --no-reflogs` returned exit code 0
-with the four pre-existing dangling blobs. The candidate is ready for exact
-SHA Web implementation review; no permanent ref was changed.
+with the four pre-existing dangling blobs. At that checkpoint the candidate
+was ready for exact-SHA Web implementation review; no permanent ref was
+changed.
 
 ## V3.0 implementation correction (superseded before acceptance)
 
@@ -656,10 +665,11 @@ ChatGPT Web `changes_requested` with no P0 findings. The narrowly scoped
 capture-provenance plan amendment was then accepted at
 `36e50ec0aa6c045af1aece5c9e84948ae904ef83`, freezing the V3.0 identifier bound
 at exactly 128 bytes and superseding only the contradictory 512-byte table
-entry. `MAX_SOURCE_PROVENANCE_BYTES` remains 512.
+entry. At that historical checkpoint, `MAX_SOURCE_PROVENANCE_BYTES` was 512.
 
-The active correction is based on that accepted amendment and remains strictly
-V3.0-only. It adds exact SQLite storage-class checks/no-coercion loaders,
+The correction candidate at that historical checkpoint was based on that accepted
+amendment and was strictly V3.0-only. It added exact SQLite storage-class
+checks/no-coercion loaders,
 complete duplicate identity revalidation inside the write transaction, private
 test/cursor seams, raw-scope-first lookup precedence, finite input failure
 mapping, and adversarial boundary/rollback tests. The focused suite is 18/18;
@@ -702,7 +712,7 @@ next_action: create one scoped correction commit descending from the accepted am
 ## Historical V3.0 implementation accepted (pre-closeout checkpoint)
 
 The fields in this section record the state before the closeout review and
-permanent-ref fast-forward; the current accepted state is recorded below.
+permanent-ref fast-forward; the later accepted state is recorded below.
 
 At this historical pre-closeout checkpoint, ChatGPT Web had accepted the exact
 V3.0 correction candidate
@@ -809,5 +819,5 @@ dependency_impact: none
 migration_impact: additive 0005_code_snapshots.sql; 0001-0004 immutable
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
-next_action: preserve the accepted V3.0 state; await a separately authorized V3.1 plan and implementation
+next_action: preserve the accepted V3.0 state; V3.1 remains unauthorized and may begin only after separate user authorization under the accepted V3 plan, followed by separate implementation review
 ```

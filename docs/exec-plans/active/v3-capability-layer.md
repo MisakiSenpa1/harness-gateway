@@ -1163,5 +1163,5 @@ implementation_review_status: accepted
 implementation_scope: v3.0-only
 experiment_eligible: false
 deployed: false
-next_action: preserve V3.0; require a separately accepted V3.1 plan and explicit authorization before further work
+next_action: preserve V3.0; V3.1 remains unauthorized and may begin only after separate user authorization under this accepted V3 plan, followed by separate implementation review
 ```

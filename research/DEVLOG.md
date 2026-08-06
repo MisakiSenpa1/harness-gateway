@@ -1509,9 +1509,13 @@ next_action: submit the exact documentation-only closeout SHA for ChatGPT Web re
   deployment, or MCP/system state changed.
 - The focused V3.0 suite remains `18/18`; the complete deterministic suite is
   `273` tests with `272` passed and one existing Windows directory-link
-  privilege skip. Compileall, diff/allowlist, immutable-migration,
-  dependency/negative-capability, and fsck checks remain passed; fsck reports
-  only the four pre-existing dangling blobs.
+  privilege skip. Compileall, diff/allowlist, immutable-migration, and
+  dependency/negative-capability checks remain passed. The historical V3.0
+  implementation verification recorded four pre-existing dangling blobs. The
+  current state-sync candidate's local `git fsck --full --no-reflogs` also exits
+  0 with those four objects; Web's read-only review observed seven pre-existing
+  dangling blobs in its object store. Both are object-store metadata
+  observations, not runtime or candidate corruption.
 
 ```text
 change_origin: codex-bootstrap
@@ -1524,5 +1528,5 @@ permanent_ref_state_sha: 87592cad2c68288ff546972d4850a31542a9c583
 implementation_scope: v3.0-only
 experiment_eligible: false
 deployed: false
-next_action: preserve the accepted V3.0 state; await a separately authorized V3.1 plan and implementation
+next_action: preserve the accepted V3.0 state; V3.1 remains unauthorized and may begin only after separate user authorization under the accepted V3 plan, followed by separate implementation review
 ```
