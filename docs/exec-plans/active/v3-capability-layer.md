@@ -1196,9 +1196,10 @@ The user separately authorized `V3.1-only` after the accepted V3.0 closeout.
 Desktop Codex created `task/v3-code-graph` from exact permanent-ref base
 `b07a1e023c6f39167fb691a8adafbc73d4cbf48d` and pushed the single scoped
 implementation commit `7047fd5d583da528d393f0f8398d67b874454303`.
-ChatGPT Web accepted that exact commit under request
-`implementation-v3.1-linux-portable-7047fd5d583d-3`. The review returned no
-P0 or P1 findings, explicitly accepted the minimal twelfth
+ChatGPT Web consumed the final acceptance of that exact commit under request
+`implementation-v3.1-finalize-7047fd5d583d-4`, using the trusted Linux runtime
+evidence from `implementation-v3.1-linux-portable-7047fd5d583d-3`. The final
+review returned no P0 or P1 findings, explicitly accepted the minimal twelfth
 `trg_code_graph_omission_guard`, and retained one non-blocking P2 performance
 risk: the immutable per-row count guards are quadratic at large legal graph
 bounds, with the 200,000-edge ceiling still untimed.
@@ -1213,14 +1214,18 @@ documented exact-runtime skips under CPython 3.14.6. No source, test, migration,
 dependency, repository worktree/index, ref, deployment, experiment, or
 MCP/system state changed during Web review.
 
-This documentation-only child records the accepted implementation for closeout
-review. It does not move permanent refs, authorize V3.2/V3.3/V4, create an
-experiment, or deploy the runtime.
+The first documentation-only closeout candidate
+`33802063a1d992a92ba83d056cc047f329683374` received `changes_requested` under
+`closeout-v3.1-33802063a1d9-1` for request-provenance and fsck-attribution
+wording only. This linear documentation-only correction records the final
+consumed acceptance request and the distinct local/Web object-store counts. It
+does not move permanent refs, authorize V3.2/V3.3/V4, create an experiment, or
+deploy the runtime.
 
 ```text
 change_origin: codex-bootstrap
-closeout_scope: documentation-only
-required_base: 7047fd5d583da528d393f0f8398d67b874454303
+closeout_scope: documentation-only-correction
+required_base: 33802063a1d992a92ba83d056cc047f329683374
 branch: task/v3-code-graph
 plan_scope: v3-code-intelligence-only
 plan_review_status: accepted
@@ -1229,7 +1234,11 @@ implementation_authorized: v3.1-only
 implementation_present: true
 implementation_review_status: accepted
 accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303
-implementation_review_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+implementation_review_request: implementation-v3.1-finalize-7047fd5d583d-4
+implementation_runtime_verification_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+prior_closeout_candidate: 33802063a1d992a92ba83d056cc047f329683374
+prior_closeout_review_request: closeout-v3.1-33802063a1d9-1
+prior_closeout_review_status: changes-requested
 closeout_review_status: pending-chatgpt-review
 merge_status: unmerged
 permanent_ref_state_sha: b07a1e023c6f39167fb691a8adafbc73d4cbf48d
@@ -1237,6 +1246,6 @@ implementation_scope: v3.1-only
 experiment_eligible: false
 deployed: false
 known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s and the maximum bound is untested
-remaining_work: exact closeout Web review and a separately user-authorized permanent-ref operation
-next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
+remaining_work: exact corrected-closeout Web review and a separately user-authorized permanent-ref operation
+next_action: submit the exact documentation-only correction child of 33802063a1d992a92ba83d056cc047f329683374 for ChatGPT Web review; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
 ```

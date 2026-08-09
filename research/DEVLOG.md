@@ -1625,7 +1625,9 @@ next_action: create one scoped commit, push only task/v3-code-graph, and submit 
 
 - ChatGPT Web completed substantive read-only review of exact implementation
   `7047fd5d583da528d393f0f8398d67b874454303`, the only direct child of base
-  `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`, and accepted it under request
+  `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. ChatGPT Web consumed the final
+  acceptance under request `implementation-v3.1-finalize-7047fd5d583d-4`,
+  using the trusted Linux runtime evidence returned under
   `implementation-v3.1-linux-portable-7047fd5d583d-3`.
 - The review returned no P0 or P1 findings. It explicitly accepted
   `trg_code_graph_omission_guard` as the necessary minimal twelfth trigger:
@@ -1670,7 +1672,8 @@ implementation_authorized: v3.1-only
 implementation_present: true
 implementation_review_status: accepted
 accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303
-implementation_review_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+implementation_review_request: implementation-v3.1-finalize-7047fd5d583d-4
+implementation_runtime_verification_request: implementation-v3.1-linux-portable-7047fd5d583d-3
 closeout_review_status: pending-chatgpt-review
 review_status: pending-chatgpt-review
 merge_status: unmerged
@@ -1689,4 +1692,57 @@ known_untested_path: 200,000-edge maximum-capacity performance remains untimed
 known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s
 remaining_work: exact closeout Web review and a separately user-authorized permanent-ref operation
 next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
+```
+
+## 2026-08-09 V3.1 documentation closeout correction candidate
+
+- ChatGPT Web reviewed exact first closeout candidate
+  `33802063a1d992a92ba83d056cc047f329683374`, verified its direct parent
+  `7047fd5d583da528d393f0f8398d67b874454303`, exact six-file documentation
+  allowlist, unchanged runtime/source/tests/migrations/dependencies, schema-6
+  DDL semantics, and unchanged permanent/experiment refs.
+- Review request `closeout-v3.1-33802063a1d9-1` returned
+  `changes_requested` with no P0 finding. Its P1 requires the current accepted
+  implementation state to name final consumed review request
+  `implementation-v3.1-finalize-7047fd5d583d-4`; the earlier
+  `implementation-v3.1-linux-portable-7047fd5d583d-3` remains the trusted
+  Linux runtime-evidence request rather than the canonical state transition.
+- Its P2 requires explicit object-store attribution: local Desktop Codex fsck
+  observed four pre-existing dangling blobs, while Web/MCP read-only fsck
+  observed seven. Both checks exited successfully and neither observation
+  indicates candidate corruption.
+- This linear documentation-only child corrects only those state/provenance
+  records. It keeps the accepted implementation, runtime, migrations,
+  dependencies, permanent refs, experiment ref, deployment state, and all
+  V3.2/V3.3/V4 gates unchanged.
+
+```text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only-correction
+required_base: 33802063a1d992a92ba83d056cc047f329683374
+branch: task/v3-code-graph
+implementation_authorized: v3.1-only
+implementation_review_status: accepted
+accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303
+implementation_review_request: implementation-v3.1-finalize-7047fd5d583d-4
+implementation_runtime_verification_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+prior_closeout_candidate: 33802063a1d992a92ba83d056cc047f329683374
+prior_closeout_review_request: closeout-v3.1-33802063a1d9-1
+prior_closeout_review_status: changes-requested
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: b07a1e023c6f39167fb691a8adafbc73d4cbf48d
+implementation_scope: v3.1-only
+experiment_eligible: false
+deployed: false
+storage_impact: none; documentation-only correction over accepted schema 6
+security_impact: none
+dependency_impact: none
+migration_impact: none; 0001-0006 immutable
+production_impact: none
+fsck_local_result: exit 0; four pre-existing dangling blobs
+fsck_web_mcp_result: exit 0; seven pre-existing dangling blobs
+remaining_work: exact corrected-closeout Web review and a separately user-authorized permanent-ref operation
+next_action: create and submit one documentation-only correction child of 33802063a1d992a92ba83d056cc047f329683374; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
 ```

@@ -855,7 +855,10 @@ and `compileall` all passed. Fresh schema-6 initialize/reopen,
 `foreign_key_check`, `integrity_check`, migration rollback/retry, cursor and
 digest corruption, write rollback, `git diff --check`, immutable migration
 blob identity, dependency identity, negative-capability scans, and `git fsck`
-passed. Fsck reports only the four pre-existing dangling blobs.
+passed. Local Desktop Codex fsck observed four pre-existing dangling blobs;
+the Web/MCP read-only closeout review observed seven in its object store. Both
+runs exited successfully, and neither environment observation indicates
+candidate corruption.
 
 Final audit hardening also rejects impossible/keyword qualified names at the
 public contract and cursor boundaries, caps graph coordinates at SQLite
@@ -869,9 +872,13 @@ The permanent refs `main`, `stable`, and `bootstrap/codex` remain unchanged at
 behavior, model, Agent loop, delegation, MCP/system modification, dependency,
 deployment, experiment, or raw-source persistence is present. The candidate
 was accepted at exact commit `7047fd5d583da528d393f0f8398d67b874454303`
-under Web request `implementation-v3.1-linux-portable-7047fd5d583d-3`; it has
+under final consumed Web request
+`implementation-v3.1-finalize-7047fd5d583d-4`, using trusted Linux runtime
+evidence from `implementation-v3.1-linux-portable-7047fd5d583d-3`; it has
 not been merged, deployed, or made experiment-eligible. The documentation-only
-closeout is the next linear child and remains pending ChatGPT Web review.
+closeout `33802063a1d992a92ba83d056cc047f329683374` received
+`changes_requested`; its linear documentation-only correction remains pending
+ChatGPT Web review.
 The immutable child-count triggers deliberately fail closed against appending
 rows after a completed build, but their per-row `count(*)` guards are
 quadratic at large legal graph sizes. A local exact-runtime probe reached about
@@ -884,8 +891,8 @@ blocker and does not authorize an experiment or deployment.
 
 ```text
 change_origin: codex-bootstrap
-closeout_scope: documentation-only
-required_base: 7047fd5d583da528d393f0f8398d67b874454303
+closeout_scope: documentation-only-correction
+required_base: 33802063a1d992a92ba83d056cc047f329683374
 branch: task/v3-code-graph
 plan_scope: v3-code-intelligence-only
 plan_review_status: accepted
@@ -894,7 +901,11 @@ implementation_authorized: v3.1-only
 implementation_present: true
 implementation_review_status: accepted
 accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303
-implementation_review_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+implementation_review_request: implementation-v3.1-finalize-7047fd5d583d-4
+implementation_runtime_verification_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+prior_closeout_candidate: 33802063a1d992a92ba83d056cc047f329683374
+prior_closeout_review_request: closeout-v3.1-33802063a1d9-1
+prior_closeout_review_status: changes-requested
 closeout_review_status: pending-chatgpt-review
 review_status: pending-chatgpt-review
 merge_status: unmerged
@@ -911,7 +922,9 @@ production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture; positive parsing intentionally unavailable outside exact CPython 3.11.15
 known_review_gate: accepted; executable safety uses the separately accepted twelfth omission insert guard
 known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s and the maximum bound is untested
+fsck_local_result: exit 0; four pre-existing dangling blobs
+fsck_web_mcp_result: exit 0; seven pre-existing dangling blobs
 implementation_candidate_commit: 7047fd5d583da528d393f0f8398d67b874454303
-remaining_work: exact closeout Web review and a separately user-authorized permanent-ref operation
-next_action: create and submit one documentation-only closeout child of 7047fd5d583da528d393f0f8398d67b874454303; after exact closeout acceptance, require separate user authorization before any permanent-ref move, and require another independent authorization before V3.2
+remaining_work: exact corrected-closeout Web review and a separately user-authorized permanent-ref operation
+next_action: create and submit one documentation-only correction child of 33802063a1d992a92ba83d056cc047f329683374; after exact closeout acceptance, require separate user authorization before any permanent-ref move, and require another independent authorization before V3.2
 ```
