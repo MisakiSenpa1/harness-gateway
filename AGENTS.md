@@ -166,7 +166,7 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `implementation_scope: v2.3-only`,
   `experiment_eligible: false`, and `deployed: false`.
 
-## Accepted V3.0 Code Snapshots state
+## Accepted V3.0 and V3.1 Code Intelligence state
 
 - The accepted V3 plan is
   `docs/exec-plans/active/v3-capability-layer.md`, with substantive plan
@@ -182,16 +182,23 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `87592cad2c68288ff546972d4850a31542a9c583` with no P0, P1, or P2 findings.
   The permanent refs `main`, `stable`, and `bootstrap/codex` were atomically
   fast-forwarded to that exact closeout SHA; the experiment ref remains frozen.
-- Current state is `implementation_authorized: v3.0-only`,
+- The user separately authorized `V3.1-only`. ChatGPT Web accepted exact
+  implementation candidate
+  `7047fd5d583da528d393f0f8398d67b874454303` on
+  `task/v3-code-graph`, descending directly from permanent-ref state
+  `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`.
+- The accepted V3.1 implementation adds only exact CPython 3.11.15 AST graph
+  facts, immutable schema-6 storage, and bounded exact reads. Web explicitly
+  accepted the minimal twelfth `trg_code_graph_omission_guard`; trusted Linux
+  passed focused `31/31`, full `304/304` with zero skips, and `compileall`.
+- Current V3.1 state is `implementation_authorized: v3.1-only`,
   `implementation_present: true`, `implementation_review_status: accepted`,
-  `closeout_review_status: accepted`, `merge_status: merged`,
-  `closeout_sha: 87592cad2c68288ff546972d4850a31542a9c583`,
-  `permanent_ref_state_sha: 87592cad2c68288ff546972d4850a31542a9c583`,
+  `accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303`,
+  `closeout_review_status: pending-chatgpt-review`, `merge_status: unmerged`,
+  `permanent_ref_state_sha: b07a1e023c6f39167fb691a8adafbc73d4cbf48d`,
   `experiment_eligible: false`, and `deployed: false`.
-- V3.0 is limited to bounded explicit source snapshots and immutable
-  file/build facts. V3.1 AST/symbol/edge parsing, V3.2 impact, V3.3 context
-  compression, V4 delegation, models, MCP/system changes, deployment, and
-  experiments remain out of scope and unauthorized.
+- V3.2 impact, V3.3 context compression, V4 delegation, models, MCP/system
+  changes, deployment, and experiments remain out of scope and unauthorized.
 
 ## Non-negotiable boundaries
 

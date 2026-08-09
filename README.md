@@ -205,7 +205,7 @@ Accepted state is `implementation_review_status: accepted`,
 The implementation-specific boundary and verification record are documented in
 `docs/architecture/V2_RECOVERY.md`.
 
-## Accepted V3.0 Code Snapshots
+## Accepted V3.0 Code Snapshots and V3.1 Code Graph
 
 The V3 code-intelligence plan is accepted at
 `81f50823c29e98c388e52d007897f5f09dc17b55`; its narrowly scoped
@@ -222,10 +222,21 @@ suite is 18/18; the full deterministic suite is 273 tests with 272 passed and
 one existing Windows directory-link privilege skip. ChatGPT Web accepted the
 documentation-only closeout at
 `87592cad2c68288ff546972d4850a31542a9c583`, and `main`, `stable`, and
-`bootstrap/codex` now point to that exact closeout state.
-V3.1 AST/symbol/edge parsing, V3.2 impact, V3.3 context compression, V4
-delegation, models, MCP/system changes, deployment, and experiments remain
-outside this slice.
+`bootstrap/codex` carried that closeout before the later documentation state
+sync; the current permanent-ref state is recorded below.
+
+The user separately authorized `V3.1-only`, and ChatGPT Web accepted exact
+implementation `7047fd5d583da528d393f0f8398d67b874454303` on
+`task/v3-code-graph`. V3.1 adds deterministic exact-runtime AST symbols,
+closed syntactic edges, finite omissions, immutable schema-6 graph facts, and
+bounded exact reads without live workspace scans or raw-source persistence.
+Web accepted the minimal twelfth omission guard and verified trusted Linux on
+CPython 3.11.15: focused `31/31`, full `304/304` with zero skips, and
+`compileall` passed. Its documentation-only closeout remains pending; permanent
+refs remain at `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`.
+
+V3.2 impact, V3.3 context compression, V4 delegation, models, MCP/system
+changes, deployment, and experiments remain outside the accepted slices.
 
 ## Planned module boundary
 

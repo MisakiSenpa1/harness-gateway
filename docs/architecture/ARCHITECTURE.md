@@ -38,8 +38,12 @@ was accepted; the permanent refs now carry the post-closeout state
 synchronization through `9e55d3ba9503e4e2531c0e3514191632dcb5fc62` (historical).
 The accepted V3.0 snapshot implementation is
 `fe72aee0823d773f2af3110e9f8b816187f97e9d`; its documentation closeout is
-`87592cad2c68288ff546972d4850a31542a9c583`, now carried by all three
-permanent refs. These slices add no MCP transport or Agent behavior.
+`87592cad2c68288ff546972d4850a31542a9c583`. The later V3.0 documentation
+state synchronization is carried by the current permanent-ref state
+`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. The separately accepted V3.1
+implementation candidate is `7047fd5d583da528d393f0f8398d67b874454303` on
+`task/v3-code-graph`; its documentation closeout remains pending. These slices
+add no MCP transport or Agent behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -98,15 +102,21 @@ dedicated plan acceptance. The V2.3 documentation closeout is accepted at
 `aa78b7104adc117a4e2852aab3509093daa0c07f`; ChatGPT Web accepted the exact
 implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear
 review fixes, and its historical post-closeout state sync is
-`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The later V3.0 closeout advanced
-all three permanent refs to `87592cad2c68288ff546972d4850a31542a9c583`.
-The accepted runtime remains undeployed without an experiment reference.
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The later V3.0 closeout was
+accepted at `87592cad2c68288ff546972d4850a31542a9c583`; its subsequent
+documentation state synchronization advanced all three permanent refs to
+`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. The accepted V3.1 candidate is
+reviewed on its retained task branch, not yet merged, deployed, or experiment-
+eligible. The accepted runtime remains undeployed without an experiment
+reference.
 
 The V2 slices themselves do not add an MCP transport, Coding Tools MCP client,
 Tool Broker, code index, symbol graph, embeddings, vector search, automatic
 context compression, delegation, additional model call, Agent loop, or
 production deployment. V3.0 adds only bounded schema-5 code snapshots and
-immutable file/build facts; V3.1+ and V4 remain separately gated.
+immutable file/build facts; the accepted V3.1 candidate adds only bounded
+schema-6 AST graph facts and exact reads. V3.2, V3.3, and V4 remain separately
+gated.
 
 ## Narrow waist
 
@@ -147,10 +157,11 @@ bounded snapshot/build/file contracts, immutable file and build facts, exact
 bounded pagination, and task-linked `code.snapshot_built` audit linkage. The
 schema-5 `0005_code_snapshots.sql` migration owns those rows and fail-closed
 identity/integrity checks; source bytes are validated before persistence and are
-never stored. No AST, symbol, edge, impact, or context-compression contract is
-part of V3.0. V3.1 remains unauthorized and may begin only after separate user
-authorization under the accepted V3 plan, followed by separate implementation
-review.
+never stored. The separately authorized and accepted V3.1 slice additively
+defines deterministic exact-runtime AST symbol/edge/omission contracts, graph
+build and bounded cursor/read contracts, and finite failure precedence over the
+schema-6 graph facts. V3.2 impact and V3.3 context-compression contracts remain
+separately gated.
 
 Future target contracts may still include:
 
@@ -307,9 +318,11 @@ the accepted database schema is version `4`.
 Accepted V3.0 adds only `0005_code_snapshots.sql`, advancing the database schema
 to version `5`. It stores explicit bounded snapshot manifests, immutable file
 facts, immutable build facts, and task-linked audit linkage with deterministic
-digests and exact pagination keys. Existing migrations `0001_core.sql` through
-`0004_recovery.sql` remain byte-identical. V3.0 has no AST/symbol/edge/impact or
-context-compression storage; those later slices remain separately gated.
+digests and exact pagination keys. The accepted V3.1 implementation adds only
+`0006_code_graph.sql`, advancing schema `5` to `6` with four immutable graph
+tables, eleven indexes, and twelve triggers. Existing migrations `0001_core.sql`
+through `0005_code_snapshots.sql` remain byte-identical. V3.2 impact and V3.3
+context-compression storage remain separately gated.
 
 The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
@@ -367,7 +380,7 @@ and has no experiment reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 
-### V3.0 (accepted implementation and documentation closeout)
+### V3.0 accepted; V3.1 implementation accepted with closeout pending
 
 The V3 code-intelligence plan is accepted at
 `81f50823c29e98c388e52d007897f5f09dc17b55`, with the V3.0
@@ -380,12 +393,25 @@ file/build facts, task-linked audit linkage, schema-5 storage, exact bounded
 pagination, and fail-closed integrity/idempotence checks. ChatGPT Web accepted
 its documentation-only closeout at
 `87592cad2c68288ff546972d4850a31542a9c583`; `main`, `stable`, and
-`bootstrap/codex` now point to that exact state. The runtime remains undeployed
-and no experiment reference was created.
+`bootstrap/codex` carried that closeout before the later documentation state
+synchronization. The runtime remains undeployed and no experiment reference
+was created.
 
-V3.1 AST/symbol/edge parsing, V3.2 impact analysis, V3.3 context compression,
-V4 delegation, model calls, MCP/system changes, deployment, and experiments
-remain unauthorized.
+The user separately authorized `V3.1-only`. ChatGPT Web accepted exact
+implementation `7047fd5d583da528d393f0f8398d67b874454303` on
+`task/v3-code-graph`, based on permanent-ref state
+`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. The narrow waist now includes the
+V3.1 symbol, edge, omission, graph-build, cursor, failure, and bounded read
+contracts required by the accepted plan. Schema 6 adds four immutable graph
+tables, eleven indexes, and twelve triggers; the separately accepted omission
+guard is the minimal SQLite table-specific split of the planned child guard.
+Source remains caller-supplied and ephemeral, and no raw source is persisted.
+
+Trusted Linux CPython 3.11.15 passed focused `31/31`, full `304/304` with zero
+skips, and `compileall`. The documentation-only V3.1 closeout is pending;
+permanent refs remain unchanged. V3.2 impact analysis, V3.3 context
+compression, V4 delegation, model calls, MCP/system changes, deployment, and
+experiments remain unauthorized.
 
 ### V4 (planned)
 

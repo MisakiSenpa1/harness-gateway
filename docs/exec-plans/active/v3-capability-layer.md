@@ -1,50 +1,55 @@
 # Codex Plan: V3 Code Intelligence and Bounded Context
 
-Status: V3.0 implementation and documentation closeout accepted
+Status: V3.0 closeout accepted; V3.1 implementation accepted and
+documentation-only closeout candidate
 
 Change origin: `codex-bootstrap`
 
 Required planning base: `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`
 
-Required implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
+Required V3.0 implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
+
+Required V3.1 implementation base: `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`
 
 Planning branch: `task/v3-capability-plan`
 
 Plan scope: `v3-code-intelligence-only`
 
-Implementation authorization: `v3.0-only` (user-authorized after plan
-acceptance); V3.1/V3.2/V3.3 remain unauthorized
+Implementation authorization: `v3.1-only` (separately user-authorized after
+the accepted V3.0 closeout); V3.2/V3.3 remain unauthorized
 
 Plan review status: `accepted`
 
 Accepted plan candidate: `81f50823c29e98c388e52d007897f5f09dc17b55`
 
-Closeout review status: `accepted`
+V3.1 closeout review status: `pending-chatgpt-review`
 
-Closeout SHA: `87592cad2c68288ff546972d4850a31542a9c583`
+Accepted V3.0 closeout SHA: `87592cad2c68288ff546972d4850a31542a9c583`
 
 Implementation present: `true`
 
 Accepted V3.0 implementation: `fe72aee0823d773f2af3110e9f8b816187f97e9d`
 
+Accepted V3.1 implementation: `7047fd5d583da528d393f0f8398d67b874454303`
+
 Implementation review status: `accepted`
 
-Implementation branch: `task/v3-code-snapshot`
+Implementation branch: `task/v3-code-graph`
 
-Implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
+Implementation base: `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`
 
-Closeout predecessor chain: `1ca0118c9f7817dd51aee331525bf55fb712fbd6` →
+V3.0 closeout predecessor chain: `1ca0118c9f7817dd51aee331525bf55fb712fbd6` →
 `0ce33640bd85fdd9927ad461c30b5648c6d0a732` →
 `13e4a729b55393cf5b3d14155c56ad962acd5db9` →
 `f595b3c6d017f659b816638cbf87b25ba4cde3b2` → accepted closeout
 `87592cad2c68288ff546972d4850a31542a9c583`
 
-Merge status: `merged`
+Merge status: `unmerged`
 
-Permanent-ref state: `main`, `stable`, and `bootstrap/codex` point to
-`87592cad2c68288ff546972d4850a31542a9c583`
+Permanent-ref state: `main`, `stable`, and `bootstrap/codex` remain at
+`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`
 
-Implementation scope: `v3.0-only`
+Implementation scope: `v3.1-only`
 
 Experiment eligible: `false`
 
@@ -56,10 +61,11 @@ The accepted V2 capability layer ends at exact-reference cross-session recovery.
 The original architecture roadmap names V3 as the next phase: code index,
 symbols and relationships, impact analysis, and bounded context compression.
 This document freezes that phase as four independently reviewable slices. The
-accepted V3.0 implementation is carried on the dedicated task branch and is
-recorded in the closeout state below; this plan itself does not authorize or
-implement V3.1, V3.2, V3.3, deployment, or experiments. Permanent-ref movement
-is a separate, atomic closeout operation and is recorded after acceptance.
+accepted V3.0 closeout is present on the permanent refs, and the separately
+authorized V3.1 implementation is accepted on its dedicated task branch and
+recorded in the closeout state below. This plan does not authorize or implement
+V3.2, V3.3, deployment, or experiments. Permanent-ref movement is a separate,
+atomic closeout operation and is recorded only after exact closeout acceptance.
 
 V3 remains a deterministic capability layer. ChatGPT Web / Mobile remains the
 only primary reasoning and decision agent; Coding Tools MCP remains the sole
@@ -73,14 +79,20 @@ coding execution backend; delegation remains disabled until V4.
   `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`; the planning branch was created
   from exact `origin/bootstrap/codex` at that SHA.
 - During documentation-only planning, only `task/v3-capability-plan` was
-  pushed. The current V3.0 implementation/closeout branch is
+  pushed. The accepted V3.0 implementation/closeout branch is
   `task/v3-code-snapshot`, based on accepted amendment
-  `36e50ec0aa6c045af1aece5c9e84948ae904ef83`.
+  `36e50ec0aa6c045af1aece5c9e84948ae904ef83`. The current V3.1
+  implementation/closeout branch is `task/v3-code-graph`, based on exact
+  permanent-ref state `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`.
 - The documentation-only closeout `87592cad2c68288ff546972d4850a31542a9c583`
   was accepted and the three permanent refs were atomically fast-forwarded to
   it. The review/task branches remain retained under repository policy;
   experiment refs, worktree topology, production state, MCP/system settings,
   and V2 runtime files remain unchanged.
+- ChatGPT Web accepted exact V3.1 implementation
+  `7047fd5d583da528d393f0f8398d67b874454303`; the documentation-only closeout
+  remains pending, so the permanent refs have not moved from
+  `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`.
 
 ## Frozen boundaries
 
@@ -714,17 +726,25 @@ The exact triggers are `trg_code_graph_builds_no_update`,
 `trg_code_graph_symbols_no_delete`, `trg_code_graph_edges_no_update`,
 `trg_code_graph_edges_no_delete`, `trg_code_graph_omissions_no_update`,
 `trg_code_graph_omissions_no_delete`, `trg_code_graph_builds_task_guard`,
-`trg_code_graph_endpoint_guard`, and `trg_code_graph_child_guard`.
+`trg_code_graph_endpoint_guard`, `trg_code_graph_child_guard`, and
+`trg_code_graph_omission_guard`. The accepted V3.1 implementation uses twelve
+triggers because SQLite binds each trigger to one target table: the planned
+child-guard responsibility is split minimally between symbol inserts and
+omission inserts without changing the accepted behavior or capability scope.
 `trg_code_graph_builds_task_guard` requires the exact nonterminal task,
 snapshot task, parser profile/runtime, schema-1 payload bytes, parent-event
 rule, actor/trace/payload digest parity, and task-linked `code.graph_built`
 event before a build row is inserted; it invokes `harness_sha256_utf8` over the
 persisted payload text and compares it byte-for-byte with the event row.
 `trg_code_graph_endpoint_guard` validates every
-file/symbol endpoint against the same graph and its exact source file;
-`trg_code_graph_child_guard` validates parent symbols, spans, counts, and
-omission/file reachability. Initialization verifies every DDL/index/trigger
-definition and every aggregate digest before the schema is reported ready.
+file/symbol endpoint against the same graph and its exact source file. Symbol
+and omission spans are validated by their table-level `CHECK` constraints;
+`trg_code_graph_child_guard` validates symbol graph/file reachability, total and
+per-file counts, and module/parent/qualified-name relationships;
+`trg_code_graph_omission_guard` validates omission graph/file reachability,
+total counts, and per-file ordinals. Initialization verifies
+every DDL/index/trigger definition and every aggregate digest before the schema
+is reported ready.
 
 AST extraction is deterministic: parse occurs before `BEGIN IMMEDIATE`; the
 bounded transaction revalidates the task and exact V3.0 build, appends one
@@ -1164,4 +1184,59 @@ implementation_scope: v3.0-only
 experiment_eligible: false
 deployed: false
 next_action: preserve V3.0; V3.1 remains unauthorized and may begin only after separate user authorization under this accepted V3 plan, followed by separate implementation review
+```
+
+The V3.0 block above records the historical authorization gate that preceded
+the user's later V3.1-only authorization. The current state is authoritative in
+the V3.1 block below.
+
+## V3.1 accepted implementation; documentation closeout pending
+
+The user separately authorized `V3.1-only` after the accepted V3.0 closeout.
+Desktop Codex created `task/v3-code-graph` from exact permanent-ref base
+`b07a1e023c6f39167fb691a8adafbc73d4cbf48d` and pushed the single scoped
+implementation commit `7047fd5d583da528d393f0f8398d67b874454303`.
+ChatGPT Web accepted that exact commit under request
+`implementation-v3.1-linux-portable-7047fd5d583d-3`. The review returned no
+P0 or P1 findings, explicitly accepted the minimal twelfth
+`trg_code_graph_omission_guard`, and retained one non-blocking P2 performance
+risk: the immutable per-row count guards are quadratic at large legal graph
+bounds, with the 200,000-edge ceiling still untimed.
+
+Authoritative trusted Linux verification used a pinned, size- and SHA-verified
+Astral CPython 3.11.15 runtime in scratch outside the repository. The focused
+suite ran `31` tests with zero skips and passed; the complete deterministic
+suite ran `304` tests with zero skips and passed; `compileall` passed. Local
+Windows verification remains focused `31/31` and complete `304` tests with the
+one existing directory-link privilege skip on exact CPython 3.11.15, plus the
+documented exact-runtime skips under CPython 3.14.6. No source, test, migration,
+dependency, repository worktree/index, ref, deployment, experiment, or
+MCP/system state changed during Web review.
+
+This documentation-only child records the accepted implementation for closeout
+review. It does not move permanent refs, authorize V3.2/V3.3/V4, create an
+experiment, or deploy the runtime.
+
+```text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only
+required_base: 7047fd5d583da528d393f0f8398d67b874454303
+branch: task/v3-code-graph
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.1-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303
+implementation_review_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+closeout_review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: b07a1e023c6f39167fb691a8adafbc73d4cbf48d
+implementation_scope: v3.1-only
+experiment_eligible: false
+deployed: false
+known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s and the maximum bound is untested
+remaining_work: exact closeout Web review and a separately user-authorized permanent-ref operation
+next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
 ```

@@ -3,7 +3,8 @@
 Last updated: 2026-08-09
 
 State-source rule: all versioned sections before the final **Current V3.1
-implementation candidate pending review** section are historical checkpoints.
+implementation accepted; documentation closeout pending** section are
+historical checkpoints.
 Only that final section is authoritative for the repository's present state.
 
 ## Mission
@@ -822,32 +823,35 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 next_action: preserve the accepted V3.0 state; V3.1 remains unauthorized and may begin only after separate user authorization under the accepted V3 plan, followed by separate implementation review
 ```
 
-## Current V3.1 implementation candidate pending review
+## Current V3.1 implementation accepted; documentation closeout pending
 
 The user separately continued the accepted V3 plan into the `V3.1-only`
 implementation slice after the accepted V3.0 closeout. Desktop Codex created
 `task/v3-code-graph` from exact `origin/bootstrap/codex` state-sync base
-`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. The working candidate adds only
+`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. The accepted implementation adds only
 the frozen CPython 3.11.15 deterministic code graph: exact AST symbols,
 closed syntactic relationships, explicit omissions, immutable graph builds,
 bounded exact reads, task-linked audit facts, and additive schema 6 migration
 `0006_code_graph.sql`.
 
 Schema 6 adds four graph tables, eleven indexes, and twelve triggers. The
-accepted plan text enumerates eleven trigger names, but one SQLite trigger
+accepted plan text originally enumerated eleven trigger names, but one SQLite trigger
 cannot guard inserts into both `code_graph_symbols` and
-`code_graph_omissions`. The candidate therefore keeps
+`code_graph_omissions`. The accepted implementation therefore keeps
 `trg_code_graph_child_guard` on symbols and adds the minimal separate
-`trg_code_graph_omission_guard`. This necessary executable inventory
-correction is explicitly pending ChatGPT Web acceptance; it does not expand
-runtime scope beyond V3.1.
+`trg_code_graph_omission_guard`. ChatGPT Web explicitly accepted this necessary
+minimal table-specific split; it does not expand runtime scope beyond V3.1.
 
-Final local verification before commit is: exact CPython 3.11.15 focused graph
-suite `31/31`; exact complete deterministic suite `304` tests with one existing
-Windows directory-link privilege skip; CPython 3.14.6 focused suite `31` tests
+Local verification of the accepted implementation recorded exact CPython
+3.11.15 focused graph suite `31/31`; the exact complete deterministic suite ran
+`304` tests with one existing Windows directory-link privilege skip; CPython
+3.14.6 focused suite `31` tests
 with `22` exact-runtime positive-path skips; CPython 3.14.6 complete suite
 `304` tests with `23` skips including the existing directory-link fixture.
-Both runtimes passed `compileall`. Fresh schema-6 initialize/reopen,
+Both runtimes passed `compileall`. Authoritative trusted Linux review then used
+a pinned, size- and SHA-verified Astral CPython 3.11.15 runtime in scratch
+outside the repository: focused `31/31`, complete `304/304` with zero skips,
+and `compileall` all passed. Fresh schema-6 initialize/reopen,
 `foreign_key_check`, `integrity_check`, migration rollback/retry, cursor and
 digest corruption, write rollback, `git diff --check`, immutable migration
 blob identity, dependency identity, negative-capability scans, and `git fsck`
@@ -864,26 +868,37 @@ The permanent refs `main`, `stable`, and `bootstrap/codex` remain unchanged at
 `76ce55a65522a8adf75304de76404394ae784bca`. No V3.2/V3.3/V4 contract or
 behavior, model, Agent loop, delegation, MCP/system modification, dependency,
 deployment, experiment, or raw-source persistence is present. The candidate
-has not yet been accepted, merged, deployed, or made experiment-eligible.
+was accepted at exact commit `7047fd5d583da528d393f0f8398d67b874454303`
+under Web request `implementation-v3.1-linux-portable-7047fd5d583d-3`; it has
+not been merged, deployed, or made experiment-eligible. The documentation-only
+closeout is the next linear child and remains pending ChatGPT Web review.
 The immutable child-count triggers deliberately fail closed against appending
 rows after a completed build, but their per-row `count(*)` guards are
 quadratic at large legal graph sizes. A local exact-runtime probe reached about
 25.5 seconds at 10,000 symbols / 20,000 edges; the 200,000-edge ceiling has not
-been timed. This upper-bound performance path is a disclosed review risk, not
-a claim of fast maximum-capacity insertion.
+been timed. This upper-bound performance path is an accepted non-blocking P2
+risk, not a claim of fast maximum-capacity insertion. A separately scoped
+performance/bound plan should revisit the guard cost and scale verification
+before any maximum-capacity operational claim; this is not a V3.1 closeout
+blocker and does not authorize an experiment or deployment.
 
 ```text
 change_origin: codex-bootstrap
-required_base: b07a1e023c6f39167fb691a8adafbc73d4cbf48d
+closeout_scope: documentation-only
+required_base: 7047fd5d583da528d393f0f8398d67b874454303
 branch: task/v3-code-graph
 plan_scope: v3-code-intelligence-only
 plan_review_status: accepted
 accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
 implementation_authorized: v3.1-only
 implementation_present: true
-implementation_review_status: pending-chatgpt-review
+implementation_review_status: accepted
+accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303
+implementation_review_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+closeout_review_status: pending-chatgpt-review
 review_status: pending-chatgpt-review
 merge_status: unmerged
+permanent_ref_state_sha: b07a1e023c6f39167fb691a8adafbc73d4cbf48d
 implementation_scope: v3.1-only
 experiment_eligible: false
 deployed: false
@@ -894,8 +909,9 @@ dependency_impact: none
 migration_impact: additive 0006_code_graph.sql; 0001-0005 immutable
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture; positive parsing intentionally unavailable outside exact CPython 3.11.15
-known_review_gate: accepted plan lists eleven triggers; executable safety requires separate twelfth omission insert guard
+known_review_gate: accepted; executable safety uses the separately accepted twelfth omission insert guard
 known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s and the maximum bound is untested
-candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
-next_action: commit and push only task/v3-code-graph, then submit the exact full SHA for ChatGPT Web implementation review; do not move permanent refs or begin V3.2
+implementation_candidate_commit: 7047fd5d583da528d393f0f8398d67b874454303
+remaining_work: exact closeout Web review and a separately user-authorized permanent-ref operation
+next_action: create and submit one documentation-only closeout child of 7047fd5d583da528d393f0f8398d67b874454303; after exact closeout acceptance, require separate user authorization before any permanent-ref move, and require another independent authorization before V3.2
 ```

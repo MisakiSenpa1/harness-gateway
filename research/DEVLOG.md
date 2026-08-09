@@ -1531,7 +1531,7 @@ deployed: false
 next_action: preserve the accepted V3.0 state; V3.1 remains unauthorized and may begin only after separate user authorization under the accepted V3 plan, followed by separate implementation review
 ```
 
-## 2026-08-09 V3.1 deterministic code graph implementation candidate
+## 2026-08-09 V3.1 deterministic code graph implementation candidate (historical pre-review state)
 
 - Continued only the separately authorized V3.1 slice from exact
   `origin/bootstrap/codex` base
@@ -1619,4 +1619,74 @@ known_review_gate: accepted plan lists eleven triggers; executable safety requir
 known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s and the maximum bound is untested
 candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
 next_action: create one scoped commit, push only task/v3-code-graph, and submit its exact SHA to ChatGPT Web; do not close out, move permanent refs, or start V3.2 before acceptance
+```
+
+## 2026-08-09 V3.1 implementation accepted; documentation closeout candidate
+
+- ChatGPT Web completed substantive read-only review of exact implementation
+  `7047fd5d583da528d393f0f8398d67b874454303`, the only direct child of base
+  `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`, and accepted it under request
+  `implementation-v3.1-linux-portable-7047fd5d583d-3`.
+- The review returned no P0 or P1 findings. It explicitly accepted
+  `trg_code_graph_omission_guard` as the necessary minimal twelfth trigger:
+  SQLite binds each trigger to one target table, so symbol and omission insert
+  reachability/count checks cannot share one physical trigger.
+- The accepted review retains one non-blocking P2 performance finding. The
+  immutable symbol/edge/omission count guards use growing per-row `count(*)`
+  checks and are quadratic at large legal bounds. The disclosed
+  10,000-symbol / 20,000-edge probe is about 25.5 seconds; the 200,000-edge
+  ceiling remains untimed and no experiment/deployment performance claim is
+  authorized.
+- The Coding Tools MCP trusted Linux environment initially lacked CPython
+  3.11.15. Review therefore provisioned a pinned
+  `astral-sh/python-build-standalone` runtime only in scratch outside the
+  repository, verified x86_64 architecture, exact 49,071,794-byte size,
+  SHA-256 `b9fff092374acebc451bb881156afe6a58991213d25386358742fee296128909`,
+  ordinary non-setuid/non-setgid mode, and exact CPython 3.11.15 identity.
+- The exact candidate Git object was archived to separate scratch. Trusted
+  Linux focused verification ran 31 tests in 5.393 seconds with zero skips and
+  passed; the complete suite ran 304 tests in 67.058 seconds with zero skips
+  and passed; `compileall` passed. Review also confirmed schema-6 inventory,
+  row/aggregate/graph digest recomputation, readiness/reopen checks, cursor
+  ordering and anchors, failure precedence, no live workspace scan, no raw
+  source persistence, and no V3.2+ runtime scope.
+- Web review made no repository, worktree, index, ref, source, migration,
+  dependency, deployment, experiment, or MCP/system change. Permanent refs
+  remain at `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`, the task ref remains at
+  the accepted implementation, and `experiment/v1` remains frozen.
+- This linear documentation-only child records the accepted implementation and
+  prepares exact closeout review. It does not move a permanent ref or authorize
+  V3.2, V3.3, V4, deployment, or experiments.
+
+```text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only
+required_base: 7047fd5d583da528d393f0f8398d67b874454303
+branch: task/v3-code-graph
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.1-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: 7047fd5d583da528d393f0f8398d67b874454303
+implementation_review_request: implementation-v3.1-linux-portable-7047fd5d583d-3
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: b07a1e023c6f39167fb691a8adafbc73d4cbf48d
+implementation_scope: v3.1-only
+experiment_eligible: false
+deployed: false
+runtime_impact: exact CPython 3.11.15 AST graph facts and bounded exact reads
+storage_impact: additive schema 6 with four immutable tables, eleven indexes, and twelve triggers
+security_impact: ephemeral source, parser-before-write, finite source-free failures, foreign-scope precedence, fail-closed persistence and reopen checks
+dependency_impact: none
+migration_impact: additive 0006_code_graph.sql; 0001-0005 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; trusted Linux exact-runtime review passed with zero skips
+known_untested_path: 200,000-edge maximum-capacity performance remains untimed
+known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s
+remaining_work: exact closeout Web review and a separately user-authorized permanent-ref operation
+next_action: submit the exact documentation-only closeout SHA for ChatGPT Web review; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
 ```
