@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 
@@ -34,10 +35,15 @@ from harness_gateway.core.contracts import (
     ImpactCandidate,
     ImpactCandidateKind,
     ImpactDirection,
+    ImpactEdgeVisit,
+    ImpactOmission,
     ImpactOmissionReason,
+    ImpactResult,
     NodeRef,
+    ValidationError,
     code_file_id,
     code_source_snapshot_sha256,
+    impact_omission_sha256,
     impact_result_sha256,
 )
 from harness_gateway.core.tasks import TaskStore
@@ -51,6 +57,70 @@ EXACT_RUNTIME = (
 
 
 class CodeImpactContractTests(unittest.TestCase):
+    @staticmethod
+    def _omission(reason: str, candidate: ImpactCandidate, count: int = 1) -> ImpactOmission:
+        return ImpactOmission(
+            reason,
+            candidate,
+            count,
+            impact_omission_sha256(
+                reason=reason,
+                first_candidate=candidate,
+                omitted_count=count,
+            ),
+        )
+
+    @staticmethod
+    def _result(
+        *,
+        roots: tuple[NodeRef, ...],
+        visited_nodes: tuple[ImpactCandidate, ...] = (),
+        traversed_edges: tuple[ImpactEdgeVisit, ...] = (),
+        omissions: tuple[ImpactOmission, ...] = (),
+        max_depth: int = 4,
+        max_nodes: int = 16,
+        max_edges: int = 16,
+    ) -> ImpactResult:
+        operation_task_id = str(uuid4())
+        graph_build_id = str(uuid4())
+        graph_sha256 = "f" * 64
+        candidate_count = (
+            len(visited_nodes)
+            + len(traversed_edges)
+            + sum(item.omitted_count for item in omissions)
+        )
+        result_sha256 = impact_result_sha256(
+            operation_task_id=operation_task_id,
+            graph_build_id=graph_build_id,
+            graph_sha256=graph_sha256,
+            roots=roots,
+            direction="forward",
+            edge_kinds=("contains",),
+            max_depth=max_depth,
+            max_nodes=max_nodes,
+            max_edges=max_edges,
+            visited_nodes=visited_nodes,
+            traversed_edges=traversed_edges,
+            omissions=omissions,
+            candidate_count=candidate_count,
+        )
+        return ImpactResult(
+            operation_task_id,
+            graph_build_id,
+            graph_sha256,
+            roots,
+            "forward",
+            ("contains",),
+            max_depth,
+            max_nodes,
+            max_edges,
+            visited_nodes,
+            traversed_edges,
+            omissions,
+            candidate_count,
+            result_sha256,
+        )
+
     def test_public_boundary_and_frozen_bounds(self) -> None:
         for name in (
             "ImpactAnalysisRequest",
@@ -132,6 +202,161 @@ class CodeImpactContractTests(unittest.TestCase):
                 "forward", ("contains",), 1, 1, 1,
             )
         self.assertEqual(CodeFailureCode.IMPACT_LIMIT, mandatory_roots.exception.code)
+
+    def test_request_bounds_precede_item_iteration(self) -> None:
+        class ExplodingTuple(tuple):
+            def __iter__(self):
+                raise AssertionError("oversized tuple must not be iterated")
+
+        task_id = str(uuid4())
+        graph_id = str(uuid4())
+        with self.assertRaises(CodeSnapshotError) as roots_overflow:
+            ImpactAnalysisRequest(
+                task_id,
+                graph_id,
+                "c" * 64,
+                ExplodingTuple((None,) * (MAX_IMPACT_ROOTS + 1)),
+                "forward",
+                ("contains",),
+                1,
+                MAX_IMPACT_NODES,
+                1,
+            )
+        self.assertEqual(CodeFailureCode.IMPACT_LIMIT, roots_overflow.exception.code)
+
+        with self.assertRaises(CodeSnapshotError) as edge_kind_overflow:
+            ImpactAnalysisRequest(
+                task_id,
+                graph_id,
+                "c" * 64,
+                (NodeRef("file", "a" * 64),),
+                "forward",
+                ExplodingTuple(("contains",) * 6),
+                1,
+                1,
+                1,
+            )
+        self.assertEqual(CodeFailureCode.INVALID_SNAPSHOT, edge_kind_overflow.exception.code)
+
+    def test_result_rejects_noncanonical_sources_and_unconnected_nodes(self) -> None:
+        root_a = NodeRef("file", "a" * 64)
+        root_b = NodeRef("file", "b" * 64)
+        child_c = NodeRef("symbol", "c" * 64)
+        child_d = NodeRef("symbol", "d" * 64)
+        visited = (
+            ImpactCandidate("node", child_c, 1),
+            ImpactCandidate("node", child_d, 1),
+        )
+        reversed_source_groups = (
+            ImpactEdgeVisit("e" * 64, root_b, child_d, 0),
+            ImpactEdgeVisit("f" * 64, root_a, child_c, 0),
+        )
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root_a, root_b),
+                visited_nodes=visited,
+                traversed_edges=reversed_source_groups,
+                max_depth=1,
+                max_nodes=4,
+                max_edges=2,
+            )
+
+        unconnected = (ImpactCandidate("node", child_c, 1),)
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root_a,),
+                visited_nodes=unconnected,
+                traversed_edges=(ImpactEdgeVisit("e" * 64, root_a, child_d, 0),),
+                max_depth=1,
+                max_nodes=2,
+                max_edges=1,
+            )
+
+        grandchild = NodeRef("symbol", "e" * 64)
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root_a,),
+                visited_nodes=(
+                    ImpactCandidate("node", child_c, 1),
+                    ImpactCandidate("node", grandchild, 2),
+                ),
+                traversed_edges=(
+                    ImpactEdgeVisit("d" * 64, root_a, child_c, 0),
+                    ImpactEdgeVisit("e" * 64, child_c, grandchild, 0),
+                ),
+                max_depth=2,
+                max_nodes=3,
+                max_edges=2,
+            )
+
+    def test_result_rejects_unsaturated_or_invalid_omissions(self) -> None:
+        root = NodeRef("file", "a" * 64)
+        child = NodeRef("symbol", "b" * 64)
+        edge_candidate = ImpactCandidate("edge", "c" * 64, 1)
+        unsaturated_edge = self._omission("edge_limit", edge_candidate)
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root,),
+                omissions=(unsaturated_edge,),
+                max_depth=1,
+                max_nodes=1,
+                max_edges=2,
+            )
+
+        node_candidate = ImpactCandidate("node", child, 1)
+        unsaturated_node = self._omission("node_limit", node_candidate)
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root,),
+                traversed_edges=(ImpactEdgeVisit("d" * 64, root, child, 0),),
+                omissions=(unsaturated_node,),
+                max_depth=1,
+                max_nodes=2,
+                max_edges=1,
+            )
+
+        wrong_depth = self._omission("depth_limit", edge_candidate)
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root,),
+                omissions=(wrong_depth,),
+                max_depth=1,
+                max_nodes=1,
+                max_edges=1,
+            )
+
+    def test_runtime_mismatch_precedes_missing_graph(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            storage = SQLiteStorage(root / "runtime" / "harness.db")
+            try:
+                storage.initialize()
+                task = TaskStore(storage).create_task(
+                    workspace,
+                    "impact runtime precedence",
+                    "missing graph follows the exact parser runtime gate",
+                    actor="codex",
+                    trace_id="runtime-precedence",
+                )
+                request = ImpactAnalysisRequest(
+                    task.task_id,
+                    str(uuid4()),
+                    "0" * 64,
+                    (NodeRef("file", "a" * 64),),
+                    "forward",
+                    ("contains",),
+                    1,
+                    1,
+                    1,
+                )
+                with patch("harness_gateway.core.code_graph.sys.version_info", (3, 11, 14)):
+                    with self.assertRaises(CodeSnapshotError) as raised:
+                        storage.analyze_code_impact(request)
+                self.assertEqual(CodeFailureCode.PARSER_RUNTIME_MISMATCH, raised.exception.code)
+            finally:
+                storage.close()
 
     def test_candidate_tagged_identity(self) -> None:
         node = NodeRef("file", "a" * 64)
@@ -541,6 +766,13 @@ class CodeImpactStorageTests(unittest.TestCase):
             with self.subTest(expected=expected), self.assertRaises(CodeSnapshotError) as raised:
                 self.storage.analyze_code_impact(request)
             self.assertEqual(expected, raised.exception.code)
+
+        with patch("harness_gateway.core.code_graph.sys.version_info", (3, 11, 14)):
+            with self.assertRaises(CodeSnapshotError) as foreign_scope:
+                self.storage.analyze_code_impact(
+                    self._request(main, operation_task_id=foreign_task.task_id)
+                )
+        self.assertEqual(CodeFailureCode.INVALID_SCOPE, foreign_scope.exception.code)
 
         missing_task = self._request(
             main,

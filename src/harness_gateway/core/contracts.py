@@ -6317,10 +6317,12 @@ class ImpactAnalysisRequest:
         object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
         object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
         object.__setattr__(self, "graph_sha256", _code_sha(self.graph_sha256, "graph_sha256"))
-        if not isinstance(self.roots, tuple) or not all(isinstance(root, NodeRef) for root in self.roots):
+        if not isinstance(self.roots, tuple):
             raise ValidationError("roots", "must be a tuple of NodeRef")
         if not 1 <= len(self.roots) <= MAX_IMPACT_ROOTS:
             raise CodeSnapshotError(CodeFailureCode.IMPACT_LIMIT, "impact roots exceed their bound")
+        if not all(isinstance(root, NodeRef) for root in self.roots):
+            raise ValidationError("roots", "must be a tuple of NodeRef")
         canonical_roots = tuple(sorted(self.roots, key=_impact_node_sort_key))
         if len(set(_impact_node_sort_key(root) for root in canonical_roots)) != len(canonical_roots):
             raise ValidationError("roots", "must not contain duplicate nodes")
@@ -6332,6 +6334,8 @@ class ImpactAnalysisRequest:
         )
         if not isinstance(self.edge_kinds, tuple) or not self.edge_kinds:
             raise ValidationError("edge_kinds", "must be a nonempty tuple")
+        if len(self.edge_kinds) > len(_CODE_EDGE_KIND_VALUES):
+            raise ValidationError("edge_kinds", "contains too many values")
         canonical_edge_kinds = tuple(
             sorted(
                 _code_graph_choice(kind, "edge_kinds", _CODE_EDGE_KIND_VALUES)
@@ -6588,12 +6592,47 @@ class ImpactResult:
             raise ValidationError("visited_nodes", "must be unique and exclude roots")
         if any(item.depth > self.max_depth for item in self.visited_nodes):
             raise ValidationError("visited_nodes", "must fit the requested depth")
+        admitted_depths = {
+            _impact_node_sort_key(root): 0
+            for root in self.roots
+        }
+        admitted_depths.update(
+            {
+                _impact_node_sort_key(cast(NodeRef, item.candidate_id)): item.depth
+                for item in self.visited_nodes
+            }
+        )
         if not isinstance(self.traversed_edges, tuple) or not all(isinstance(item, ImpactEdgeVisit) for item in self.traversed_edges):
             raise ValidationError("traversed_edges", "must be a tuple of ImpactEdgeVisit")
         if len({item.edge_id for item in self.traversed_edges}) != len(self.traversed_edges):
             raise ValidationError("traversed_edges", "must not repeat edges")
         if any(item.source_depth + 1 > self.max_depth for item in self.traversed_edges):
             raise ValidationError("traversed_edges", "must fit the requested depth")
+        traversal_source_order = tuple(
+            (item.source_depth, *_impact_node_sort_key(item.traversal_from))
+            for item in self.traversed_edges
+        )
+        if tuple(sorted(traversal_source_order)) != traversal_source_order:
+            raise ValidationError("traversed_edges", "must use canonical frontier-source order")
+        if any(
+            admitted_depths.get(_impact_node_sort_key(item.traversal_from))
+            != item.source_depth
+            for item in self.traversed_edges
+        ):
+            raise ValidationError("traversed_edges", "must originate from an admitted node at its exact depth")
+        reached_node_depths = {
+            (_impact_node_sort_key(item.traversal_to), item.source_depth + 1)
+            for item in self.traversed_edges
+        }
+        if any(
+            (
+                _impact_node_sort_key(cast(NodeRef, item.candidate_id)),
+                item.depth,
+            )
+            not in reached_node_depths
+            for item in self.visited_nodes
+        ):
+            raise ValidationError("visited_nodes", "must be reached by an admitted edge at the prior depth")
         if len(self.roots) + len(self.visited_nodes) > self.max_nodes or len(self.traversed_edges) > self.max_edges:
             raise ValidationError("impact", "admitted facts exceed request limits")
         if not isinstance(self.omissions, tuple) or not all(isinstance(item, ImpactOmission) for item in self.omissions):
@@ -6614,14 +6653,26 @@ class ImpactResult:
         if self.candidate_count != examined_count:
             raise ValidationError("candidate_count", "must equal all admitted and rejected candidates")
         for omission in self.omissions:
+            if omission.first_candidate.depth < 1:
+                raise ValidationError("omissions", "candidate depth must follow an admitted source")
             if (
                 omission.reason == ImpactOmissionReason.DEPTH_LIMIT.value
-                and omission.first_candidate.depth <= self.max_depth
+                and omission.first_candidate.depth != self.max_depth + 1
             ) or (
                 omission.reason != ImpactOmissionReason.DEPTH_LIMIT.value
                 and omission.first_candidate.depth > self.max_depth
             ):
                 raise ValidationError("omissions", "does not match the requested depth")
+            if (
+                omission.reason == ImpactOmissionReason.EDGE_LIMIT.value
+                and len(self.traversed_edges) != self.max_edges
+            ):
+                raise ValidationError("omissions", "edge limit omission requires a saturated edge result")
+            if (
+                omission.reason == ImpactOmissionReason.NODE_LIMIT.value
+                and len(self.roots) + len(self.visited_nodes) != self.max_nodes
+            ):
+                raise ValidationError("omissions", "node limit omission requires a saturated node result")
         object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
         expected = impact_result_sha256(
             operation_task_id=self.operation_task_id,

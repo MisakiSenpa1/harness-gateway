@@ -10361,6 +10361,7 @@ class SQLiteStorage:
                     (request.graph_build_id,),
                 ).fetchone()
                 if scope_row is None:
+                    validate_code_graph_runtime()
                     raise CodeSnapshotError(
                         CodeFailureCode.GRAPH_BUILD_NOT_FOUND,
                         "graph build is absent",
@@ -10370,6 +10371,7 @@ class SQLiteStorage:
                         CodeFailureCode.INVALID_SCOPE,
                         "graph build scope differs",
                     )
+                validate_code_graph_runtime()
                 if type(scope_row["snapshot_build_id"]) is not str:
                     raise CodeSnapshotError(
                         CodeFailureCode.GRAPH_CORRUPTION,

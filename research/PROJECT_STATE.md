@@ -954,11 +954,27 @@ No migration, schema object, dependency, event type, raw-source path,
 MCP/system behavior, model, Agent loop, delegation, deployment, experiment, or
 V3.3/V4 contract was added. Migrations `0001_core.sql` through
 `0006_code_graph.sql` and `pyproject.toml` remain byte-identical to the accepted
-base. Local exact CPython 3.11.15 verification passed the combined V3.1/V3.2
-focused suite `41/41`, the complete deterministic suite `314` tests with the
-one existing Windows directory-link privilege skip, and `compileall`. CPython
-3.14.6 passed the same `41` focused tests with `29` exact-runtime skips and the
-complete `314` tests with `30` skips including the existing privilege fixture.
+base.
+
+A local pre-review audit of the initial pushed candidate
+`3d55b5d1d76451e99abfd18701daf469163aff50` found three V3.2-only hardening
+gaps before Web acceptance: oversized roots/edge-kind tuples were inspected
+before their finite count ceilings; a missing graph could precede the exact
+parser-runtime gate; and manually constructed `ImpactResult` values did not
+reject inconsistent frontier-source depth/reachability or unsaturated limit
+omissions. The linear correction performs count-first request validation,
+restores foreign-scope then runtime then not-found precedence, and enforces the
+graph-independent result invariants available from the frozen public fields.
+Full edge-kind-aware visit verification still requires the exact persisted
+graph and therefore remains an explicit validation duty for any future V3.3
+consumer; an impact digest alone is not graph authorization.
+
+After this correction, local exact CPython 3.11.15 verification passed the
+combined V3.1/V3.2 focused suite `45/45`, the complete deterministic suite
+`318` tests with the one existing Windows directory-link privilege skip, and
+`compileall`. CPython 3.14.6 passed the same `45` focused tests with `29`
+exact-runtime skips and the complete `318` tests with `30` skips including the
+existing privilege fixture.
 
 ```text
 change_origin: codex-bootstrap
@@ -985,6 +1001,8 @@ production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths intentionally skip outside CPython 3.11.15
 known_untested_path: trusted Linux review and maximum legal graph traversal timing have not yet run for this candidate
 known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^2) during graph build; V3.2 adds no write-path cost
+known_consumer_requirement: any future V3.3 use of a supplied ImpactResult must verify edge-kind-aware visits and referenced facts against the exact persisted graph; result digest parity alone is insufficient
+prior_candidate_commit: 3d55b5d1d76451e99abfd18701daf469163aff50
 candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
 remaining_work: task-branch push and exact-SHA ChatGPT implementation review
 next_action: push only task/v3-impact-analysis and submit the exact V3.2 candidate; do not begin V3.3/V4, move permanent refs, deploy, or experiment

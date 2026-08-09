@@ -1769,19 +1769,31 @@ next_action: create and submit one documentation-only correction child of 338020
   resolves only the snapshot linked by the requested graph ID, reuses full
   V3.1 corruption/readiness verification, checks root membership, and performs
   no database mutation or latest-build lookup.
-- Added ten focused V3.2 tests covering public boundaries and hard limits,
+- Added fourteen focused V3.2 tests covering public boundaries and hard limits,
   tagged candidate identity, file/symbol and multiple roots, forward/reverse
   cycles, incoming-edge order and reversed orientation, edge allowlists,
   rejected-edge non-expansion, exact depth boundaries, node/edge/depth and
   compound omission precedence, candidate deduplication/counts, repeated and
   manual digest parity, exact-build/no-latest behavior, finite scope/digest/
-  absent-build/root failures, graph corruption, and database read-only parity.
+  absent-build/root failures, graph corruption, database read-only parity,
+  count-first hostile tuple ceilings, result source-depth/reachability and
+  omission-saturation invariants, and runtime-before-missing-graph precedence.
 - Updated the historical V3.1 public-boundary fixture so V3.2 presence is now
   required while V3.3 `CodeContextPacket` remains absent.
-- Exact CPython 3.11.15 verification passed focused `41/41`, complete `314`
+- A pre-review audit of initial pushed candidate
+  `3d55b5d1d76451e99abfd18701daf469163aff50` identified three V3.2-only
+  hardening gaps. The linear correction checks root and edge-kind counts before
+  inspecting their elements, applies raw foreign scope then exact runtime then
+  missing-graph precedence, and rejects `ImpactResult` values whose frontier
+  sources are noncanonical or at the wrong admitted depth, whose visited nodes
+  lack an admitted incoming visit, or whose limit omissions are unsaturated or
+  use an impossible depth. Edge-kind-aware result verification still requires
+  the exact persisted graph and is an explicit future V3.3 consumer duty; the
+  digest is deterministic integrity metadata, not graph authorization.
+- Exact CPython 3.11.15 verification passed focused `45/45`, complete `318`
   tests with one existing Windows directory-link privilege skip, and
-  `compileall`. CPython 3.14.6 passed focused `41` tests with `29` exact-runtime
-  skips and complete `314` tests with `30` skips including the privilege
+  `compileall`. CPython 3.14.6 passed focused `45` tests with `29` exact-runtime
+  skips and complete `318` tests with `30` skips including the privilege
   fixture. No migration, dependency, deployment, experiment, MCP/system,
   model, Agent-loop, delegation, V3.3, or V4 behavior was added.
 
@@ -1809,6 +1821,8 @@ migration_impact: none; 0001-0006 immutable
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
 known_untested_path: trusted Linux review and maximum legal graph traversal timing remain pending
+known_consumer_requirement: any future V3.3 use of a supplied ImpactResult must verify edge-kind-aware visits and referenced facts against the exact persisted graph; digest parity alone is insufficient
+prior_candidate_commit: 3d55b5d1d76451e99abfd18701daf469163aff50
 candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
 next_action: push only task/v3-impact-analysis and submit its exact candidate SHA for ChatGPT review; do not start V3.3/V4, deploy, experiment, or move permanent refs
 ```
