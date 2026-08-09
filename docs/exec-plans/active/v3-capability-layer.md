@@ -1,7 +1,7 @@
 # Codex Plan: V3 Code Intelligence and Bounded Context
 
-Status: V3.0 closeout accepted; V3.1 implementation accepted and
-documentation-only closeout candidate
+Status: V3.0 and V3.1 closeouts accepted; V3.2 implementation accepted and
+documentation-only closeout pending
 
 Change origin: `codex-bootstrap`
 
@@ -11,18 +11,20 @@ Required V3.0 implementation base: `36e50ec0aa6c045af1aece5c9e84948ae904ef83`
 
 Required V3.1 implementation base: `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`
 
+Required V3.2 implementation base: `bfe277e28c94d1c94854c3be65811d0f8b0dd045`
+
 Planning branch: `task/v3-capability-plan`
 
 Plan scope: `v3-code-intelligence-only`
 
-Implementation authorization: `v3.1-only` (separately user-authorized after
-the accepted V3.0 closeout); V3.2/V3.3 remain unauthorized
+Implementation authorization: `v3.2-only` (separately user-authorized after
+the accepted V3.1 closeout); V3.3 remains outside this accepted slice
 
 Plan review status: `accepted`
 
 Accepted plan candidate: `81f50823c29e98c388e52d007897f5f09dc17b55`
 
-V3.1 closeout review status: `pending-chatgpt-review`
+V3.2 closeout review status: `pending-chatgpt-review`
 
 Accepted V3.0 closeout SHA: `87592cad2c68288ff546972d4850a31542a9c583`
 
@@ -32,11 +34,15 @@ Accepted V3.0 implementation: `fe72aee0823d773f2af3110e9f8b816187f97e9d`
 
 Accepted V3.1 implementation: `7047fd5d583da528d393f0f8398d67b874454303`
 
+Accepted V3.1 closeout SHA: `bfe277e28c94d1c94854c3be65811d0f8b0dd045`
+
+Accepted V3.2 implementation: `06e7329764dbdcb7616bda311bc411bb8c03d7a7`
+
 Implementation review status: `accepted`
 
-Implementation branch: `task/v3-code-graph`
+Implementation branch: `task/v3-impact-analysis`
 
-Implementation base: `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`
+Implementation base: `bfe277e28c94d1c94854c3be65811d0f8b0dd045`
 
 V3.0 closeout predecessor chain: `1ca0118c9f7817dd51aee331525bf55fb712fbd6` →
 `0ce33640bd85fdd9927ad461c30b5648c6d0a732` →
@@ -47,9 +53,9 @@ V3.0 closeout predecessor chain: `1ca0118c9f7817dd51aee331525bf55fb712fbd6` →
 Merge status: `unmerged`
 
 Permanent-ref state: `main`, `stable`, and `bootstrap/codex` remain at
-`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`
+`bfe277e28c94d1c94854c3be65811d0f8b0dd045`
 
-Implementation scope: `v3.1-only`
+Implementation scope: `v3.2-only`
 
 Experiment eligible: `false`
 
@@ -61,11 +67,11 @@ The accepted V2 capability layer ends at exact-reference cross-session recovery.
 The original architecture roadmap names V3 as the next phase: code index,
 symbols and relationships, impact analysis, and bounded context compression.
 This document freezes that phase as four independently reviewable slices. The
-accepted V3.0 closeout is present on the permanent refs, and the separately
-authorized V3.1 implementation is accepted on its dedicated task branch and
-recorded in the closeout state below. This plan does not authorize or implement
-V3.2, V3.3, deployment, or experiments. Permanent-ref movement is a separate,
-atomic closeout operation and is recorded only after exact closeout acceptance.
+accepted V3.1 closeout is present on the permanent refs, and the separately
+authorized V3.2 implementation is accepted on its dedicated task branch and
+recorded in the closeout state below. This closeout does not authorize or
+implement V3.3, deployment, or experiments. Permanent-ref movement remains a
+separate atomic operation after exact closeout acceptance.
 
 V3 remains a deterministic capability layer. ChatGPT Web / Mobile remains the
 only primary reasoning and decision agent; Coding Tools MCP remains the sole
@@ -81,18 +87,20 @@ coding execution backend; delegation remains disabled until V4.
 - During documentation-only planning, only `task/v3-capability-plan` was
   pushed. The accepted V3.0 implementation/closeout branch is
   `task/v3-code-snapshot`, based on accepted amendment
-  `36e50ec0aa6c045af1aece5c9e84948ae904ef83`. The current V3.1
-  implementation/closeout branch is `task/v3-code-graph`, based on exact
-  permanent-ref state `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`.
+  `36e50ec0aa6c045af1aece5c9e84948ae904ef83`. The accepted V3.1
+  implementation/closeout branch is `task/v3-code-graph`; the current V3.2
+  implementation/closeout branch is `task/v3-impact-analysis`, based on exact
+  permanent-ref state `bfe277e28c94d1c94854c3be65811d0f8b0dd045`.
 - The documentation-only closeout `87592cad2c68288ff546972d4850a31542a9c583`
   was accepted and the three permanent refs were atomically fast-forwarded to
   it. The review/task branches remain retained under repository policy;
   experiment refs, worktree topology, production state, MCP/system settings,
   and V2 runtime files remain unchanged.
-- ChatGPT Web accepted exact V3.1 implementation
-  `7047fd5d583da528d393f0f8398d67b874454303`; the documentation-only closeout
-  remains pending, so the permanent refs have not moved from
-  `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`.
+- ChatGPT Web accepted the corrected V3.1 documentation closeout
+  `bfe277e28c94d1c94854c3be65811d0f8b0dd045`, which is the current permanent-
+  ref state. It later accepted exact V3.2 implementation
+  `06e7329764dbdcb7616bda311bc411bb8c03d7a7`; the V3.2 documentation-only
+  closeout remains pending, so permanent refs remain at the V3.1 closeout.
 
 ## Frozen boundaries
 
@@ -1187,8 +1195,8 @@ next_action: preserve V3.0; V3.1 remains unauthorized and may begin only after s
 ```
 
 The V3.0 block above records the historical authorization gate that preceded
-the user's later V3.1-only authorization. The current state is authoritative in
-the V3.1 block below.
+the user's later V3.1-only authorization. The V3.1 block below is also
+historical; the current state is authoritative in the V3.2 block that follows.
 
 ## V3.1 accepted implementation; documentation closeout pending
 
@@ -1248,4 +1256,92 @@ deployed: false
 known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s and the maximum bound is untested
 remaining_work: exact corrected-closeout Web review and a separately user-authorized permanent-ref operation
 next_action: submit the exact documentation-only correction child of 33802063a1d992a92ba83d056cc047f329683374 for ChatGPT Web review; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
+```
+
+## V3.2 implementation accepted; documentation closeout pending
+
+The corrected V3.1 documentation closeout is accepted at
+`bfe277e28c94d1c94854c3be65811d0f8b0dd045`, and the user separately
+authorized `V3.2-only` implementation from that exact permanent-ref state.
+Desktop Codex created `task/v3-impact-analysis` directly from the full SHA. The
+accepted implementation lineage is the initial candidate
+`3d55b5d1d76451e99abfd18701daf469163aff50`, the first linear correction
+`98fa145181232648a218c97a17164abc1cc86730`, and the final correction
+`06e7329764dbdcb7616bda311bc411bb8c03d7a7`.
+
+ChatGPT Web reviewed exact final candidate
+`06e7329764dbdcb7616bda311bc411bb8c03d7a7`, whose exact parent is
+`98fa145181232648a218c97a17164abc1cc86730`, under request
+`implementation-v3.2-fix2-06e7329764db-3`. The complete matching response
+accepted that exact implementation with no P0, P1, or P2 findings. Trusted
+Linux CPython 3.11.15 passed the focused `47/47`, complete `320/320` with zero
+skips, and `compileall`. The Web review performed no repository write or ref
+movement.
+
+The accepted V3.2 slice adds deterministic read-only forward/reverse traversal
+over one caller-selected exact V3.1 graph. It retains the frozen impact bounds,
+canonical candidate and omission behavior, non-overridable tuple cardinality,
+and graph-independent `ImpactResult` destination/depth/`node_limit` closure.
+It adds no migration, schema object, dependency, persisted impact result,
+event, source read, latest-build fallback, execution, recommendation, MCP or
+Tool Broker behavior, model or Agent loop, delegation, deployment, experiment,
+V3.3, or V4 behavior.
+
+Local CPython 3.11.15 verification passed focused `47/47`, complete `320` with
+the one existing Windows directory-link privilege skip, and `compileall`.
+CPython 3.14.6 passed focused `47` with `29` exact-runtime skips, complete `320`
+with `30` skips including that privilege fixture, and `compileall`. The
+transaction fixture passed baseline `45/45`, modified `47/47`, rollback
+`45/45`, and exact tracked-byte restoration. `git diff --check`, the exact
+implementation allowlist, migration/dependency identity, negative-capability
+scans, and local `git fsck --full` passed; the local object store retained only
+its four pre-existing dangling blobs.
+
+This documentation-only closeout candidate records the accepted implementation
+without embedding its own not-yet-created commit identity. It is constrained to
+the six state/architecture documents and leaves runtime, tests, migrations,
+dependencies, refs, experiment eligibility, and deployment unchanged. The
+closeout itself remains pending exact-SHA ChatGPT review. Any later permanent-
+ref fast-forward remains a separate explicitly authorized, atomic,
+fast-forward-only operation. A future V3.3 consumer must still recompute any
+supplied `ImpactResult` against the exact persisted graph and require complete
+result equality; digest parity alone is insufficient.
+
+```text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only
+required_base: 06e7329764dbdcb7616bda311bc411bb8c03d7a7
+implementation_base: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+branch: task/v3-impact-analysis
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.2-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: 06e7329764dbdcb7616bda311bc411bb8c03d7a7
+implementation_review_request: implementation-v3.2-fix2-06e7329764db-3
+implementation_review_findings: P0=0; P1=0; P2=0
+implementation_review_trusted_linux: CPython 3.11.15 focused 47/47; complete 320/320; zero skips; compileall passed
+implementation_review_repository_write_performed: false
+implementation_review_ref_movement_performed: false
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+implementation_scope: v3.2-only
+experiment_eligible: false
+deployed: false
+runtime_impact: deterministic read-only exact-build bounded forward/reverse impact traversal
+storage_impact: none; accepted schema-6 facts remain read-only and no impact result is persisted
+security_impact: non-overridable count-first tuple bounds, exact task/build/digest/root binding, finite failures, no latest/source/execution/recommendation
+dependency_impact: none
+migration_impact: none; 0001-0006 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
+known_untested_path: maximum legal graph traversal timing remains unmeasured
+known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^2) during graph build; V3.2 adds no write-path cost
+known_consumer_requirement: V3.3 must recompute and compare any supplied ImpactResult against the exact persisted graph; digest parity alone is insufficient
+remaining_work: exact documentation-only closeout review and a separately authorized permanent-ref operation
+next_action: submit the externally reported exact closeout candidate SHA for ChatGPT Web review; do not move refs or begin V3.3/V4, MCP or Tool Broker work, deployment, or experiments
 ```

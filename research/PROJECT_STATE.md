@@ -3,9 +3,9 @@
 Last updated: 2026-08-10
 
 State-source rule: all versioned sections before the final **Current V3.2
-correction candidate pending ChatGPT review** section are historical
-checkpoints. Only that final section is authoritative for the repository's
-present state.
+implementation accepted; documentation closeout pending** section are
+historical checkpoints. Only that final section is authoritative for the
+repository's present state.
 
 ## Mission
 
@@ -1096,4 +1096,103 @@ prior_review_experiment_v1_sha: 76ce55a65522a8adf75304de76404394ae784bca
 candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
 remaining_work: finish transaction artifacts, commit and push only the task branch, then obtain exact-SHA ChatGPT implementation review
 next_action: submit the new linear V3.2-only correction SHA; do not begin tracked V3.3/V4, move permanent refs, deploy, or experiment
+```
+
+## Current V3.2 implementation accepted; documentation closeout pending
+
+ChatGPT Web accepted exact final V3.2 implementation
+`06e7329764dbdcb7616bda311bc411bb8c03d7a7` under the complete matching request
+`implementation-v3.2-fix2-06e7329764db-3`. The exact parent is
+`98fa145181232648a218c97a17164abc1cc86730`; the exact implementation base is
+the accepted V3.1 closeout and permanent-ref state
+`bfe277e28c94d1c94854c3be65811d0f8b0dd045`. The response returned
+`implementation_review_status: accepted` with no P0, P1, or P2 findings.
+
+Authoritative trusted Linux verification used CPython 3.11.15 and passed the
+combined V3.1/V3.2 focused suite `47/47`, the complete deterministic suite
+`320/320` with zero skips, and `compileall`. The Web review was read-only and
+performed no repository write or ref movement. The prior review of
+`98fa145181232648a218c97a17164abc1cc86730` under
+`implementation-v3.2-fix1-98fa14518123-2` remains historical
+`changes-requested` evidence for the closed tuple-subclass hard-bound finding;
+it is not the final acceptance transition.
+
+The accepted implementation provides deterministic bounded forward/reverse
+impact traversal over one exact V3.1 graph. It preserves canonical roots,
+frontier and adjacency order, edge-before-node admission, candidate
+deduplication, exact omission counts and precedence, reverse traversal
+orientation, exact digests, and finite hard bounds. The final correction makes
+tuple cardinality and iteration non-overridable at public request/result
+boundaries and requires every admitted non-root destination to be a visited
+node at its minimum admitted depth or an exactly counted, canonically anchored
+`node_limit` omission.
+
+Local exact CPython 3.11.15 verification passed focused `47/47`, complete `320`
+with the one existing Windows directory-link privilege skip, and `compileall`.
+CPython 3.14.6 passed focused `47` with `29` exact-runtime skips, complete `320`
+with `30` skips including that privilege fixture, and `compileall`. The
+transaction fixture passed baseline `45/45`, modified `47/47`, rollback
+`45/45`, and exact tracked-byte restoration. `git diff --check`, the exact
+four-file implementation allowlist, unchanged `pyproject.toml`, `server.py`,
+and migrations `0001` through `0006`, negative-capability scans, and local
+`git fsck --full` passed. The four locally reported dangling blobs pre-existed
+this candidate and are object-store metadata, not implementation corruption.
+
+V3.2 adds no schema object, migration, dependency, storage write, persisted
+impact result, event type, live-source read, latest-build fallback, execution,
+recommendation, MCP transport, Tool Broker, model, Agent loop, delegation,
+deployment, experiment, V3.3, or V4 behavior. Schema version remains `6`, and
+migrations `0001_core.sql` through `0006_code_graph.sql` remain immutable.
+Maximum legal graph traversal timing is still unmeasured. The accepted V3.1
+immutable child-count triggers remain quadratic on the graph-build write path;
+V3.2 adds no write-path cost. Any future V3.3 use of a supplied `ImpactResult`
+must recompute and compare the complete result against the exact persisted
+graph; digest equality alone is insufficient.
+
+This candidate records the accepted implementation in documentation only. Its
+own commit SHA is intentionally absent because a Git commit cannot contain its
+own identity. The exact closeout candidate SHA must be reported externally
+after commit creation. Closeout review remains pending; `main`, `stable`, and
+`bootstrap/codex` remain at `bfe277e28c94d1c94854c3be65811d0f8b0dd045`,
+`experiment/v1` remains frozen at
+`76ce55a65522a8adf75304de76404394ae784bca`, and no merge, permanent-ref move,
+deployment, or experiment has occurred.
+
+```text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only
+required_base: 06e7329764dbdcb7616bda311bc411bb8c03d7a7
+implementation_base: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+branch: task/v3-impact-analysis
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.2-only
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: 06e7329764dbdcb7616bda311bc411bb8c03d7a7
+implementation_review_request: implementation-v3.2-fix2-06e7329764db-3
+implementation_review_findings: P0=0; P1=0; P2=0
+implementation_review_trusted_linux: CPython 3.11.15 focused 47/47; complete 320/320; zero skips; compileall passed
+implementation_review_repository_write_performed: false
+implementation_review_ref_movement_performed: false
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+implementation_scope: v3.2-only
+experiment_eligible: false
+deployed: false
+runtime_impact: deterministic read-only exact-build bounded forward/reverse impact traversal
+storage_impact: none; accepted schema-6 facts remain read-only and no impact result is persisted
+security_impact: non-overridable count-first tuple bounds, exact task/build/digest/root binding, finite failures, no latest/source/execution/recommendation
+dependency_impact: none
+migration_impact: none; 0001-0006 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
+known_untested_path: maximum legal graph traversal timing remains unmeasured
+known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^2) during graph build; V3.2 adds no write-path cost
+known_consumer_requirement: V3.3 must recompute and compare any supplied ImpactResult against the exact persisted graph; digest parity alone is insufficient
+remaining_work: exact documentation-only closeout review and a separately authorized permanent-ref operation
+next_action: submit the externally reported exact closeout candidate SHA for ChatGPT Web review; do not move refs or begin V3.3/V4, MCP or Tool Broker work, deployment, or experiments
 ```
