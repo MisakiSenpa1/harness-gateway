@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import keyword
 import os
 import re
 import sqlite3
@@ -16,15 +17,33 @@ from typing import Callable, Iterator
 from uuid import UUID, uuid4
 
 from harness_gateway.core.contracts import (
+    CODE_GRAPH_SCHEMA_VERSION,
+    CODE_PARSER_PROFILE_PYTHON_AST_3_11_15_CANONICAL_V1,
+    CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15,
+    CODE_PARSER_STATUS_PARSED,
     CODE_PARSER_STATUS_SNAPSHOT_ONLY,
+    MAX_EDGES_PER_BUILD,
+    MAX_GRAPH_OMISSIONS_PER_BUILD,
     MAX_CODE_FILES,
     MAX_LOOKUP_BYTES,
     MAX_LOOKUP_ITEMS,
     MAX_PAGE_SIZE,
+    MAX_SYMBOLS_PER_BUILD,
+    MAX_SYMBOLS_PER_FILE,
+    CodeEdge,
+    CodeEdgeListRequest,
+    CodeEdgeListResult,
     CodeFileFact,
     CodeFileListRequest,
     CodeFileListResult,
     CodeFailureCode,
+    CodeGraphBuild,
+    CodeGraphBuildRequest,
+    CodeGraphBuildResult,
+    CodeGraphLookupRequest,
+    CodeGraphOmission,
+    CodeOmissionListRequest,
+    CodeOmissionListResult,
     CodeSnapshotBuild,
     CodeSnapshotCreateRequest,
     CodeSnapshotCreateResult,
@@ -33,13 +52,27 @@ from harness_gateway.core.contracts import (
     CodeSnapshotListResult,
     CodeSnapshotLookupRequest,
     CodeSourceFile,
+    CodeSymbol,
+    CodeSymbolListRequest,
+    CodeSymbolListResult,
+    NodeRef,
     code_build_sha256,
+    code_edge_id,
+    code_edge_list_result_sha256,
     code_file_id,
     code_file_list_result_sha256,
     code_file_sha256,
     code_snapshot_list_result_sha256,
+    code_graph_children_sha256,
+    code_graph_sha256,
+    code_omission_id,
+    code_omission_list_result_sha256,
+    code_symbol_id,
+    code_symbol_list_result_sha256,
     _decode_code_cursor,
     _encode_code_cursor,
+    _MAX_CODE_SQLITE_INTEGER,
+    _code_graph_validate_qualified_name,
     CONTEXT_PACKET_SCHEMA_VERSION,
     EVENT_SCHEMA_VERSION,
     MAX_CONTEXT_EVENT_CANDIDATES,
@@ -152,6 +185,13 @@ from harness_gateway.core.contracts import (
     validate_skill_sha256,
 )
 from harness_gateway.core.events import canonicalize_event_payload, utc_timestamp
+from harness_gateway.core.code_graph import (
+    PreparedCodeGraph,
+    prepare_code_graph,
+    validate_code_graph_preparse,
+    validate_code_graph_parser_boundary,
+    validate_code_graph_runtime,
+)
 from harness_gateway.core.context_sources import (
     event_context_item,
     memory_context_item,
@@ -187,12 +227,15 @@ _RECOVERY_MIGRATION_VERSION = 4
 _RECOVERY_MIGRATION_NAME = "0004_recovery.sql"
 _CODE_MIGRATION_VERSION = 5
 _CODE_MIGRATION_NAME = "0005_code_snapshots.sql"
+_CODE_GRAPH_MIGRATION_VERSION = 6
+_CODE_GRAPH_MIGRATION_NAME = "0006_code_graph.sql"
 _MEMORY_FTS_PROBE_TABLE = "memory_fts5_capability_probe"
 _MEMORY_CREATED_EVENT = "memory.created"
 _MEMORY_UPDATED_EVENT = "memory.updated"
 _SKILL_REGISTRY_BUILT_EVENT = "skill.registry_built"
 _RECOVERY_MANIFEST_CREATED_EVENT = "recovery.manifest_created"
 _CODE_SNAPSHOT_BUILT_EVENT = "code.snapshot_built"
+_CODE_GRAPH_BUILT_EVENT = "code.graph_built"
 
 _RECOVERY_REQUIRED_TABLE_NAMES = frozenset(
     {
@@ -961,6 +1004,156 @@ _CODE_REQUIRED_FOREIGN_KEYS = {
     ),
 }
 
+_CODE_GRAPH_REQUIRED_TABLE_COLUMNS = {
+    "code_graph_builds": (
+        "graph_build_id", "snapshot_build_id", "operation_task_id",
+        "parser_profile_id", "parser_runtime_id", "parser_status",
+        "symbol_count", "edge_count", "omission_count", "symbol_sha256",
+        "edge_sha256", "omission_sha256", "graph_sha256", "created_at",
+        "audit_event_id", "actor", "trace_id", "audit_payload_json",
+        "audit_payload_sha256",
+    ),
+    "code_graph_symbols": (
+        "graph_build_id", "symbol_id", "file_id", "kind", "qualified_name",
+        "parent_symbol_id", "start_line", "start_col_utf8", "end_line",
+        "end_col_utf8", "symbol_sha256",
+    ),
+    "code_graph_edges": (
+        "graph_build_id", "edge_id", "kind", "source_node_kind",
+        "source_node_id", "destination_node_kind", "destination_node_id",
+        "source_file_id", "start_line", "start_col_utf8", "end_line",
+        "end_col_utf8", "certainty", "edge_sha256",
+    ),
+    "code_graph_omissions": (
+        "graph_build_id", "omission_id", "file_id", "omission_ordinal",
+        "reason", "start_line", "start_col_utf8", "end_line", "end_col_utf8",
+        "target_sha256", "omission_sha256",
+    ),
+}
+_CODE_GRAPH_REQUIRED_INDEX_COLUMNS: dict[str, tuple[object, ...]] = {
+    "idx_code_graph_builds_scope_order": (
+        "operation_task_id", "snapshot_build_id", "created_at", "graph_build_id",
+    ),
+    "idx_code_graph_symbols_graph_order": (
+        "graph_build_id", "file_id", "start_line", "start_col_utf8", "end_line",
+        "end_col_utf8", "kind", "qualified_name", "symbol_id",
+    ),
+    "idx_code_graph_edges_graph_order": (
+        "graph_build_id", "source_file_id", "start_line", "start_col_utf8",
+        "end_line", "end_col_utf8", "kind", "source_node_kind", "source_node_id",
+        "destination_node_kind", "destination_node_id", "edge_id",
+    ),
+    "idx_code_graph_omissions_graph_order": (
+        "graph_build_id", "file_id", None, None, None, None, None, "reason", None,
+        None, "omission_ordinal", "omission_id",
+    ),
+    "ux_code_graph_builds_snapshot": ("snapshot_build_id",),
+    "ux_code_graph_builds_digest": ("graph_sha256",),
+    "ux_code_graph_builds_audit_event": ("audit_event_id",),
+    "ux_code_graph_symbols_id": ("graph_build_id", "symbol_id"),
+    "ux_code_graph_edges_id": ("graph_build_id", "edge_id"),
+    "ux_code_graph_omissions_id": ("graph_build_id", "omission_id"),
+    "ux_code_graph_omissions_ordinal": ("graph_build_id", "file_id", "omission_ordinal"),
+}
+_CODE_GRAPH_REQUIRED_TRIGGER_NAMES = frozenset(
+    {
+        "trg_code_graph_builds_no_update",
+        "trg_code_graph_builds_no_delete",
+        "trg_code_graph_symbols_no_update",
+        "trg_code_graph_symbols_no_delete",
+        "trg_code_graph_edges_no_update",
+        "trg_code_graph_edges_no_delete",
+        "trg_code_graph_omissions_no_update",
+        "trg_code_graph_omissions_no_delete",
+        "trg_code_graph_builds_task_guard",
+        "trg_code_graph_endpoint_guard",
+        "trg_code_graph_child_guard",
+        "trg_code_graph_omission_guard",
+    }
+)
+_CODE_GRAPH_REQUIRED_TRIGGER_TABLES = {
+    "trg_code_graph_builds_no_update": "code_graph_builds",
+    "trg_code_graph_builds_no_delete": "code_graph_builds",
+    "trg_code_graph_symbols_no_update": "code_graph_symbols",
+    "trg_code_graph_symbols_no_delete": "code_graph_symbols",
+    "trg_code_graph_edges_no_update": "code_graph_edges",
+    "trg_code_graph_edges_no_delete": "code_graph_edges",
+    "trg_code_graph_omissions_no_update": "code_graph_omissions",
+    "trg_code_graph_omissions_no_delete": "code_graph_omissions",
+    "trg_code_graph_builds_task_guard": "code_graph_builds",
+    "trg_code_graph_endpoint_guard": "code_graph_edges",
+    "trg_code_graph_child_guard": "code_graph_symbols",
+    "trg_code_graph_omission_guard": "code_graph_omissions",
+}
+_CODE_GRAPH_REQUIRED_INDEX_TABLES = {
+    **{
+        name: "code_graph_builds"
+        for name in (
+            "idx_code_graph_builds_scope_order",
+            "ux_code_graph_builds_snapshot",
+            "ux_code_graph_builds_digest",
+            "ux_code_graph_builds_audit_event",
+        )
+    },
+    **{
+        name: "code_graph_symbols"
+        for name in ("idx_code_graph_symbols_graph_order", "ux_code_graph_symbols_id")
+    },
+    **{
+        name: "code_graph_edges"
+        for name in ("idx_code_graph_edges_graph_order", "ux_code_graph_edges_id")
+    },
+    **{
+        name: "code_graph_omissions"
+        for name in (
+            "idx_code_graph_omissions_graph_order",
+            "ux_code_graph_omissions_id",
+            "ux_code_graph_omissions_ordinal",
+        )
+    },
+}
+_CODE_GRAPH_REQUIRED_AUTOINDEX_SIGNATURES = {
+    "code_graph_builds": frozenset({("pk", ("graph_build_id",))}),
+    "code_graph_symbols": frozenset({("pk", ("graph_build_id", "symbol_id"))}),
+    "code_graph_edges": frozenset({("pk", ("graph_build_id", "edge_id"))}),
+    "code_graph_omissions": frozenset({("pk", ("graph_build_id", "omission_id"))}),
+}
+_CODE_GRAPH_UNIQUE_INDEX_NAMES = frozenset(
+    {
+        "ux_code_graph_builds_snapshot",
+        "ux_code_graph_builds_digest",
+        "ux_code_graph_builds_audit_event",
+        "ux_code_graph_symbols_id",
+        "ux_code_graph_edges_id",
+        "ux_code_graph_omissions_id",
+        "ux_code_graph_omissions_ordinal",
+    }
+)
+_CODE_GRAPH_REQUIRED_FOREIGN_KEYS = {
+    "code_graph_builds": frozenset(
+        {
+            ("code_snapshot_builds", (("snapshot_build_id", "build_id"),), "RESTRICT", "RESTRICT"),
+            ("tasks", (("operation_task_id", "task_id"),), "RESTRICT", "RESTRICT"),
+            ("harness_events", (("audit_event_id", "event_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+    "code_graph_symbols": frozenset(
+        {
+            ("code_graph_builds", (("graph_build_id", "graph_build_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+    "code_graph_edges": frozenset(
+        {
+            ("code_graph_builds", (("graph_build_id", "graph_build_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+    "code_graph_omissions": frozenset(
+        {
+            ("code_graph_builds", (("graph_build_id", "graph_build_id"),), "RESTRICT", "RESTRICT"),
+        }
+    ),
+}
+
 _SCHEMA_MIGRATIONS_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY CHECK (version > 0),
@@ -1144,6 +1337,31 @@ def _code_schema_definitions(script: str) -> dict[str, str]:
     return definitions
 
 
+def _code_graph_schema_definitions(script: str) -> dict[str, str]:
+    required_names = (
+        frozenset(_CODE_GRAPH_REQUIRED_TABLE_COLUMNS)
+        | frozenset(_CODE_GRAPH_REQUIRED_INDEX_COLUMNS)
+        | _CODE_GRAPH_REQUIRED_TRIGGER_NAMES
+    )
+    definitions: dict[str, str] = {}
+    for statement in _sql_statements(script):
+        canonical = _canonical_schema_sql(statement)
+        if not canonical.upper().startswith("CREATE "):
+            raise MigrationError("code graph migration contains a non-CREATE statement")
+        match = _CODE_CREATE_SCHEMA_OBJECT_PATTERN.match(canonical)
+        if match is None:
+            raise MigrationError("code graph migration contains an unsupported CREATE statement")
+        name = match.group("name").lower()
+        if name not in required_names:
+            raise MigrationError(f"code graph migration defines unexpected schema object: {name}")
+        if name in definitions:
+            raise MigrationError(f"code graph migration defines {name} more than once")
+        definitions[name] = canonical
+    if frozenset(definitions) != required_names:
+        raise MigrationError("code graph migration does not define the exact schema objects")
+    return definitions
+
+
 def _canonical_skill_json(value: object) -> str:
     return json.dumps(
         value,
@@ -1263,6 +1481,7 @@ class SQLiteStorage:
         self._memory_search_ready = False
         self._skill_repository_ready = False
         self._code_snapshot_ready = False
+        self._code_graph_ready = False
         self._memory_failure_injector: Callable[[str], None] | None = None
         self._skill_failure_injector: Callable[[str], None] | None = None
 
@@ -1279,6 +1498,7 @@ class SQLiteStorage:
             self._memory_search_ready = False
             self._skill_repository_ready = False
             self._code_snapshot_ready = False
+            self._code_graph_ready = False
             if self._connection is None:
                 self._database_path.parent.mkdir(parents=True, exist_ok=True)
                 connection = sqlite3.connect(
@@ -1347,15 +1567,73 @@ class SQLiteStorage:
                 if code_migration is not None
                 else None
             )
+            code_graph_migration = next(
+                (
+                    migration
+                    for migration in migrations
+                    if migration.version == _CODE_GRAPH_MIGRATION_VERSION
+                    and migration.name == _CODE_GRAPH_MIGRATION_NAME
+                ),
+                None,
+            )
+            code_graph_schema_definitions = (
+                _code_graph_schema_definitions(code_graph_migration.sql)
+                if code_graph_migration is not None
+                else None
+            )
+            code_graph_upgrade_data_version: int | None = None
+            if (
+                code_schema_definitions is not None
+                and code_graph_schema_definitions is not None
+            ):
+                applied_version_rows = self._require_connection().execute(
+                    "SELECT version FROM schema_migrations ORDER BY version ASC"
+                ).fetchall()
+                if any(type(row["version"]) is not int for row in applied_version_rows):
+                    raise MigrationError("applied migration version type is invalid")
+                applied_versions = {row["version"] for row in applied_version_rows}
+                if (
+                    _CODE_MIGRATION_VERSION in applied_versions
+                    and _CODE_GRAPH_MIGRATION_VERSION not in applied_versions
+                ):
+                    # Validate all schema-5 history before acquiring the schema-6
+                    # write lock.  PRAGMA data_version is checked again after
+                    # BEGIN IMMEDIATE so a concurrent commit cannot invalidate
+                    # this preflight window.
+                    with self._read_transaction() as transaction:
+                        self._verify_code_schema_readiness(
+                            transaction,
+                            code_schema_definitions,
+                        )
+                        if transaction.execute(
+                            "SELECT 1 FROM harness_events WHERE event_type = ? LIMIT 1",
+                            (_CODE_GRAPH_BUILT_EVENT,),
+                        ).fetchone() is not None:
+                            raise MigrationError(
+                                "code graph events exist before schema 6"
+                            )
+                        data_version_row = transaction.execute(
+                            "PRAGMA data_version"
+                        ).fetchone()
+                        if (
+                            data_version_row is None
+                            or type(data_version_row[0]) is not int
+                        ):
+                            raise MigrationError(
+                                "code graph migration preflight version is invalid"
+                            )
+                        code_graph_upgrade_data_version = data_version_row[0]
             if memory_migration is not None:
                 self._probe_memory_fts5()
-            memory_migration_applied, skill_migration_applied, code_migration_applied = (
+            memory_migration_applied, skill_migration_applied, code_migration_applied, code_graph_migration_applied = (
                 self._verify_and_apply_migrations(
                     migrations,
                     memory_schema_definitions,
                     skill_schema_definitions,
                     recovery_schema_definitions,
                     code_schema_definitions,
+                    code_graph_schema_definitions,
+                    code_graph_upgrade_data_version,
                 )
             )
             if memory_schema_definitions is not None:
@@ -1382,13 +1660,15 @@ class SQLiteStorage:
                     )
                     self._verify_recovery_history_readiness(transaction)
             if code_schema_definitions is not None:
-                if not code_migration_applied:
-                    with self._read_transaction() as transaction:
-                        self._verify_code_schema_readiness(
-                            transaction,
-                            code_schema_definitions,
-                        )
+                with self._read_transaction() as transaction:
+                    self._verify_code_schema_readiness(
+                        transaction,
+                        code_schema_definitions,
+                        code_graph_schema_definitions,
+                    )
                 self._code_snapshot_ready = True
+            if code_graph_schema_definitions is not None:
+                self._code_graph_ready = True
         except (MigrationError, MemoryServiceError, StorageError, ValidationError):
             self.close()
             raise
@@ -1405,6 +1685,7 @@ class SQLiteStorage:
         self._memory_search_ready = False
         self._skill_repository_ready = False
         self._code_snapshot_ready = False
+        self._code_graph_ready = False
         if connection is not None:
             connection.close()
 
@@ -1889,8 +2170,8 @@ class SQLiteStorage:
         schema_version: int,
     ) -> HarnessEvent:
         self._require_connection()
-        if event_type == _CODE_SNAPSHOT_BUILT_EVENT:
-            raise StorageError("code snapshot audit events are storage-owned")
+        if event_type in {_CODE_SNAPSHOT_BUILT_EVENT, _CODE_GRAPH_BUILT_EVENT}:
+            raise StorageError("code audit events are storage-owned")
         try:
             with self._transaction() as transaction:
                 task = transaction.execute(
@@ -6720,16 +7001,47 @@ class SQLiteStorage:
         self,
         connection: sqlite3.Connection,
         expected_definitions: dict[str, str],
+        graph_definitions: dict[str, str] | None = None,
+        *,
+        verify_persisted_rows: bool = True,
     ) -> None:
-        """Verify the exact additive V3.0 schema and all persisted build facts."""
+        """Verify the exact additive V3.0/V3.1 schema and immutable facts."""
 
-        required_names = (
+        snapshot_required_names = (
             frozenset(_CODE_REQUIRED_TABLE_COLUMNS)
             | frozenset(_CODE_REQUIRED_INDEX_COLUMNS)
             | _CODE_REQUIRED_TRIGGER_NAMES
         )
-        if frozenset(expected_definitions) != required_names:
+        if frozenset(expected_definitions) != snapshot_required_names:
             raise MigrationError("code schema definition set is invalid")
+        graph_required_names = frozenset()
+        if graph_definitions is not None:
+            graph_required_names = (
+                frozenset(_CODE_GRAPH_REQUIRED_TABLE_COLUMNS)
+                | frozenset(_CODE_GRAPH_REQUIRED_INDEX_COLUMNS)
+                | _CODE_GRAPH_REQUIRED_TRIGGER_NAMES
+            )
+            if frozenset(graph_definitions) != graph_required_names:
+                raise MigrationError("code graph schema definition set is invalid")
+        required_names = snapshot_required_names | graph_required_names
+        all_definitions = dict(expected_definitions)
+        if graph_definitions is not None:
+            all_definitions.update(graph_definitions)
+        table_columns = dict(_CODE_REQUIRED_TABLE_COLUMNS)
+        index_columns: dict[str, tuple[object, ...]] = dict(_CODE_REQUIRED_INDEX_COLUMNS)
+        trigger_tables = dict(_CODE_REQUIRED_TRIGGER_TABLES)
+        index_tables = dict(_CODE_REQUIRED_INDEX_TABLES)
+        autoindex_signatures = dict(_CODE_REQUIRED_AUTOINDEX_SIGNATURES)
+        foreign_keys = dict(_CODE_REQUIRED_FOREIGN_KEYS)
+        unique_index_names = set(_CODE_UNIQUE_INDEX_NAMES)
+        if graph_definitions is not None:
+            table_columns.update(_CODE_GRAPH_REQUIRED_TABLE_COLUMNS)
+            index_columns.update(_CODE_GRAPH_REQUIRED_INDEX_COLUMNS)
+            trigger_tables.update(_CODE_GRAPH_REQUIRED_TRIGGER_TABLES)
+            index_tables.update(_CODE_GRAPH_REQUIRED_INDEX_TABLES)
+            autoindex_signatures.update(_CODE_GRAPH_REQUIRED_AUTOINDEX_SIGNATURES)
+            foreign_keys.update(_CODE_GRAPH_REQUIRED_FOREIGN_KEYS)
+            unique_index_names.update(_CODE_GRAPH_UNIQUE_INDEX_NAMES)
         placeholders = ",".join("?" for _ in required_names)
         try:
             rows = connection.execute(
@@ -6748,7 +7060,7 @@ class SQLiteStorage:
             raise MigrationError("code schema object set is incomplete")
         for name, row in objects.items():
             definition = row["sql"]
-            if not isinstance(definition, str) or _canonical_schema_sql(definition) != expected_definitions[name]:
+            if not isinstance(definition, str) or _canonical_schema_sql(definition) != all_definitions[name]:
                 raise MigrationError("code schema object differs")
 
         try:
@@ -6772,23 +7084,29 @@ class SQLiteStorage:
                 raise MigrationError("code schema has an unexpected object")
 
         try:
-            for table_name, expected_columns in _CODE_REQUIRED_TABLE_COLUMNS.items():
+            for table_name, expected_columns in table_columns.items():
                 row = objects[table_name]
                 if row["type"] != "table" or row["tbl_name"] != table_name:
                     raise MigrationError("code table definition is invalid")
                 columns = tuple(item["name"] for item in connection.execute(f'PRAGMA table_info("{table_name}")').fetchall())
                 if columns != expected_columns:
                     raise MigrationError("code table columns differ")
-            for index_name, expected_columns in _CODE_REQUIRED_INDEX_COLUMNS.items():
-                table_name = _CODE_REQUIRED_INDEX_TABLES[index_name]
+            for index_name, expected_columns in index_columns.items():
+                table_name = index_tables[index_name]
                 matches = [item for item in connection.execute(f'PRAGMA index_list("{table_name}")').fetchall() if item["name"] == index_name]
-                if len(matches) != 1 or bool(matches[0]["unique"]) != (index_name in _CODE_UNIQUE_INDEX_NAMES):
+                if len(matches) != 1 or bool(matches[0]["unique"]) != (index_name in unique_index_names):
                     raise MigrationError("code index flags differ")
-                info_rows = connection.execute(f'PRAGMA index_info("{index_name}")').fetchall()
-                columns = tuple(item["name"] for item in sorted(info_rows, key=lambda item: int(item["seqno"])))
+                info_rows = connection.execute(f'PRAGMA index_xinfo("{index_name}")').fetchall()
+                columns = tuple(
+                    item["name"]
+                    for item in sorted(
+                        (item for item in info_rows if int(item["key"]) == 1),
+                        key=lambda item: int(item["seqno"]),
+                    )
+                )
                 if columns != expected_columns:
                     raise MigrationError("code index columns differ")
-            for table_name, expected_signatures in _CODE_REQUIRED_AUTOINDEX_SIGNATURES.items():
+            for table_name, expected_signatures in autoindex_signatures.items():
                 actual_signatures: list[tuple[str, tuple[str, ...]]] = []
                 for index in connection.execute(f'PRAGMA index_list("{table_name}")').fetchall():
                     origin = str(index["origin"]).lower()
@@ -6804,11 +7122,11 @@ class SQLiteStorage:
                     actual_signatures.append((origin, columns))
                 if sorted(actual_signatures) != sorted(expected_signatures):
                     raise MigrationError("code autoindex inventory differs")
-            for trigger_name, table_name in _CODE_REQUIRED_TRIGGER_TABLES.items():
+            for trigger_name, table_name in trigger_tables.items():
                 row = objects[trigger_name]
                 if row["type"] != "trigger" or row["tbl_name"] != table_name:
                     raise MigrationError("code trigger table differs")
-            for table_name, expected_keys in _CODE_REQUIRED_FOREIGN_KEYS.items():
+            for table_name, expected_keys in foreign_keys.items():
                 groups: dict[int, list[sqlite3.Row]] = {}
                 for row in connection.execute(f'PRAGMA foreign_key_list("{table_name}")').fetchall():
                     groups.setdefault(int(row["id"]), []).append(row)
@@ -6835,9 +7153,24 @@ class SQLiteStorage:
             ).fetchone()
             if canonical_probe is None or canonical_probe["payload"] != '{"a":1,"z":0}':
                 raise MigrationError("code canonical JSON function is unavailable")
-            if connection.execute("PRAGMA foreign_key_check").fetchall():
-                raise MigrationError("code foreign-key check failed")
-            self._verify_code_persisted_rows(connection)
+            if verify_persisted_rows:
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise MigrationError("code foreign-key check failed")
+            elif graph_definitions is not None:
+                # Schema-5 history and its global FK state were preflighted
+                # before BEGIN IMMEDIATE and protected by data_version.  During
+                # the atomic schema-6 transaction inspect only the newly added,
+                # still-empty graph tables rather than rescanning all history.
+                for table_name in _CODE_GRAPH_REQUIRED_TABLE_COLUMNS:
+                    if connection.execute(
+                        f'PRAGMA foreign_key_check("{table_name}")'
+                    ).fetchall():
+                        raise MigrationError("code graph foreign-key check failed")
+            if verify_persisted_rows:
+                self._verify_code_persisted_rows(
+                    connection,
+                    graph_schema_present=graph_definitions is not None,
+                )
         except MigrationError:
             raise
         except (KeyError, IndexError, TypeError, ValueError, sqlite3.Error) as exc:
@@ -6857,13 +7190,28 @@ class SQLiteStorage:
         skill_schema_definitions: dict[str, str] | None,
         recovery_schema_definitions: dict[str, str] | None,
         code_schema_definitions: dict[str, str] | None,
-    ) -> tuple[bool, bool, bool]:
+        code_graph_schema_definitions: dict[str, str] | None,
+        code_graph_upgrade_data_version: int | None,
+    ) -> tuple[bool, bool, bool, bool]:
         discovered = {migration.version: migration for migration in migrations}
         memory_migration_applied = False
         skill_migration_applied = False
         code_migration_applied = False
+        code_graph_migration_applied = False
         try:
             with self._transaction() as transaction:
+                if code_graph_upgrade_data_version is not None:
+                    data_version_row = transaction.execute(
+                        "PRAGMA data_version"
+                    ).fetchone()
+                    if (
+                        data_version_row is None
+                        or type(data_version_row[0]) is not int
+                        or data_version_row[0] != code_graph_upgrade_data_version
+                    ):
+                        raise MigrationError(
+                            "database changed during code graph migration preflight"
+                        )
                 applied_rows = transaction.execute(
                     """
                     SELECT version, name, checksum
@@ -6920,6 +7268,13 @@ class SQLiteStorage:
                     # Full V3 readiness can scan every immutable build and must
                     # run after this checksum transaction releases its write lock.
                     code_migration_applied = False
+                if (
+                    _CODE_GRAPH_MIGRATION_VERSION in applied_versions
+                    and code_graph_schema_definitions is not None
+                ):
+                    # As for schema 5, inspect all historical graph rows only
+                    # after this checksum transaction releases its write lock.
+                    code_graph_migration_applied = False
 
                 if (
                     _SKILL_MIGRATION_VERSION in discovered
@@ -6997,6 +7352,24 @@ class SQLiteStorage:
                             code_schema_definitions,
                         )
                         code_migration_applied = True
+                    if (
+                        migration.version == _CODE_GRAPH_MIGRATION_VERSION
+                        and migration.name == _CODE_GRAPH_MIGRATION_NAME
+                    ):
+                        if (
+                            code_schema_definitions is None
+                            or code_graph_schema_definitions is None
+                        ):
+                            raise MigrationError(
+                                "code graph migration schema definitions are unavailable"
+                            )
+                        self._verify_code_schema_readiness(
+                            transaction,
+                            code_schema_definitions,
+                            code_graph_schema_definitions,
+                            verify_persisted_rows=False,
+                        )
+                        code_graph_migration_applied = True
                 if (
                     _RECOVERY_MIGRATION_VERSION in discovered
                     and recovery_schema_definitions is not None
@@ -7017,7 +7390,12 @@ class SQLiteStorage:
             raise
         except sqlite3.Error as exc:
             raise MigrationError("migration application failed") from exc
-        return memory_migration_applied, skill_migration_applied, code_migration_applied
+        return (
+            memory_migration_applied,
+            skill_migration_applied,
+            code_migration_applied,
+            code_graph_migration_applied,
+        )
 
     def _discover_migrations(self) -> list[_Migration]:
         try:
@@ -7091,6 +7469,13 @@ class SQLiteStorage:
             raise MigrationError(
                 f"migration version {_CODE_MIGRATION_VERSION:04d} must be "
                 f"named {_CODE_MIGRATION_NAME}"
+            )
+        if len(ordered) >= _CODE_GRAPH_MIGRATION_VERSION and (
+            ordered[_CODE_GRAPH_MIGRATION_VERSION - 1].name != _CODE_GRAPH_MIGRATION_NAME
+        ):
+            raise MigrationError(
+                f"migration version {_CODE_GRAPH_MIGRATION_VERSION:04d} must be "
+                f"named {_CODE_GRAPH_MIGRATION_NAME}"
             )
         return ordered
 
@@ -7806,7 +8191,12 @@ class SQLiteStorage:
                 "code snapshot foreign-key reachability failed",
             )
 
-    def _verify_code_persisted_rows(self, connection: sqlite3.Connection) -> None:
+    def _verify_code_persisted_rows(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        graph_schema_present: bool = False,
+    ) -> None:
         try:
             rows = connection.execute(
                 "SELECT * FROM code_snapshot_builds ORDER BY created_at ASC, build_id ASC"
@@ -7865,8 +8255,42 @@ class SQLiteStorage:
                         "code audit event differs from its build",
                     )
                 self._verify_code_build_rows(connection, build)
+            if graph_schema_present:
+                graph_rows = connection.execute(
+                    "SELECT * FROM code_graph_builds ORDER BY created_at ASC, graph_build_id ASC"
+                ).fetchall()
+                for row in graph_rows:
+                    graph = self._code_graph_from_row(row)
+                    self._code_load_operation_task(connection, graph.operation_task_id)
+                    self._verify_code_graph_rows(connection, graph)
+                graph_event_rows = connection.execute(
+                    """
+                    SELECT event_id FROM harness_events
+                    WHERE event_type = ? ORDER BY sequence ASC
+                    """,
+                    (_CODE_GRAPH_BUILT_EVENT,),
+                ).fetchall()
+                for event_row in graph_event_rows:
+                    event_id = event_row["event_id"]
+                    if type(event_id) is not str:
+                        raise CodeSnapshotError(
+                            CodeFailureCode.GRAPH_CORRUPTION,
+                            "code graph audit event identity is invalid",
+                        )
+                    linked = connection.execute(
+                        "SELECT * FROM code_graph_builds WHERE audit_event_id = ?",
+                        (event_id,),
+                    ).fetchall()
+                    if len(linked) != 1:
+                        raise CodeSnapshotError(
+                            CodeFailureCode.GRAPH_CORRUPTION,
+                            "code graph audit event is not linked exactly once",
+                        )
+                    graph = self._code_graph_from_row(linked[0])
+                    self._verify_code_graph_rows(connection, graph)
         except CodeSnapshotError as exc:
-            raise MigrationError(f"code snapshot history is corrupt: {exc.code}") from exc
+            kind = "code graph" if exc.code is CodeFailureCode.GRAPH_CORRUPTION else "code snapshot"
+            raise MigrationError(f"{kind} history is corrupt: {exc.code}") from exc
         except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
             raise MigrationError("code snapshot history validation failed") from exc
 
@@ -8553,6 +8977,1866 @@ class SQLiteStorage:
             raise
         except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
             raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "file list failed") from exc
+
+    # ------------------------------------------------------------------
+    # V3.1 deterministic code graph repository
+    # ------------------------------------------------------------------
+
+    def _require_code_graph_ready(self) -> sqlite3.Connection:
+        connection = self._require_code_snapshot_ready()
+        if not self._code_graph_ready:
+            raise StorageError("code graph repository is not initialized")
+        return connection
+
+    @classmethod
+    def _code_graph_from_row(cls, row: sqlite3.Row) -> CodeGraphBuild:
+        try:
+            text_fields = (
+                "graph_build_id", "snapshot_build_id", "operation_task_id",
+                "parser_profile_id", "parser_runtime_id", "parser_status",
+                "symbol_sha256", "edge_sha256", "omission_sha256", "graph_sha256",
+                "created_at", "audit_event_id", "actor", "trace_id",
+                "audit_payload_json", "audit_payload_sha256",
+            )
+            if any(type(row[field]) is not str for field in text_fields):
+                raise TypeError("code graph text field has an invalid SQLite type")
+            integer_fields = ("symbol_count", "edge_count", "omission_count")
+            if any(type(row[field]) is not int for field in integer_fields):
+                raise TypeError("code graph integer field has an invalid SQLite type")
+            return CodeGraphBuild(
+                graph_build_id=row["graph_build_id"],
+                snapshot_build_id=row["snapshot_build_id"],
+                operation_task_id=row["operation_task_id"],
+                parser_profile_id=row["parser_profile_id"],
+                parser_runtime_id=row["parser_runtime_id"],
+                parser_status=row["parser_status"],
+                symbol_count=row["symbol_count"],
+                edge_count=row["edge_count"],
+                omission_count=row["omission_count"],
+                symbol_sha256=row["symbol_sha256"],
+                edge_sha256=row["edge_sha256"],
+                omission_sha256=row["omission_sha256"],
+                graph_sha256=row["graph_sha256"],
+                created_at=row["created_at"],
+                audit_event_id=row["audit_event_id"],
+                actor=row["actor"],
+                trace_id=row["trace_id"],
+                audit_payload_json=row["audit_payload_json"],
+                audit_payload_sha256=row["audit_payload_sha256"],
+            )
+        except (RecursionError, OverflowError):
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "persisted code graph build is invalid",
+            ) from None
+        except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "persisted code graph build is invalid",
+            ) from exc
+
+    @classmethod
+    def _code_graph_symbol_from_row(cls, row: sqlite3.Row) -> CodeSymbol:
+        try:
+            text_fields = (
+                "graph_build_id", "symbol_id", "file_id", "kind", "qualified_name",
+                "symbol_sha256",
+            )
+            if any(type(row[field]) is not str for field in text_fields):
+                raise TypeError("code graph symbol text field has an invalid SQLite type")
+            parent = row["parent_symbol_id"]
+            if parent is not None and type(parent) is not str:
+                raise TypeError("code graph symbol parent has an invalid SQLite type")
+            integer_fields = ("start_line", "start_col_utf8", "end_line", "end_col_utf8")
+            if any(type(row[field]) is not int for field in integer_fields):
+                raise TypeError("code graph symbol integer field has an invalid SQLite type")
+            return CodeSymbol(
+                symbol_id=row["symbol_id"],
+                graph_build_id=row["graph_build_id"],
+                file_id=row["file_id"],
+                kind=row["kind"],
+                qualified_name=row["qualified_name"],
+                parent_symbol_id=parent,
+                start_line=row["start_line"],
+                start_col_utf8=row["start_col_utf8"],
+                end_line=row["end_line"],
+                end_col_utf8=row["end_col_utf8"],
+                symbol_sha256=row["symbol_sha256"],
+            )
+        except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "persisted code graph symbol is invalid",
+            ) from exc
+
+    @classmethod
+    def _code_graph_edge_from_row(cls, row: sqlite3.Row) -> CodeEdge:
+        try:
+            text_fields = (
+                "graph_build_id", "edge_id", "kind", "source_node_kind", "source_node_id",
+                "destination_node_kind", "destination_node_id", "source_file_id", "certainty",
+                "edge_sha256",
+            )
+            if any(type(row[field]) is not str for field in text_fields):
+                raise TypeError("code graph edge text field has an invalid SQLite type")
+            integer_fields = ("start_line", "start_col_utf8", "end_line", "end_col_utf8")
+            if any(type(row[field]) is not int for field in integer_fields):
+                raise TypeError("code graph edge integer field has an invalid SQLite type")
+            return CodeEdge(
+                edge_id=row["edge_id"],
+                graph_build_id=row["graph_build_id"],
+                kind=row["kind"],
+                source_node=NodeRef(row["source_node_kind"], row["source_node_id"]),
+                destination_node=NodeRef(row["destination_node_kind"], row["destination_node_id"]),
+                source_file_id=row["source_file_id"],
+                start_line=row["start_line"],
+                start_col_utf8=row["start_col_utf8"],
+                end_line=row["end_line"],
+                end_col_utf8=row["end_col_utf8"],
+                certainty=row["certainty"],
+                edge_sha256=row["edge_sha256"],
+            )
+        except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "persisted code graph edge is invalid",
+            ) from exc
+
+    @classmethod
+    def _code_graph_omission_from_row(cls, row: sqlite3.Row) -> CodeGraphOmission:
+        try:
+            text_fields = (
+                "graph_build_id", "omission_id", "file_id", "reason", "omission_sha256",
+            )
+            if any(type(row[field]) is not str for field in text_fields):
+                raise TypeError("code graph omission text field has an invalid SQLite type")
+            target = row["target_sha256"]
+            if target is not None and type(target) is not str:
+                raise TypeError("code graph omission target has an invalid SQLite type")
+            if type(row["omission_ordinal"]) is not int:
+                raise TypeError("code graph omission ordinal has an invalid SQLite type")
+            coordinates = tuple(
+                row[field]
+                for field in ("start_line", "start_col_utf8", "end_line", "end_col_utf8")
+            )
+            if any(value is not None and type(value) is not int for value in coordinates):
+                raise TypeError("code graph omission coordinate has an invalid SQLite type")
+            return CodeGraphOmission(
+                omission_id=row["omission_id"],
+                graph_build_id=row["graph_build_id"],
+                file_id=row["file_id"],
+                omission_ordinal=row["omission_ordinal"],
+                reason=row["reason"],
+                start_line=coordinates[0],
+                start_col_utf8=coordinates[1],
+                end_line=coordinates[2],
+                end_col_utf8=coordinates[3],
+                target_sha256=target,
+                omission_sha256=row["omission_sha256"],
+            )
+        except (IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "persisted code graph omission is invalid",
+            ) from exc
+
+    @staticmethod
+    def _code_graph_value(graph: CodeGraphBuild) -> dict[str, object]:
+        return {
+            "actor": graph.actor,
+            "audit_event_id": graph.audit_event_id,
+            "audit_payload_json": graph.audit_payload_json,
+            "audit_payload_sha256": graph.audit_payload_sha256,
+            "created_at": graph.created_at,
+            "edge_count": graph.edge_count,
+            "edge_sha256": graph.edge_sha256,
+            "graph_build_id": graph.graph_build_id,
+            "graph_sha256": graph.graph_sha256,
+            "omission_count": graph.omission_count,
+            "omission_sha256": graph.omission_sha256,
+            "operation_task_id": graph.operation_task_id,
+            "parser_profile_id": graph.parser_profile_id,
+            "parser_runtime_id": graph.parser_runtime_id,
+            "parser_status": graph.parser_status,
+            "snapshot_build_id": graph.snapshot_build_id,
+            "symbol_count": graph.symbol_count,
+            "symbol_sha256": graph.symbol_sha256,
+            "trace_id": graph.trace_id,
+        }
+
+    @staticmethod
+    def _code_graph_symbol_value(symbol: CodeSymbol) -> dict[str, object]:
+        return {
+            "end_col_utf8": symbol.end_col_utf8,
+            "end_line": symbol.end_line,
+            "file_id": symbol.file_id,
+            "graph_build_id": symbol.graph_build_id,
+            "kind": symbol.kind,
+            "parent_symbol_id": symbol.parent_symbol_id,
+            "qualified_name": symbol.qualified_name,
+            "start_col_utf8": symbol.start_col_utf8,
+            "start_line": symbol.start_line,
+            "symbol_id": symbol.symbol_id,
+            "symbol_sha256": symbol.symbol_sha256,
+        }
+
+    @staticmethod
+    def _code_graph_edge_value(edge: CodeEdge) -> dict[str, object]:
+        return {
+            "certainty": edge.certainty,
+            "destination_node": {"node_id": edge.destination_node.node_id, "node_kind": edge.destination_node.node_kind},
+            "edge_id": edge.edge_id,
+            "edge_sha256": edge.edge_sha256,
+            "end_col_utf8": edge.end_col_utf8,
+            "end_line": edge.end_line,
+            "graph_build_id": edge.graph_build_id,
+            "kind": edge.kind,
+            "source_file_id": edge.source_file_id,
+            "source_node": {"node_id": edge.source_node.node_id, "node_kind": edge.source_node.node_kind},
+            "start_col_utf8": edge.start_col_utf8,
+            "start_line": edge.start_line,
+        }
+
+    @staticmethod
+    def _code_graph_omission_value(omission: CodeGraphOmission) -> dict[str, object]:
+        return {
+            "end_col_utf8": omission.end_col_utf8,
+            "end_line": omission.end_line,
+            "file_id": omission.file_id,
+            "graph_build_id": omission.graph_build_id,
+            "omission_id": omission.omission_id,
+            "omission_ordinal": omission.omission_ordinal,
+            "omission_sha256": omission.omission_sha256,
+            "reason": omission.reason,
+            "start_col_utf8": omission.start_col_utf8,
+            "start_line": omission.start_line,
+            "target_sha256": omission.target_sha256,
+        }
+
+    @staticmethod
+    def _code_graph_symbol_sort_key(symbol: CodeSymbol) -> tuple[object, ...]:
+        return (
+            symbol.file_id, symbol.start_line, symbol.start_col_utf8, symbol.end_line,
+            symbol.end_col_utf8, symbol.kind, symbol.qualified_name, symbol.symbol_id,
+        )
+
+    @staticmethod
+    def _code_graph_edge_sort_key(edge: CodeEdge) -> tuple[object, ...]:
+        return (
+            edge.source_file_id, edge.start_line, edge.start_col_utf8, edge.end_line,
+            edge.end_col_utf8, edge.kind, edge.source_node.node_kind, edge.source_node.node_id,
+            edge.destination_node.node_kind, edge.destination_node.node_id, edge.edge_id,
+        )
+
+    @staticmethod
+    def _code_graph_omission_sort_key(omission: CodeGraphOmission) -> tuple[object, ...]:
+        present = omission.start_line is not None
+        target_present = omission.target_sha256 is not None
+        return (
+            omission.file_id, 1 if present else 0,
+            omission.start_line if present else 0,
+            omission.start_col_utf8 if present else 0,
+            omission.end_line if present else 0,
+            omission.end_col_utf8 if present else 0,
+            omission.reason, 1 if target_present else 0,
+            omission.target_sha256 if target_present else "",
+            omission.omission_ordinal, omission.omission_id,
+        )
+
+    @staticmethod
+    def _code_graph_audit_payload(
+        *,
+        snapshot_build_id: str,
+        graph_build_id: str,
+        operation_task_id: str,
+        parent_event_id: str | None,
+        parser_profile_id: str,
+        parser_runtime_id: str,
+        parser_status: str,
+        symbol_count: int,
+        edge_count: int,
+        omission_count: int,
+        symbol_sha256: str,
+        edge_sha256: str,
+        omission_sha256: str,
+        graph_sha256: str,
+        actor: str,
+        trace_id: str,
+    ) -> str:
+        return canonicalize_event_payload(
+            {
+                "actor": actor,
+                "edge_count": edge_count,
+                "edge_sha256": edge_sha256,
+                "event_kind": _CODE_GRAPH_BUILT_EVENT,
+                "graph_build_id": graph_build_id,
+                "graph_sha256": graph_sha256,
+                "omission_count": omission_count,
+                "omission_sha256": omission_sha256,
+                "parent_event_id": parent_event_id,
+                "parser_profile_id": parser_profile_id,
+                "parser_runtime_id": parser_runtime_id,
+                "parser_status": parser_status,
+                "schema_version": 1,
+                "snapshot_build_id": snapshot_build_id,
+                "symbol_count": symbol_count,
+                "symbol_sha256": symbol_sha256,
+                "task_id": operation_task_id,
+                "trace_id": trace_id,
+            }
+        )
+
+    def _code_graph_validate_snapshot_input(
+        self,
+        *,
+        snapshot: CodeSourceSnapshot,
+        build: CodeSnapshotBuild,
+        files: tuple[CodeFileFact, ...],
+    ) -> None:
+        validate_code_graph_parser_boundary(snapshot)
+        if (
+            snapshot.project_id != build.project_id
+            or snapshot.operation_task_id != build.operation_task_id
+            or snapshot.workspace_root_sha256 != build.workspace_root_sha256
+            or snapshot.capture_provenance != build.capture_provenance
+            or snapshot.parser_profile_id != build.parser_profile_id
+            or snapshot.manifest_sha256 != build.manifest_sha256
+            or len(snapshot.files) != len(files)
+        ):
+            raise CodeSnapshotError(CodeFailureCode.DIGEST_MISMATCH, "code graph snapshot differs")
+        for ordinal, (source_file, fact) in enumerate(zip(snapshot.files, files, strict=True)):
+            source_provenance_sha256 = (
+                hashlib.sha256(source_file.source_provenance.encode("utf-8")).hexdigest()
+                if source_file.source_provenance is not None
+                else None
+            )
+            if (
+                fact.file_ordinal != ordinal
+                or fact.path_posix != source_file.path_posix
+                or fact.language != source_file.language
+                or fact.source_provenance_sha256 != source_provenance_sha256
+                or fact.byte_length != source_file.byte_length
+                or fact.content_sha256 != source_file.content_sha256
+                or fact.file_id != code_file_id(build.manifest_sha256, source_file.path_posix)
+                or fact.file_sha256 != code_file_sha256(source_file, build.parser_profile_id)
+            ):
+                raise CodeSnapshotError(CodeFailureCode.DIGEST_MISMATCH, "code graph source bytes differ")
+
+    def _verify_code_graph_rows(
+        self,
+        connection: sqlite3.Connection,
+        graph: CodeGraphBuild,
+    ) -> tuple[tuple[CodeSymbol, ...], tuple[CodeEdge, ...], tuple[CodeGraphOmission, ...]]:
+        """Recompute every persisted V3.1 fact without consulting live source."""
+
+        try:
+            validate_code_graph_runtime()
+            snapshot_row = connection.execute(
+                "SELECT * FROM code_snapshot_builds WHERE build_id = ?",
+                (graph.snapshot_build_id,),
+            ).fetchone()
+            if snapshot_row is None:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph snapshot is absent")
+            snapshot = self._code_build_from_row(snapshot_row)
+            self._code_validate_operation_task(
+                connection,
+                graph.operation_task_id,
+                snapshot.workspace_root_sha256,
+                require_nonterminal=False,
+            )
+            snapshot_files = self._verify_code_build_rows(connection, snapshot)
+            if (
+                graph.operation_task_id != snapshot.operation_task_id
+                or graph.parser_profile_id != CODE_PARSER_PROFILE_PYTHON_AST_3_11_15_CANONICAL_V1
+                or graph.parser_profile_id != snapshot.parser_profile_id
+                or graph.parser_runtime_id != CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15
+                or graph.parser_status != CODE_PARSER_STATUS_PARSED
+            ):
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph scope or parser differs")
+            file_paths = {item.file_id: item.path_posix for item in snapshot_files}
+            symbol_rows = connection.execute(
+                """
+                SELECT * FROM code_graph_symbols
+                WHERE graph_build_id = ?
+                ORDER BY file_id ASC, start_line ASC, start_col_utf8 ASC, end_line ASC,
+                         end_col_utf8 ASC, kind ASC, qualified_name ASC, symbol_id ASC
+                """,
+                (graph.graph_build_id,),
+            ).fetchall()
+            symbols = tuple(self._code_graph_symbol_from_row(row) for row in symbol_rows)
+            if len(symbols) != graph.symbol_count or len(symbols) > MAX_SYMBOLS_PER_BUILD:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph symbol count differs")
+            if tuple(sorted(symbols, key=self._code_graph_symbol_sort_key)) != symbols:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph symbol order differs")
+            symbols_by_id = {item.symbol_id: item for item in symbols}
+            if len(symbols_by_id) != len(symbols):
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph symbol identity differs")
+            modules_by_file: dict[str, list[CodeSymbol]] = {}
+            symbol_counts_by_file: dict[str, int] = {}
+            for symbol in symbols:
+                if symbol.graph_build_id != graph.graph_build_id or symbol.file_id not in file_paths:
+                    raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph symbol reachability differs")
+                symbol_counts_by_file[symbol.file_id] = (
+                    symbol_counts_by_file.get(symbol.file_id, 0) + 1
+                )
+                if symbol_counts_by_file[symbol.file_id] > MAX_SYMBOLS_PER_FILE:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "graph per-file symbol count differs",
+                    )
+                try:
+                    _code_graph_validate_qualified_name(
+                        kind=symbol.kind,
+                        qualified_name=symbol.qualified_name,
+                    )
+                except ValidationError:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "graph symbol qualified name differs",
+                    ) from None
+                expected_id = code_symbol_id(
+                    snapshot_manifest_sha256=snapshot.manifest_sha256,
+                    parser_runtime_id=graph.parser_runtime_id,
+                    file_id=symbol.file_id,
+                    file_path=file_paths[symbol.file_id],
+                    qualified_name=symbol.qualified_name,
+                    kind=symbol.kind,
+                    start_line=symbol.start_line,
+                    start_col_utf8=symbol.start_col_utf8,
+                    end_line=symbol.end_line,
+                    end_col_utf8=symbol.end_col_utf8,
+                )
+                if symbol.symbol_id != expected_id:
+                    raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph symbol digest differs")
+                if symbol.kind == "module":
+                    modules_by_file.setdefault(symbol.file_id, []).append(symbol)
+                    if symbol.parent_symbol_id is not None or symbol.qualified_name != "<module>":
+                        raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph module differs")
+                else:
+                    parent = (
+                        symbols_by_id.get(symbol.parent_symbol_id)
+                        if symbol.parent_symbol_id is not None
+                        else None
+                    )
+                    if (
+                        parent is None
+                        or parent.file_id != symbol.file_id
+                        or parent.kind
+                        not in {
+                            "module", "class", "function", "async_function",
+                            "method", "async_method",
+                        }
+                    ):
+                        raise CodeSnapshotError(
+                            CodeFailureCode.GRAPH_CORRUPTION,
+                            "graph symbol parent differs",
+                        )
+                    if parent.kind == "module":
+                        component = symbol.qualified_name
+                    else:
+                        prefix = f"{parent.qualified_name}."
+                        component = (
+                            symbol.qualified_name[len(prefix):]
+                            if symbol.qualified_name.startswith(prefix)
+                            else ""
+                        )
+                    if (
+                        not component
+                        or "." in component
+                        or (component == "*" and symbol.kind != "import_binding")
+                        or (
+                            component != "*"
+                            and (
+                                not component.isidentifier()
+                                or keyword.iskeyword(component)
+                            )
+                        )
+                    ):
+                        raise CodeSnapshotError(
+                            CodeFailureCode.GRAPH_CORRUPTION,
+                            "graph symbol qualified name differs",
+                        )
+            if set(modules_by_file) != set(file_paths) or any(len(items) != 1 for items in modules_by_file.values()):
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph module coverage differs")
+            cursor_request = CodeSymbolListRequest(
+                graph.operation_task_id,
+                graph.snapshot_build_id,
+                graph.graph_build_id,
+                graph.graph_sha256,
+                1,
+            )
+            try:
+                for symbol in symbols:
+                    self._code_graph_symbol_cursor(
+                        request=cursor_request,
+                        symbol=symbol,
+                    )
+            except ValidationError:
+                raise CodeSnapshotError(
+                    CodeFailureCode.GRAPH_CORRUPTION,
+                    "graph symbol cursor exceeds its bound",
+                ) from None
+            edge_rows = connection.execute(
+                """
+                SELECT * FROM code_graph_edges
+                WHERE graph_build_id = ?
+                ORDER BY source_file_id ASC, start_line ASC, start_col_utf8 ASC, end_line ASC,
+                         end_col_utf8 ASC, kind ASC, source_node_kind ASC, source_node_id ASC,
+                         destination_node_kind ASC, destination_node_id ASC, edge_id ASC
+                """,
+                (graph.graph_build_id,),
+            ).fetchall()
+            edges = tuple(self._code_graph_edge_from_row(row) for row in edge_rows)
+            if len(edges) != graph.edge_count or len(edges) > MAX_EDGES_PER_BUILD:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph edge count differs")
+            if tuple(sorted(edges, key=self._code_graph_edge_sort_key)) != edges:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph edge order differs")
+            node_ids = {("file", file_id) for file_id in file_paths}
+            node_ids.update(("symbol", symbol_id) for symbol_id in symbols_by_id)
+            for edge in edges:
+                if (
+                    edge.graph_build_id != graph.graph_build_id
+                    or edge.source_file_id not in file_paths
+                    or (edge.source_node.node_kind, edge.source_node.node_id) not in node_ids
+                    or (edge.destination_node.node_kind, edge.destination_node.node_id) not in node_ids
+                ):
+                    raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph edge endpoint differs")
+                source_symbol = (
+                    symbols_by_id.get(edge.source_node.node_id)
+                    if edge.source_node.node_kind == "symbol"
+                    else None
+                )
+                destination_symbol = (
+                    symbols_by_id.get(edge.destination_node.node_id)
+                    if edge.destination_node.node_kind == "symbol"
+                    else None
+                )
+                if (
+                    edge.source_node.node_kind == "file"
+                    and edge.source_node.node_id != edge.source_file_id
+                ) or (
+                    edge.source_node.node_kind == "symbol"
+                    and (
+                        source_symbol is None
+                        or source_symbol.file_id != edge.source_file_id
+                    )
+                ):
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "graph edge source file differs",
+                    )
+                edge_span = (
+                    edge.start_line,
+                    edge.start_col_utf8,
+                    edge.end_line,
+                    edge.end_col_utf8,
+                )
+                destination_span = (
+                    (
+                        destination_symbol.start_line,
+                        destination_symbol.start_col_utf8,
+                        destination_symbol.end_line,
+                        destination_symbol.end_col_utf8,
+                    )
+                    if destination_symbol is not None
+                    else None
+                )
+                relation_is_valid = False
+                if edge.kind == "contains":
+                    relation_is_valid = (
+                        destination_symbol is not None
+                        and destination_symbol.file_id == edge.source_file_id
+                        and destination_span == edge_span
+                        and (
+                            (
+                                edge.source_node.node_kind == "file"
+                                and destination_symbol.kind == "module"
+                                and destination_symbol.parent_symbol_id is None
+                            )
+                            or (
+                                edge.source_node.node_kind == "symbol"
+                                and destination_symbol.parent_symbol_id
+                                == edge.source_node.node_id
+                            )
+                        )
+                    )
+                elif edge.kind == "defines":
+                    parent = (
+                        symbols_by_id.get(destination_symbol.parent_symbol_id)
+                        if destination_symbol is not None
+                        and destination_symbol.parent_symbol_id is not None
+                        else None
+                    )
+                    relation_is_valid = (
+                        destination_symbol is not None
+                        and destination_symbol.kind != "module"
+                        and destination_symbol.file_id == edge.source_file_id
+                        and destination_span == edge_span
+                        and (
+                            (
+                                edge.source_node.node_kind == "file"
+                                and parent is not None
+                                and parent.kind == "module"
+                                and parent.file_id == edge.source_file_id
+                            )
+                            or (
+                                edge.source_node.node_kind == "symbol"
+                                and destination_symbol.parent_symbol_id
+                                == edge.source_node.node_id
+                            )
+                        )
+                    )
+                elif edge.kind == "imports":
+                    relation_is_valid = (
+                        edge.source_node.node_kind == "file"
+                        and edge.destination_node.node_kind == "file"
+                    )
+                elif edge.kind == "references":
+                    relation_is_valid = (
+                        source_symbol is not None
+                        and destination_symbol is not None
+                        and source_symbol.file_id == edge.source_file_id
+                        and destination_symbol.file_id == edge.source_file_id
+                    )
+                elif edge.kind == "inherits":
+                    relation_is_valid = (
+                        source_symbol is not None
+                        and destination_symbol is not None
+                        and source_symbol.kind == "class"
+                        and destination_symbol.kind == "class"
+                        and source_symbol.file_id == edge.source_file_id
+                        and destination_symbol.file_id == edge.source_file_id
+                    )
+                if not relation_is_valid:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "graph edge relation differs",
+                    )
+                expected_id = code_edge_id(
+                    snapshot_manifest_sha256=snapshot.manifest_sha256,
+                    kind=edge.kind,
+                    source_node=edge.source_node,
+                    destination_node=edge.destination_node,
+                    source_file_id=edge.source_file_id,
+                    start_line=edge.start_line,
+                    start_col_utf8=edge.start_col_utf8,
+                    end_line=edge.end_line,
+                    end_col_utf8=edge.end_col_utf8,
+                    certainty=edge.certainty,
+                )
+                if edge.edge_id != expected_id:
+                    raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph edge digest differs")
+            omission_rows = connection.execute(
+                """
+                SELECT * FROM code_graph_omissions
+                WHERE graph_build_id = ?
+                ORDER BY file_id ASC, (start_line IS NOT NULL) ASC, COALESCE(start_line, 0) ASC,
+                         COALESCE(start_col_utf8, 0) ASC, COALESCE(end_line, 0) ASC,
+                         COALESCE(end_col_utf8, 0) ASC, reason ASC, (target_sha256 IS NOT NULL) ASC,
+                         COALESCE(target_sha256, '') ASC, omission_ordinal ASC, omission_id ASC
+                """,
+                (graph.graph_build_id,),
+            ).fetchall()
+            omissions = tuple(self._code_graph_omission_from_row(row) for row in omission_rows)
+            if len(omissions) != graph.omission_count or len(omissions) > MAX_GRAPH_OMISSIONS_PER_BUILD:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph omission count differs")
+            if tuple(sorted(omissions, key=self._code_graph_omission_sort_key)) != omissions:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph omission order differs")
+            ordinals_by_file: dict[str, list[int]] = {}
+            for omission in omissions:
+                if omission.graph_build_id != graph.graph_build_id or omission.file_id not in file_paths:
+                    raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph omission reachability differs")
+                expected_id = code_omission_id(
+                    snapshot_manifest_sha256=snapshot.manifest_sha256,
+                    file_id=omission.file_id,
+                    omission_ordinal=omission.omission_ordinal,
+                    reason=omission.reason,
+                    start_line=omission.start_line,
+                    start_col_utf8=omission.start_col_utf8,
+                    end_line=omission.end_line,
+                    end_col_utf8=omission.end_col_utf8,
+                    target_sha256=omission.target_sha256,
+                )
+                if omission.omission_id != expected_id:
+                    raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph omission digest differs")
+                ordinals_by_file.setdefault(omission.file_id, []).append(omission.omission_ordinal)
+            if any(tuple(sorted(values)) != tuple(range(len(values))) for values in ordinals_by_file.values()):
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph omission ordinals differ")
+            symbol_digest = code_graph_children_sha256(
+                child_kind="symbol",
+                ordered_row_sha256=tuple(item.symbol_sha256 for item in symbols),
+            )
+            edge_digest = code_graph_children_sha256(
+                child_kind="edge",
+                ordered_row_sha256=tuple(item.edge_sha256 for item in edges),
+            )
+            omission_digest = code_graph_children_sha256(
+                child_kind="omission",
+                ordered_row_sha256=tuple(item.omission_sha256 for item in omissions),
+            )
+            expected_graph_sha = code_graph_sha256(
+                snapshot_build_sha256=snapshot.build_sha256,
+                snapshot_manifest_sha256=snapshot.manifest_sha256,
+                parser_profile_id=graph.parser_profile_id,
+                parser_runtime_id=graph.parser_runtime_id,
+                parser_status=graph.parser_status,
+                symbol_count=graph.symbol_count,
+                edge_count=graph.edge_count,
+                omission_count=graph.omission_count,
+                symbol_sha256=symbol_digest,
+                edge_sha256=edge_digest,
+                omission_sha256=omission_digest,
+            )
+            if (
+                graph.symbol_sha256 != symbol_digest
+                or graph.edge_sha256 != edge_digest
+                or graph.omission_sha256 != omission_digest
+                or graph.graph_sha256 != expected_graph_sha
+            ):
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph aggregate differs")
+            event_row = connection.execute(
+                """
+                SELECT sequence, event_id, task_id, event_type, actor, trace_id,
+                       parent_event_id, payload_json, occurred_at, schema_version
+                FROM harness_events WHERE event_id = ?
+                """,
+                (graph.audit_event_id,),
+            ).fetchone()
+            if event_row is None:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph audit event is absent")
+            event = self._context_event_from_row(event_row)
+            parent_row = connection.execute(
+                """
+                SELECT event_id FROM harness_events
+                WHERE task_id = ? AND sequence < ?
+                ORDER BY sequence DESC LIMIT 1
+                """,
+                (graph.operation_task_id, event.sequence),
+            ).fetchone()
+            if parent_row is not None and type(parent_row["event_id"]) is not str:
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph parent event type differs")
+            expected_parent = parent_row["event_id"] if parent_row is not None else None
+            expected_payload = self._code_graph_audit_payload(
+                snapshot_build_id=graph.snapshot_build_id,
+                graph_build_id=graph.graph_build_id,
+                operation_task_id=graph.operation_task_id,
+                parent_event_id=expected_parent,
+                parser_profile_id=graph.parser_profile_id,
+                parser_runtime_id=graph.parser_runtime_id,
+                parser_status=graph.parser_status,
+                symbol_count=graph.symbol_count,
+                edge_count=graph.edge_count,
+                omission_count=graph.omission_count,
+                symbol_sha256=graph.symbol_sha256,
+                edge_sha256=graph.edge_sha256,
+                omission_sha256=graph.omission_sha256,
+                graph_sha256=graph.graph_sha256,
+                actor=graph.actor,
+                trace_id=graph.trace_id,
+            )
+            if (
+                event.task_id != graph.operation_task_id
+                or event.event_type != _CODE_GRAPH_BUILT_EVENT
+                or event.schema_version != EVENT_SCHEMA_VERSION
+                or event.actor != graph.actor
+                or event.trace_id != graph.trace_id
+                or event.parent_event_id != expected_parent
+                or event.occurred_at != graph.created_at
+                or event.payload_json != graph.audit_payload_json
+                or event.payload_json != expected_payload
+                or hashlib.sha256(event.payload_json.encode("utf-8")).hexdigest()
+                != graph.audit_payload_sha256
+            ):
+                raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph audit event differs")
+            return symbols, edges, omissions
+        except CodeSnapshotError as exc:
+            if exc.code is CodeFailureCode.BUILD_IDENTITY_MISMATCH:
+                raise
+            raise
+        except (RecursionError, OverflowError):
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "code graph verification failed",
+            ) from None
+        except (sqlite3.Error, IndexError, KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "code graph verification failed",
+            ) from exc
+
+    @staticmethod
+    def _code_graph_symbol_insert_order(symbols: tuple[CodeSymbol, ...]) -> tuple[CodeSymbol, ...]:
+        by_id = {symbol.symbol_id: symbol for symbol in symbols}
+        ordered: list[CodeSymbol] = []
+        added: set[str] = set()
+
+        def visit(symbol: CodeSymbol) -> None:
+            if symbol.symbol_id in added:
+                return
+            if symbol.parent_symbol_id is not None:
+                parent = by_id.get(symbol.parent_symbol_id)
+                if parent is None:
+                    raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph symbol parent is absent")
+                visit(parent)
+            added.add(symbol.symbol_id)
+            ordered.append(symbol)
+
+        for symbol in symbols:
+            visit(symbol)
+        return tuple(ordered)
+
+    def _code_graph_precommit_fk_check(
+        self,
+        connection: sqlite3.Connection,
+        graph: CodeGraphBuild,
+    ) -> None:
+        rows = connection.execute(
+            """
+            SELECT
+                (SELECT count(*) FROM code_graph_symbols WHERE graph_build_id = graph.graph_build_id) AS symbol_count,
+                (SELECT count(*) FROM code_graph_edges WHERE graph_build_id = graph.graph_build_id) AS edge_count,
+                (SELECT count(*) FROM code_graph_omissions WHERE graph_build_id = graph.graph_build_id) AS omission_count,
+                EXISTS(SELECT 1 FROM tasks WHERE task_id = graph.operation_task_id) AS task_exists,
+                EXISTS(SELECT 1 FROM code_snapshot_builds WHERE build_id = graph.snapshot_build_id) AS snapshot_exists,
+                EXISTS(SELECT 1 FROM harness_events WHERE event_id = graph.audit_event_id) AS event_exists
+            FROM code_graph_builds AS graph
+            WHERE graph.graph_build_id = ?
+            """,
+            (graph.graph_build_id,),
+        ).fetchone()
+        if (
+            rows is None
+            or any(type(rows[field]) is not int for field in ("symbol_count", "edge_count", "omission_count", "task_exists", "snapshot_exists", "event_exists"))
+            or rows["symbol_count"] != graph.symbol_count
+            or rows["edge_count"] != graph.edge_count
+            or rows["omission_count"] != graph.omission_count
+            or rows["task_exists"] != 1
+            or rows["snapshot_exists"] != 1
+            or rows["event_exists"] != 1
+        ):
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph foreign-key reachability failed")
+
+    def _code_graph_load_request_snapshot(
+        self,
+        connection: sqlite3.Connection,
+        request: CodeGraphBuildRequest,
+    ) -> tuple[CodeSnapshotBuild, tuple[CodeFileFact, ...]]:
+        self._code_load_operation_task(connection, request.operation_task_id)
+        row = connection.execute(
+            "SELECT * FROM code_snapshot_builds WHERE build_id = ?",
+            (request.snapshot_build_id,),
+        ).fetchone()
+        if row is None:
+            raise CodeSnapshotError(CodeFailureCode.BUILD_NOT_FOUND, "snapshot build is absent")
+        if row["operation_task_id"] != request.operation_task_id:
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot build scope differs")
+        if type(row["operation_task_id"]) is not str:
+            raise CodeSnapshotError(CodeFailureCode.BUILD_IDENTITY_MISMATCH, "snapshot build scope is invalid")
+        build = self._code_build_from_row(row)
+        self._code_validate_operation_task(
+            connection,
+            request.operation_task_id,
+            build.workspace_root_sha256,
+            require_nonterminal=True,
+        )
+        files = self._verify_code_build_rows(connection, build)
+        self._code_graph_validate_snapshot_input(
+            snapshot=request.snapshot,
+            build=build,
+            files=files,
+        )
+        return build, files
+
+    @staticmethod
+    def _code_graph_precheck_snapshot_scope(
+        connection: sqlite3.Connection,
+        request: CodeGraphBuildRequest,
+    ) -> None:
+        """Reject a provably foreign persisted build before parser failures."""
+
+        row = connection.execute(
+            """
+            SELECT operation_task_id, workspace_root_sha256
+            FROM code_snapshot_builds
+            WHERE build_id = ?
+            """,
+            (request.snapshot_build_id,),
+        ).fetchone()
+        if row is None:
+            return
+        operation_task_id = row["operation_task_id"]
+        workspace_root_sha256 = row["workspace_root_sha256"]
+        if type(operation_task_id) is not str or type(workspace_root_sha256) is not str:
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "snapshot build scope is invalid",
+            )
+        if (
+            operation_task_id != request.operation_task_id
+            or workspace_root_sha256 != request.snapshot.workspace_root_sha256
+        ):
+            raise CodeSnapshotError(
+                CodeFailureCode.INVALID_SCOPE,
+                "snapshot build scope differs",
+            )
+
+    def _code_existing_graph_for_snapshot(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        snapshot_build_id: str,
+    ) -> CodeGraphBuild | None:
+        row = connection.execute(
+            "SELECT * FROM code_graph_builds WHERE snapshot_build_id = ?",
+            (snapshot_build_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        graph = self._code_graph_from_row(row)
+        self._verify_code_graph_rows(connection, graph)
+        return graph
+
+    def build_code_graph(
+        self,
+        request: CodeGraphBuildRequest,
+    ) -> CodeGraphBuildResult:
+        """Parse and persist exactly one immutable V3.1 graph for a snapshot."""
+
+        return self._build_code_graph(request)
+
+    def _build_code_graph(
+        self,
+        request: CodeGraphBuildRequest,
+        *,
+        graph_build_id_factory: Callable[[], object] | None = None,
+        event_id_factory: Callable[[], object] | None = None,
+        timestamp_factory: Callable[[], str] | None = None,
+    ) -> CodeGraphBuildResult:
+        self._require_code_graph_ready()
+        if not isinstance(request, CodeGraphBuildRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SNAPSHOT, "graph build request is invalid")
+        if graph_build_id_factory is not None and not callable(graph_build_id_factory):
+            raise ValidationError("graph_build_id_factory", "must be callable")
+        if event_id_factory is not None and not callable(event_id_factory):
+            raise ValidationError("event_id_factory", "must be callable")
+        if timestamp_factory is not None and not callable(timestamp_factory):
+            raise ValidationError("timestamp_factory", "must be callable")
+        graph_build_id = str((uuid4 if graph_build_id_factory is None else graph_build_id_factory)())
+        event_id = str((uuid4 if event_id_factory is None else event_id_factory)())
+        created_at = (utc_timestamp if timestamp_factory is None else timestamp_factory)()
+        snapshot = request.snapshot
+        try:
+            # Failure precedence is scope -> parser -> persisted identity.  The
+            # task/workspace check needs no snapshot-build lookup and therefore
+            # runs before the bounded preparse pass.
+            with self._read_transaction() as transaction:
+                self._code_validate_operation_task(
+                    transaction,
+                    request.operation_task_id,
+                    snapshot.workspace_root_sha256,
+                    require_nonterminal=True,
+                )
+                self._code_graph_precheck_snapshot_scope(transaction, request)
+            validate_code_graph_preparse(snapshot)
+            with self._read_transaction() as transaction:
+                snapshot_build, snapshot_files = self._code_graph_load_request_snapshot(transaction, request)
+                existing = self._code_existing_graph_for_snapshot(
+                    transaction,
+                    snapshot_build_id=snapshot_build.build_id,
+                )
+                if existing is not None:
+                    return CodeGraphBuildResult(existing, False)
+            prepared = prepare_code_graph(
+                graph_build_id=graph_build_id,
+                snapshot=snapshot,
+                snapshot_files=snapshot_files,
+            )
+            symbol_sha256 = code_graph_children_sha256(
+                child_kind="symbol",
+                ordered_row_sha256=tuple(item.symbol_sha256 for item in prepared.symbols),
+            )
+            edge_sha256 = code_graph_children_sha256(
+                child_kind="edge",
+                ordered_row_sha256=tuple(item.edge_sha256 for item in prepared.edges),
+            )
+            omission_sha256 = code_graph_children_sha256(
+                child_kind="omission",
+                ordered_row_sha256=tuple(item.omission_sha256 for item in prepared.omissions),
+            )
+            graph_sha256 = code_graph_sha256(
+                snapshot_build_sha256=snapshot_build.build_sha256,
+                snapshot_manifest_sha256=snapshot_build.manifest_sha256,
+                parser_profile_id=snapshot_build.parser_profile_id,
+                parser_runtime_id=CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15,
+                parser_status=CODE_PARSER_STATUS_PARSED,
+                symbol_count=len(prepared.symbols),
+                edge_count=len(prepared.edges),
+                omission_count=len(prepared.omissions),
+                symbol_sha256=symbol_sha256,
+                edge_sha256=edge_sha256,
+                omission_sha256=omission_sha256,
+            )
+            cursor_request = CodeSymbolListRequest(
+                request.operation_task_id,
+                request.snapshot_build_id,
+                graph_build_id,
+                graph_sha256,
+                1,
+            )
+            try:
+                for symbol in prepared.symbols:
+                    self._code_graph_symbol_cursor(
+                        request=cursor_request,
+                        symbol=symbol,
+                    )
+            except ValidationError:
+                raise CodeSnapshotError(
+                    CodeFailureCode.BOUND_EXCEEDED,
+                    "code graph symbol cursor exceeds its bound",
+                ) from None
+        except CodeSnapshotError:
+            raise
+        except (ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SNAPSHOT, "prepared graph is invalid") from exc
+
+        operation_task_id = request.operation_task_id
+        actor = request.actor
+        trace_id = request.trace_id
+        snapshot_build_id = snapshot_build.build_id
+        workspace_root_sha256 = snapshot_build.workspace_root_sha256
+        parser_profile_id = snapshot_build.parser_profile_id
+        del snapshot
+        del request
+
+        try:
+            for _attempt in range(2):
+                retry_idempotent_read = False
+                with self._transaction() as transaction:
+                    self._code_validate_operation_task(
+                        transaction,
+                        operation_task_id,
+                        workspace_root_sha256,
+                        require_nonterminal=True,
+                    )
+                    build_row = transaction.execute(
+                        "SELECT * FROM code_snapshot_builds WHERE build_id = ?",
+                        (snapshot_build_id,),
+                    ).fetchone()
+                    if build_row is None:
+                        raise CodeSnapshotError(CodeFailureCode.BUILD_NOT_FOUND, "snapshot build is absent")
+                    if build_row["operation_task_id"] != operation_task_id:
+                        raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "snapshot build scope differs")
+                    persisted_snapshot = self._code_build_from_row(build_row)
+                    self._verify_code_build_rows(transaction, persisted_snapshot)
+                    collision = transaction.execute(
+                        "SELECT graph_build_id FROM code_graph_builds WHERE snapshot_build_id = ?",
+                        (snapshot_build_id,),
+                    ).fetchone()
+                    if collision is not None:
+                        retry_idempotent_read = True
+                    else:
+                        parent_row = transaction.execute(
+                            """
+                            SELECT event_id FROM harness_events
+                            WHERE task_id = ? ORDER BY sequence DESC LIMIT 1
+                            """,
+                            (operation_task_id,),
+                        ).fetchone()
+                        if parent_row is not None and type(parent_row["event_id"]) is not str:
+                            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph parent event type differs")
+                        parent_event_id = parent_row["event_id"] if parent_row is not None else None
+                        payload_json = self._code_graph_audit_payload(
+                            snapshot_build_id=snapshot_build_id,
+                            graph_build_id=graph_build_id,
+                            operation_task_id=operation_task_id,
+                            parent_event_id=parent_event_id,
+                            parser_profile_id=parser_profile_id,
+                            parser_runtime_id=CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15,
+                            parser_status=CODE_PARSER_STATUS_PARSED,
+                            symbol_count=len(prepared.symbols),
+                            edge_count=len(prepared.edges),
+                            omission_count=len(prepared.omissions),
+                            symbol_sha256=symbol_sha256,
+                            edge_sha256=edge_sha256,
+                            omission_sha256=omission_sha256,
+                            graph_sha256=graph_sha256,
+                            actor=actor,
+                            trace_id=trace_id,
+                        )
+                        graph = CodeGraphBuild(
+                            graph_build_id=graph_build_id,
+                            snapshot_build_id=snapshot_build_id,
+                            operation_task_id=operation_task_id,
+                            parser_profile_id=parser_profile_id,
+                            parser_runtime_id=CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15,
+                            parser_status=CODE_PARSER_STATUS_PARSED,
+                            symbol_count=len(prepared.symbols),
+                            edge_count=len(prepared.edges),
+                            omission_count=len(prepared.omissions),
+                            symbol_sha256=symbol_sha256,
+                            edge_sha256=edge_sha256,
+                            omission_sha256=omission_sha256,
+                            graph_sha256=graph_sha256,
+                            created_at=created_at,
+                            audit_event_id=event_id,
+                            actor=actor,
+                            trace_id=trace_id,
+                            audit_payload_json=payload_json,
+                            audit_payload_sha256=hashlib.sha256(payload_json.encode("utf-8")).hexdigest(),
+                        )
+                        self._insert_event(
+                            transaction,
+                            event_id=graph.audit_event_id,
+                            task_id=graph.operation_task_id,
+                            event_type=_CODE_GRAPH_BUILT_EVENT,
+                            actor=graph.actor,
+                            trace_id=graph.trace_id,
+                            parent_event_id=parent_event_id,
+                            payload_json=graph.audit_payload_json,
+                            occurred_at=graph.created_at,
+                            schema_version=EVENT_SCHEMA_VERSION,
+                        )
+                        transaction.execute(
+                            """
+                            INSERT INTO code_graph_builds(
+                                graph_build_id, snapshot_build_id, operation_task_id, parser_profile_id,
+                                parser_runtime_id, parser_status, symbol_count, edge_count, omission_count,
+                                symbol_sha256, edge_sha256, omission_sha256, graph_sha256, created_at,
+                                audit_event_id, actor, trace_id, audit_payload_json, audit_payload_sha256
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                graph.graph_build_id, graph.snapshot_build_id, graph.operation_task_id,
+                                graph.parser_profile_id, graph.parser_runtime_id, graph.parser_status,
+                                graph.symbol_count, graph.edge_count, graph.omission_count,
+                                graph.symbol_sha256, graph.edge_sha256, graph.omission_sha256,
+                                graph.graph_sha256, graph.created_at, graph.audit_event_id, graph.actor,
+                                graph.trace_id, graph.audit_payload_json, graph.audit_payload_sha256,
+                            ),
+                        )
+                        transaction.executemany(
+                            """
+                            INSERT INTO code_graph_symbols(
+                                graph_build_id, symbol_id, file_id, kind, qualified_name, parent_symbol_id,
+                                start_line, start_col_utf8, end_line, end_col_utf8, symbol_sha256
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            tuple(
+                                (
+                                    item.graph_build_id, item.symbol_id, item.file_id, item.kind,
+                                    item.qualified_name, item.parent_symbol_id, item.start_line,
+                                    item.start_col_utf8, item.end_line, item.end_col_utf8,
+                                    item.symbol_sha256,
+                                )
+                                for item in self._code_graph_symbol_insert_order(prepared.symbols)
+                            ),
+                        )
+                        transaction.executemany(
+                            """
+                            INSERT INTO code_graph_edges(
+                                graph_build_id, edge_id, kind, source_node_kind, source_node_id,
+                                destination_node_kind, destination_node_id, source_file_id, start_line,
+                                start_col_utf8, end_line, end_col_utf8, certainty, edge_sha256
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            tuple(
+                                (
+                                    item.graph_build_id, item.edge_id, item.kind,
+                                    item.source_node.node_kind, item.source_node.node_id,
+                                    item.destination_node.node_kind, item.destination_node.node_id,
+                                    item.source_file_id, item.start_line, item.start_col_utf8,
+                                    item.end_line, item.end_col_utf8, item.certainty, item.edge_sha256,
+                                )
+                                for item in prepared.edges
+                            ),
+                        )
+                        transaction.executemany(
+                            """
+                            INSERT INTO code_graph_omissions(
+                                graph_build_id, omission_id, file_id, omission_ordinal, reason,
+                                start_line, start_col_utf8, end_line, end_col_utf8, target_sha256,
+                                omission_sha256
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            tuple(
+                                (
+                                    item.graph_build_id, item.omission_id, item.file_id,
+                                    item.omission_ordinal, item.reason, item.start_line,
+                                    item.start_col_utf8, item.end_line, item.end_col_utf8,
+                                    item.target_sha256, item.omission_sha256,
+                                )
+                                for item in sorted(
+                                    prepared.omissions,
+                                    key=lambda omission: (
+                                        omission.file_id,
+                                        omission.omission_ordinal,
+                                    ),
+                                )
+                            ),
+                        )
+                        self._verify_code_graph_rows(transaction, graph)
+                        self._code_graph_precommit_fk_check(transaction, graph)
+                        return CodeGraphBuildResult(graph, True)
+                if retry_idempotent_read:
+                    with self._read_transaction() as transaction:
+                        existing = self._code_existing_graph_for_snapshot(
+                            transaction,
+                            snapshot_build_id=snapshot_build_id,
+                        )
+                        if existing is not None:
+                            return CodeGraphBuildResult(existing, False)
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph identity changed during creation")
+        except CodeSnapshotError:
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "code graph transaction integrity failed",
+            ) from exc
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(
+                CodeFailureCode.GRAPH_CORRUPTION,
+                "code graph transaction failed",
+            ) from exc
+
+    def _code_graph_load_exact(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        operation_task_id: str,
+        snapshot_build_id: str,
+        graph_build_id: str,
+        expected_graph_sha256: str,
+    ) -> CodeGraphBuild:
+        operation_task = self._code_load_operation_task(
+            connection,
+            operation_task_id,
+        )
+        snapshot_row = connection.execute(
+            "SELECT * FROM code_snapshot_builds WHERE build_id = ?",
+            (snapshot_build_id,),
+        ).fetchone()
+        if snapshot_row is not None:
+            # Resolve provable task/workspace scope from raw bounded scalars
+            # before runtime or persisted-row decoding.  All later snapshot,
+            # digest, and not-found failures follow the parser-runtime gate.
+            if snapshot_row["operation_task_id"] != operation_task_id:
+                raise CodeSnapshotError(
+                    CodeFailureCode.INVALID_SCOPE,
+                    "snapshot build scope differs",
+                )
+            if snapshot_row["workspace_root_sha256"] != self._code_root_digest(
+                operation_task.workspace_root
+            ):
+                raise CodeSnapshotError(
+                    CodeFailureCode.INVALID_SCOPE,
+                    "snapshot workspace scope differs",
+                )
+        graph_scope_row = connection.execute(
+            """
+            SELECT operation_task_id
+            FROM code_graph_builds
+            WHERE graph_build_id = ?
+            """,
+            (graph_build_id,),
+        ).fetchone()
+        if (
+            graph_scope_row is not None
+            and graph_scope_row["operation_task_id"] != operation_task_id
+        ):
+            raise CodeSnapshotError(
+                CodeFailureCode.INVALID_SCOPE,
+                "graph build scope differs",
+            )
+        validate_code_graph_runtime()
+        if snapshot_row is None:
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_NOT_FOUND,
+                "snapshot build is absent",
+            )
+        if type(snapshot_row["operation_task_id"]) is not str:
+            raise CodeSnapshotError(
+                CodeFailureCode.BUILD_IDENTITY_MISMATCH,
+                "snapshot build scope is invalid",
+            )
+        snapshot = self._code_build_from_row(snapshot_row)
+        self._code_validate_operation_task(
+            connection,
+            operation_task_id,
+            snapshot.workspace_root_sha256,
+            require_nonterminal=False,
+        )
+        self._verify_code_build_rows(connection, snapshot)
+
+        row = connection.execute(
+            "SELECT * FROM code_graph_builds WHERE graph_build_id = ?",
+            (graph_build_id,),
+        ).fetchone()
+        if row is None:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_BUILD_NOT_FOUND, "graph build is absent")
+        if row["operation_task_id"] != operation_task_id:
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "graph build scope differs")
+        if type(row["operation_task_id"]) is not str:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph build scope type differs")
+        if row["snapshot_build_id"] != snapshot_build_id:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_BUILD_NOT_FOUND, "graph snapshot differs")
+        if type(row["snapshot_build_id"]) is not str or type(row["graph_sha256"]) is not str:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph build identity type differs")
+        if row["graph_sha256"] != expected_graph_sha256:
+            raise CodeSnapshotError(CodeFailureCode.DIGEST_MISMATCH, "expected graph digest differs")
+        graph = self._code_graph_from_row(row)
+        self._verify_code_graph_rows(connection, graph)
+        return graph
+
+    def get_code_graph(self, request: CodeGraphLookupRequest) -> CodeGraphBuild:
+        self._require_code_graph_ready()
+        if not isinstance(request, CodeGraphLookupRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "graph lookup request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                graph = self._code_graph_load_exact(
+                    transaction,
+                    operation_task_id=request.operation_task_id,
+                    snapshot_build_id=request.snapshot_build_id,
+                    graph_build_id=request.graph_build_id,
+                    expected_graph_sha256=request.expected_graph_sha256,
+                )
+                if self._code_result_byte_count(
+                    (self._code_graph_value(graph),),
+                    None,
+                    1,
+                    graph.graph_sha256,
+                ) > MAX_LOOKUP_BYTES:
+                    raise CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "graph result is too large")
+                return graph
+        except CodeSnapshotError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph lookup failed") from exc
+
+    def _code_graph_symbol_cursor(
+        self,
+        *,
+        request: CodeSymbolListRequest,
+        symbol: CodeSymbol,
+    ) -> str:
+        return _encode_code_cursor(
+            {
+                "after_end_col_utf8": symbol.end_col_utf8,
+                "after_end_line": symbol.end_line,
+                "after_file_id": symbol.file_id,
+                "after_kind": symbol.kind,
+                "after_qualified_name": symbol.qualified_name,
+                "after_start_col_utf8": symbol.start_col_utf8,
+                "after_start_line": symbol.start_line,
+                "after_symbol_id": symbol.symbol_id,
+                "anchor_symbol_sha256": symbol.symbol_sha256,
+                "graph_build_id": request.graph_build_id,
+                "graph_sha256": request.expected_graph_sha256,
+                "kind": "symbol",
+                "operation_task_id": request.operation_task_id,
+                "snapshot_build_id": request.snapshot_build_id,
+            }
+        )
+
+    def list_code_symbols(self, request: CodeSymbolListRequest) -> CodeSymbolListResult:
+        self._require_code_graph_ready()
+        if not isinstance(request, CodeSymbolListRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "symbol list request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_graph_load_exact(
+                    transaction,
+                    operation_task_id=request.operation_task_id,
+                    snapshot_build_id=request.snapshot_build_id,
+                    graph_build_id=request.graph_build_id,
+                    expected_graph_sha256=request.expected_graph_sha256,
+                )
+                after: tuple[object, ...] | None = None
+                if request.cursor is not None:
+                    cursor = _decode_code_cursor(request.cursor)
+                    self._code_cursor_fields(
+                        cursor,
+                        frozenset(
+                            {
+                                "kind", "operation_task_id", "snapshot_build_id", "graph_build_id", "graph_sha256",
+                                "after_file_id", "after_start_line", "after_start_col_utf8", "after_end_line",
+                                "after_end_col_utf8", "after_kind", "after_qualified_name", "after_symbol_id",
+                                "anchor_symbol_sha256",
+                            }
+                        ),
+                    )
+                    symbol_kinds = {
+                        "module", "class", "function", "async_function", "method",
+                        "async_method", "import_binding", "assignment_binding", "parameter",
+                    }
+                    coordinates = (
+                        cursor["after_start_line"],
+                        cursor["after_start_col_utf8"],
+                        cursor["after_end_line"],
+                        cursor["after_end_col_utf8"],
+                    )
+                    valid_span = (
+                        all(type(value) is int for value in coordinates)
+                        and coordinates[0] >= 1
+                        and coordinates[1] >= 0
+                        and coordinates[2] >= 1
+                        and coordinates[3] >= 0
+                        and all(value <= _MAX_CODE_SQLITE_INTEGER for value in coordinates)
+                        and (coordinates[2], coordinates[3]) >= (coordinates[0], coordinates[1])
+                    )
+                    valid_qualified_name = False
+                    if (
+                        isinstance(cursor["after_kind"], str)
+                        and cursor["after_kind"] in symbol_kinds
+                        and isinstance(cursor["after_qualified_name"], str)
+                    ):
+                        try:
+                            _code_graph_validate_qualified_name(
+                                kind=cursor["after_kind"],
+                                qualified_name=cursor["after_qualified_name"],
+                            )
+                            valid_qualified_name = True
+                        except ValidationError:
+                            pass
+                    if (
+                        cursor["kind"] != "symbol"
+                        or cursor["operation_task_id"] != request.operation_task_id
+                        or cursor["snapshot_build_id"] != request.snapshot_build_id
+                        or cursor["graph_build_id"] != request.graph_build_id
+                        or cursor["graph_sha256"] != request.expected_graph_sha256
+                        or not self._code_cursor_is_sha256(cursor["after_file_id"])
+                        or not valid_span
+                        or not isinstance(cursor["after_kind"], str)
+                        or cursor["after_kind"] not in symbol_kinds
+                        or not valid_qualified_name
+                        or not self._code_cursor_is_sha256(cursor["after_symbol_id"])
+                        or not self._code_cursor_is_sha256(cursor["anchor_symbol_sha256"])
+                    ):
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "symbol cursor scope differs")
+                    anchor = transaction.execute(
+                        """
+                        SELECT symbol_sha256 FROM code_graph_symbols
+                        WHERE graph_build_id = ? AND file_id = ? AND start_line = ? AND start_col_utf8 = ?
+                          AND end_line = ? AND end_col_utf8 = ? AND kind = ? AND qualified_name = ? AND symbol_id = ?
+                        """,
+                        (
+                            request.graph_build_id, cursor["after_file_id"], cursor["after_start_line"],
+                            cursor["after_start_col_utf8"], cursor["after_end_line"], cursor["after_end_col_utf8"],
+                            cursor["after_kind"], cursor["after_qualified_name"], cursor["after_symbol_id"],
+                        ),
+                    ).fetchone()
+                    if anchor is None or anchor["symbol_sha256"] != cursor["anchor_symbol_sha256"]:
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_ANCHOR_MISMATCH, "symbol cursor anchor differs")
+                    after = (
+                        cursor["after_file_id"], cursor["after_start_line"], cursor["after_start_col_utf8"],
+                        cursor["after_end_line"], cursor["after_end_col_utf8"], cursor["after_kind"],
+                        cursor["after_qualified_name"], cursor["after_symbol_id"],
+                    )
+                if after is None:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_graph_symbols WHERE graph_build_id = ?
+                        ORDER BY file_id ASC, start_line ASC, start_col_utf8 ASC, end_line ASC,
+                                 end_col_utf8 ASC, kind ASC, qualified_name ASC, symbol_id ASC LIMIT ?
+                        """,
+                        (request.graph_build_id, request.page_size + 1),
+                    ).fetchall()
+                else:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_graph_symbols
+                        WHERE graph_build_id = ?
+                          AND (file_id, start_line, start_col_utf8, end_line, end_col_utf8, kind, qualified_name, symbol_id) > (?, ?, ?, ?, ?, ?, ?, ?)
+                        ORDER BY file_id ASC, start_line ASC, start_col_utf8 ASC, end_line ASC,
+                                 end_col_utf8 ASC, kind ASC, qualified_name ASC, symbol_id ASC LIMIT ?
+                        """,
+                        (request.graph_build_id, *after, request.page_size + 1),
+                    ).fetchall()
+                items: list[CodeSymbol] = []
+                values: list[dict[str, object]] = []
+                more = False
+                for index, row in enumerate(rows[:request.page_size]):
+                    item = self._code_graph_symbol_from_row(row)
+                    candidate_items = tuple(items + [item])
+                    candidate_values = tuple(values + [self._code_graph_symbol_value(item)])
+                    candidate_more = index + 1 < len(rows)
+                    candidate_cursor = self._code_graph_symbol_cursor(request=request, symbol=item) if candidate_more else None
+                    candidate_digest = code_symbol_list_result_sha256(candidate_items, candidate_cursor, len(candidate_items))
+                    if self._code_result_byte_count(candidate_values, candidate_cursor, len(candidate_items), candidate_digest) > MAX_LOOKUP_BYTES:
+                        if not items:
+                            raise CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "symbol result item is too large")
+                        more = True
+                        break
+                    items.append(item)
+                    values.append(self._code_graph_symbol_value(item))
+                    more = candidate_more
+                next_cursor = self._code_graph_symbol_cursor(request=request, symbol=items[-1]) if more and items else None
+                digest = code_symbol_list_result_sha256(tuple(items), next_cursor, len(items))
+                return CodeSymbolListResult(tuple(items), next_cursor, len(items), digest)
+        except CodeSnapshotError:
+            raise
+        except OverflowError:
+            raise CodeSnapshotError(
+                CodeFailureCode.CURSOR_SCOPE_MISMATCH,
+                "symbol cursor scope differs",
+            ) from None
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "symbol list failed") from exc
+
+    def _code_graph_edge_cursor(
+        self,
+        *,
+        request: CodeEdgeListRequest,
+        edge: CodeEdge,
+    ) -> str:
+        return _encode_code_cursor(
+            {
+                "after_destination_node_id": edge.destination_node.node_id,
+                "after_destination_node_kind": edge.destination_node.node_kind,
+                "after_edge_id": edge.edge_id,
+                "after_end_col_utf8": edge.end_col_utf8,
+                "after_end_line": edge.end_line,
+                "after_kind": edge.kind,
+                "after_source_file_id": edge.source_file_id,
+                "after_source_node_id": edge.source_node.node_id,
+                "after_source_node_kind": edge.source_node.node_kind,
+                "after_start_col_utf8": edge.start_col_utf8,
+                "after_start_line": edge.start_line,
+                "anchor_edge_sha256": edge.edge_sha256,
+                "graph_build_id": request.graph_build_id,
+                "graph_sha256": request.expected_graph_sha256,
+                "kind": "edge",
+                "operation_task_id": request.operation_task_id,
+                "snapshot_build_id": request.snapshot_build_id,
+            }
+        )
+
+    def list_code_edges(self, request: CodeEdgeListRequest) -> CodeEdgeListResult:
+        self._require_code_graph_ready()
+        if not isinstance(request, CodeEdgeListRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "edge list request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_graph_load_exact(
+                    transaction,
+                    operation_task_id=request.operation_task_id,
+                    snapshot_build_id=request.snapshot_build_id,
+                    graph_build_id=request.graph_build_id,
+                    expected_graph_sha256=request.expected_graph_sha256,
+                )
+                after: tuple[object, ...] | None = None
+                if request.cursor is not None:
+                    cursor = _decode_code_cursor(request.cursor)
+                    self._code_cursor_fields(
+                        cursor,
+                        frozenset(
+                            {
+                                "kind", "operation_task_id", "snapshot_build_id", "graph_build_id", "graph_sha256",
+                                "after_source_file_id", "after_start_line", "after_start_col_utf8", "after_end_line",
+                                "after_end_col_utf8", "after_kind", "after_source_node_kind", "after_source_node_id",
+                                "after_destination_node_kind", "after_destination_node_id", "after_edge_id", "anchor_edge_sha256",
+                            }
+                        ),
+                    )
+                    node_kinds = {"file", "symbol"}
+                    edge_kinds = {"contains", "imports", "defines", "references", "inherits"}
+                    coordinates = (
+                        cursor["after_start_line"],
+                        cursor["after_start_col_utf8"],
+                        cursor["after_end_line"],
+                        cursor["after_end_col_utf8"],
+                    )
+                    valid_span = (
+                        all(type(value) is int for value in coordinates)
+                        and coordinates[0] >= 1
+                        and coordinates[1] >= 0
+                        and coordinates[2] >= 1
+                        and coordinates[3] >= 0
+                        and all(value <= _MAX_CODE_SQLITE_INTEGER for value in coordinates)
+                        and (coordinates[2], coordinates[3]) >= (coordinates[0], coordinates[1])
+                    )
+                    if (
+                        cursor["kind"] != "edge"
+                        or cursor["operation_task_id"] != request.operation_task_id
+                        or cursor["snapshot_build_id"] != request.snapshot_build_id
+                        or cursor["graph_build_id"] != request.graph_build_id
+                        or cursor["graph_sha256"] != request.expected_graph_sha256
+                        or not self._code_cursor_is_sha256(cursor["after_source_file_id"])
+                        or not valid_span
+                        or not isinstance(cursor["after_kind"], str)
+                        or cursor["after_kind"] not in edge_kinds
+                        or not isinstance(cursor["after_source_node_kind"], str)
+                        or cursor["after_source_node_kind"] not in node_kinds
+                        or not self._code_cursor_is_sha256(cursor["after_source_node_id"])
+                        or not isinstance(cursor["after_destination_node_kind"], str)
+                        or cursor["after_destination_node_kind"] not in node_kinds
+                        or not self._code_cursor_is_sha256(cursor["after_destination_node_id"])
+                        or not self._code_cursor_is_sha256(cursor["after_edge_id"])
+                        or not self._code_cursor_is_sha256(cursor["anchor_edge_sha256"])
+                    ):
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "edge cursor scope differs")
+                    anchor = transaction.execute(
+                        """
+                        SELECT edge_sha256 FROM code_graph_edges
+                        WHERE graph_build_id = ? AND source_file_id = ? AND start_line = ? AND start_col_utf8 = ?
+                          AND end_line = ? AND end_col_utf8 = ? AND kind = ? AND source_node_kind = ?
+                          AND source_node_id = ? AND destination_node_kind = ? AND destination_node_id = ? AND edge_id = ?
+                        """,
+                        (
+                            request.graph_build_id, cursor["after_source_file_id"], cursor["after_start_line"],
+                            cursor["after_start_col_utf8"], cursor["after_end_line"], cursor["after_end_col_utf8"],
+                            cursor["after_kind"], cursor["after_source_node_kind"], cursor["after_source_node_id"],
+                            cursor["after_destination_node_kind"], cursor["after_destination_node_id"], cursor["after_edge_id"],
+                        ),
+                    ).fetchone()
+                    if anchor is None or anchor["edge_sha256"] != cursor["anchor_edge_sha256"]:
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_ANCHOR_MISMATCH, "edge cursor anchor differs")
+                    after = (
+                        cursor["after_source_file_id"], cursor["after_start_line"], cursor["after_start_col_utf8"],
+                        cursor["after_end_line"], cursor["after_end_col_utf8"], cursor["after_kind"],
+                        cursor["after_source_node_kind"], cursor["after_source_node_id"],
+                        cursor["after_destination_node_kind"], cursor["after_destination_node_id"], cursor["after_edge_id"],
+                    )
+                if after is None:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_graph_edges WHERE graph_build_id = ?
+                        ORDER BY source_file_id ASC, start_line ASC, start_col_utf8 ASC, end_line ASC,
+                                 end_col_utf8 ASC, kind ASC, source_node_kind ASC, source_node_id ASC,
+                                 destination_node_kind ASC, destination_node_id ASC, edge_id ASC LIMIT ?
+                        """,
+                        (request.graph_build_id, request.page_size + 1),
+                    ).fetchall()
+                else:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_graph_edges
+                        WHERE graph_build_id = ?
+                          AND (source_file_id, start_line, start_col_utf8, end_line, end_col_utf8, kind, source_node_kind, source_node_id, destination_node_kind, destination_node_id, edge_id) > (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ORDER BY source_file_id ASC, start_line ASC, start_col_utf8 ASC, end_line ASC,
+                                 end_col_utf8 ASC, kind ASC, source_node_kind ASC, source_node_id ASC,
+                                 destination_node_kind ASC, destination_node_id ASC, edge_id ASC LIMIT ?
+                        """,
+                        (request.graph_build_id, *after, request.page_size + 1),
+                    ).fetchall()
+                items: list[CodeEdge] = []
+                values: list[dict[str, object]] = []
+                more = False
+                for index, row in enumerate(rows[:request.page_size]):
+                    item = self._code_graph_edge_from_row(row)
+                    candidate_items = tuple(items + [item])
+                    candidate_values = tuple(values + [self._code_graph_edge_value(item)])
+                    candidate_more = index + 1 < len(rows)
+                    candidate_cursor = self._code_graph_edge_cursor(request=request, edge=item) if candidate_more else None
+                    candidate_digest = code_edge_list_result_sha256(candidate_items, candidate_cursor, len(candidate_items))
+                    if self._code_result_byte_count(candidate_values, candidate_cursor, len(candidate_items), candidate_digest) > MAX_LOOKUP_BYTES:
+                        if not items:
+                            raise CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "edge result item is too large")
+                        more = True
+                        break
+                    items.append(item)
+                    values.append(self._code_graph_edge_value(item))
+                    more = candidate_more
+                next_cursor = self._code_graph_edge_cursor(request=request, edge=items[-1]) if more and items else None
+                digest = code_edge_list_result_sha256(tuple(items), next_cursor, len(items))
+                return CodeEdgeListResult(tuple(items), next_cursor, len(items), digest)
+        except CodeSnapshotError:
+            raise
+        except OverflowError:
+            raise CodeSnapshotError(
+                CodeFailureCode.CURSOR_SCOPE_MISMATCH,
+                "edge cursor scope differs",
+            ) from None
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "edge list failed") from exc
+
+    def _code_graph_omission_cursor(
+        self,
+        *,
+        request: CodeOmissionListRequest,
+        omission: CodeGraphOmission,
+    ) -> str:
+        return _encode_code_cursor(
+            {
+                "after_end_col_utf8": omission.end_col_utf8,
+                "after_end_line": omission.end_line,
+                "after_file_id": omission.file_id,
+                "after_omission_id": omission.omission_id,
+                "after_omission_ordinal": omission.omission_ordinal,
+                "after_reason": omission.reason,
+                "after_span_present": omission.start_line is not None,
+                "after_start_col_utf8": omission.start_col_utf8,
+                "after_start_line": omission.start_line,
+                "after_target_present": omission.target_sha256 is not None,
+                "after_target_sha256": omission.target_sha256,
+                "anchor_omission_sha256": omission.omission_sha256,
+                "graph_build_id": request.graph_build_id,
+                "graph_sha256": request.expected_graph_sha256,
+                "kind": "omission",
+                "operation_task_id": request.operation_task_id,
+                "snapshot_build_id": request.snapshot_build_id,
+            }
+        )
+
+    def list_code_omissions(self, request: CodeOmissionListRequest) -> CodeOmissionListResult:
+        self._require_code_graph_ready()
+        if not isinstance(request, CodeOmissionListRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "omission list request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_graph_load_exact(
+                    transaction,
+                    operation_task_id=request.operation_task_id,
+                    snapshot_build_id=request.snapshot_build_id,
+                    graph_build_id=request.graph_build_id,
+                    expected_graph_sha256=request.expected_graph_sha256,
+                )
+                after: tuple[object, ...] | None = None
+                if request.cursor is not None:
+                    cursor = _decode_code_cursor(request.cursor)
+                    self._code_cursor_fields(
+                        cursor,
+                        frozenset(
+                            {
+                                "kind", "operation_task_id", "snapshot_build_id", "graph_build_id", "graph_sha256",
+                                "after_file_id", "after_span_present", "after_start_line", "after_start_col_utf8",
+                                "after_end_line", "after_end_col_utf8", "after_reason", "after_target_present",
+                                "after_target_sha256", "after_omission_ordinal", "after_omission_id",
+                                "anchor_omission_sha256",
+                            }
+                        ),
+                    )
+                    span_present = cursor["after_span_present"]
+                    target_present = cursor["after_target_present"]
+                    coordinates = (
+                        cursor["after_start_line"], cursor["after_start_col_utf8"],
+                        cursor["after_end_line"], cursor["after_end_col_utf8"],
+                    )
+                    reasons = {
+                        "unresolved_import", "ambiguous_import", "unresolved_reference", "ambiguous_reference",
+                        "dynamic_reference", "reflection", "generated_construct", "unsupported_syntax",
+                    }
+                    valid_span = (
+                        span_present is True
+                        and all(type(value) is int for value in coordinates)
+                        and coordinates[0] >= 1 and coordinates[1] >= 0
+                        and coordinates[2] >= 1 and coordinates[3] >= 0
+                        and all(value <= _MAX_CODE_SQLITE_INTEGER for value in coordinates)
+                        and (coordinates[2], coordinates[3]) >= (coordinates[0], coordinates[1])
+                    ) or (span_present is False and all(value is None for value in coordinates))
+                    valid_omission_shape = (
+                        cursor["after_reason"] == "unsupported_syntax"
+                        and span_present is False
+                        and target_present is False
+                    ) or (
+                        cursor["after_reason"] != "unsupported_syntax"
+                        and span_present is True
+                        and target_present is True
+                    )
+                    if (
+                        cursor["kind"] != "omission"
+                        or cursor["operation_task_id"] != request.operation_task_id
+                        or cursor["snapshot_build_id"] != request.snapshot_build_id
+                        or cursor["graph_build_id"] != request.graph_build_id
+                        or cursor["graph_sha256"] != request.expected_graph_sha256
+                        or not self._code_cursor_is_sha256(cursor["after_file_id"])
+                        or type(span_present) is not bool
+                        or not valid_span
+                        or not isinstance(cursor["after_reason"], str)
+                        or cursor["after_reason"] not in reasons
+                        or type(target_present) is not bool
+                        or not valid_omission_shape
+                        or (target_present and not self._code_cursor_is_sha256(cursor["after_target_sha256"]))
+                        or (not target_present and cursor["after_target_sha256"] is not None)
+                        or type(cursor["after_omission_ordinal"]) is not int
+                        or cursor["after_omission_ordinal"] < 0
+                        or cursor["after_omission_ordinal"] >= MAX_GRAPH_OMISSIONS_PER_BUILD
+                        or not self._code_cursor_is_sha256(cursor["after_omission_id"])
+                        or not self._code_cursor_is_sha256(cursor["anchor_omission_sha256"])
+                    ):
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "omission cursor scope differs")
+                    anchor = transaction.execute(
+                        """
+                        SELECT omission_sha256 FROM code_graph_omissions
+                        WHERE graph_build_id = ? AND file_id = ?
+                          AND (start_line IS NOT NULL) = ?
+                          AND start_line IS ? AND start_col_utf8 IS ? AND end_line IS ? AND end_col_utf8 IS ?
+                          AND reason = ? AND (target_sha256 IS NOT NULL) = ? AND target_sha256 IS ?
+                          AND omission_ordinal = ? AND omission_id = ?
+                        """,
+                        (
+                            request.graph_build_id, cursor["after_file_id"], int(span_present),
+                            *coordinates, cursor["after_reason"], int(target_present), cursor["after_target_sha256"],
+                            cursor["after_omission_ordinal"], cursor["after_omission_id"],
+                        ),
+                    ).fetchone()
+                    if anchor is None or anchor["omission_sha256"] != cursor["anchor_omission_sha256"]:
+                        raise CodeSnapshotError(CodeFailureCode.CURSOR_ANCHOR_MISMATCH, "omission cursor anchor differs")
+                    after = (
+                        cursor["after_file_id"], int(span_present),
+                        coordinates[0] if span_present else 0,
+                        coordinates[1] if span_present else 0,
+                        coordinates[2] if span_present else 0,
+                        coordinates[3] if span_present else 0,
+                        cursor["after_reason"], int(target_present),
+                        cursor["after_target_sha256"] if target_present else "",
+                        cursor["after_omission_ordinal"], cursor["after_omission_id"],
+                    )
+                if after is None:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_graph_omissions WHERE graph_build_id = ?
+                        ORDER BY file_id ASC, (start_line IS NOT NULL) ASC, COALESCE(start_line, 0) ASC,
+                                 COALESCE(start_col_utf8, 0) ASC, COALESCE(end_line, 0) ASC,
+                                 COALESCE(end_col_utf8, 0) ASC, reason ASC, (target_sha256 IS NOT NULL) ASC,
+                                 COALESCE(target_sha256, '') ASC, omission_ordinal ASC, omission_id ASC LIMIT ?
+                        """,
+                        (request.graph_build_id, request.page_size + 1),
+                    ).fetchall()
+                else:
+                    rows = transaction.execute(
+                        """
+                        SELECT * FROM code_graph_omissions
+                        WHERE graph_build_id = ?
+                          AND (file_id, (start_line IS NOT NULL), COALESCE(start_line, 0), COALESCE(start_col_utf8, 0), COALESCE(end_line, 0), COALESCE(end_col_utf8, 0), reason, (target_sha256 IS NOT NULL), COALESCE(target_sha256, ''), omission_ordinal, omission_id) > (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ORDER BY file_id ASC, (start_line IS NOT NULL) ASC, COALESCE(start_line, 0) ASC,
+                                 COALESCE(start_col_utf8, 0) ASC, COALESCE(end_line, 0) ASC,
+                                 COALESCE(end_col_utf8, 0) ASC, reason ASC, (target_sha256 IS NOT NULL) ASC,
+                                 COALESCE(target_sha256, '') ASC, omission_ordinal ASC, omission_id ASC LIMIT ?
+                        """,
+                        (request.graph_build_id, *after, request.page_size + 1),
+                    ).fetchall()
+                items: list[CodeGraphOmission] = []
+                values: list[dict[str, object]] = []
+                more = False
+                for index, row in enumerate(rows[:request.page_size]):
+                    item = self._code_graph_omission_from_row(row)
+                    candidate_items = tuple(items + [item])
+                    candidate_values = tuple(values + [self._code_graph_omission_value(item)])
+                    candidate_more = index + 1 < len(rows)
+                    candidate_cursor = self._code_graph_omission_cursor(request=request, omission=item) if candidate_more else None
+                    candidate_digest = code_omission_list_result_sha256(candidate_items, candidate_cursor, len(candidate_items))
+                    if self._code_result_byte_count(candidate_values, candidate_cursor, len(candidate_items), candidate_digest) > MAX_LOOKUP_BYTES:
+                        if not items:
+                            raise CodeSnapshotError(CodeFailureCode.BOUND_EXCEEDED, "omission result item is too large")
+                        more = True
+                        break
+                    items.append(item)
+                    values.append(self._code_graph_omission_value(item))
+                    more = candidate_more
+                next_cursor = self._code_graph_omission_cursor(request=request, omission=items[-1]) if more and items else None
+                digest = code_omission_list_result_sha256(tuple(items), next_cursor, len(items))
+                return CodeOmissionListResult(tuple(items), next_cursor, len(items), digest)
+        except CodeSnapshotError:
+            raise
+        except OverflowError:
+            raise CodeSnapshotError(
+                CodeFailureCode.CURSOR_SCOPE_MISMATCH,
+                "omission cursor scope differs",
+            ) from None
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "omission list failed") from exc
 
     # ------------------------------------------------------------------
     # V2.3 exact-reference recovery repository

@@ -36,7 +36,7 @@ class SQLiteStorageTests(unittest.TestCase):
         storage.initialize()
 
         first_report = storage.health_report(__version__)
-        self.assertEqual(5, first_report.database_schema_version)
+        self.assertEqual(6, first_report.database_schema_version)
         self.assertTrue(first_report.database_reachable)
         self.assertIn(first_report.journal_mode, {"wal", "delete"})
         self.assertEqual(str(self.database_path.resolve()), storage.database_path)
@@ -49,7 +49,7 @@ class SQLiteStorageTests(unittest.TestCase):
 
         reopened = SQLiteStorage(self.database_path)
         reopened.initialize()
-        self.assertEqual(5, reopened.schema_version())
+        self.assertEqual(6, reopened.schema_version())
         reopened.close()
 
         with closing(sqlite3.connect(self.database_path)) as connection:
@@ -63,6 +63,7 @@ class SQLiteStorageTests(unittest.TestCase):
                 (3, "0003_skill_snapshots.sql", 64),
                 (4, "0004_recovery.sql", 64),
                 (5, "0005_code_snapshots.sql", 64),
+                (6, "0006_code_graph.sql", 64),
             ],
             applied,
         )

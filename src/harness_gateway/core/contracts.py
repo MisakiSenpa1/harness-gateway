@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import json
+import keyword
 import os
 import re
 import unicodedata
@@ -14,7 +15,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from functools import wraps
 from pathlib import Path, PurePosixPath
-from typing import TypeAlias, cast
+from typing import Callable, TypeAlias, cast
 from uuid import UUID
 
 
@@ -3883,15 +3884,21 @@ MAX_CODE_CURSOR_BYTES = 4_096
 
 
 class CodeFailureCode(str, Enum):
-    """Finite public V3.0 snapshot failure codes."""
+    """Finite public V3.0/V3.1 code-capability failure codes."""
 
     INVALID_SCOPE = "invalid_scope"
     INVALID_PATH = "invalid_path"
     INVALID_SNAPSHOT = "invalid_snapshot"
     BOUND_EXCEEDED = "bound_exceeded"
+    UNSUPPORTED_LANGUAGE = "unsupported_language"
+    PARSER_PROFILE_UNSUPPORTED = "parser_profile_unsupported"
+    PARSER_RUNTIME_MISMATCH = "parser_runtime_mismatch"
+    PARSE_FAILED = "parse_failed"
     DIGEST_MISMATCH = "digest_mismatch"
     BUILD_IDENTITY_MISMATCH = "build_identity_mismatch"
     BUILD_NOT_FOUND = "build_not_found"
+    GRAPH_BUILD_NOT_FOUND = "graph_build_not_found"
+    GRAPH_CORRUPTION = "graph_corruption"
     CURSOR_SCOPE_MISMATCH = "cursor_scope_mismatch"
     CURSOR_ANCHOR_MISMATCH = "cursor_anchor_mismatch"
 
@@ -4077,6 +4084,83 @@ def _code_result_cursor_text(
             _code_int(decoded["after_file_ordinal"], "cursor.after_file_ordinal", 0, MAX_CODE_FILES - 1)
             _code_sha(decoded["after_file_id"], "cursor.after_file_id")
             _code_sha(decoded["anchor_file_sha256"], "cursor.anchor_file_sha256")
+        elif expected_kind == "symbol":
+            _code_uuid(decoded["operation_task_id"], "cursor.operation_task_id")
+            _code_uuid(decoded["snapshot_build_id"], "cursor.snapshot_build_id")
+            _code_uuid(decoded["graph_build_id"], "cursor.graph_build_id")
+            _code_sha(decoded["graph_sha256"], "cursor.graph_sha256")
+            _code_sha(decoded["after_file_id"], "cursor.after_file_id")
+            _code_graph_span(
+                decoded["after_start_line"],
+                decoded["after_start_col_utf8"],
+                decoded["after_end_line"],
+                decoded["after_end_col_utf8"],
+                "cursor.after_span",
+            )
+            cursor_symbol_kind = _code_graph_choice(
+                decoded["after_kind"],
+                "cursor.after_kind",
+                _CODE_SYMBOL_KIND_VALUES,
+            )
+            cursor_qualified_name = _code_graph_qualified_name(
+                decoded["after_qualified_name"],
+                "cursor.after_qualified_name",
+            )
+            _code_graph_validate_qualified_name(
+                kind=cursor_symbol_kind,
+                qualified_name=cursor_qualified_name,
+            )
+            _code_sha(decoded["after_symbol_id"], "cursor.after_symbol_id")
+            _code_sha(decoded["anchor_symbol_sha256"], "cursor.anchor_symbol_sha256")
+        elif expected_kind == "edge":
+            _code_uuid(decoded["operation_task_id"], "cursor.operation_task_id")
+            _code_uuid(decoded["snapshot_build_id"], "cursor.snapshot_build_id")
+            _code_uuid(decoded["graph_build_id"], "cursor.graph_build_id")
+            _code_sha(decoded["graph_sha256"], "cursor.graph_sha256")
+            _code_sha(decoded["after_source_file_id"], "cursor.after_source_file_id")
+            _code_graph_span(
+                decoded["after_start_line"],
+                decoded["after_start_col_utf8"],
+                decoded["after_end_line"],
+                decoded["after_end_col_utf8"],
+                "cursor.after_span",
+            )
+            _code_graph_choice(decoded["after_kind"], "cursor.after_kind", _CODE_EDGE_KIND_VALUES)
+            _code_graph_choice(decoded["after_source_node_kind"], "cursor.after_source_node_kind", _CODE_NODE_KIND_VALUES)
+            _code_sha(decoded["after_source_node_id"], "cursor.after_source_node_id")
+            _code_graph_choice(decoded["after_destination_node_kind"], "cursor.after_destination_node_kind", _CODE_NODE_KIND_VALUES)
+            _code_sha(decoded["after_destination_node_id"], "cursor.after_destination_node_id")
+            _code_sha(decoded["after_edge_id"], "cursor.after_edge_id")
+            _code_sha(decoded["anchor_edge_sha256"], "cursor.anchor_edge_sha256")
+        elif expected_kind == "omission":
+            _code_uuid(decoded["operation_task_id"], "cursor.operation_task_id")
+            _code_uuid(decoded["snapshot_build_id"], "cursor.snapshot_build_id")
+            _code_uuid(decoded["graph_build_id"], "cursor.graph_build_id")
+            _code_sha(decoded["graph_sha256"], "cursor.graph_sha256")
+            _code_sha(decoded["after_file_id"], "cursor.after_file_id")
+            if type(decoded["after_span_present"]) is not bool:
+                raise ValueError("cursor omission span presence differs")
+            span_present = decoded["after_span_present"]
+            coordinates = (
+                decoded["after_start_line"],
+                decoded["after_start_col_utf8"],
+                decoded["after_end_line"],
+                decoded["after_end_col_utf8"],
+            )
+            if span_present:
+                _code_graph_span(*coordinates, "cursor.after_span")
+            elif any(value is not None for value in coordinates):
+                raise ValueError("cursor omission null span differs")
+            _code_graph_choice(decoded["after_reason"], "cursor.after_reason", _CODE_GRAPH_OMISSION_REASON_VALUES)
+            if type(decoded["after_target_present"]) is not bool:
+                raise ValueError("cursor omission target presence differs")
+            if decoded["after_target_present"]:
+                _code_sha(decoded["after_target_sha256"], "cursor.after_target_sha256")
+            elif decoded["after_target_sha256"] is not None:
+                raise ValueError("cursor omission null target differs")
+            _code_int(decoded["after_omission_ordinal"], "cursor.after_omission_ordinal", 0, MAX_GRAPH_OMISSIONS_PER_BUILD - 1)
+            _code_sha(decoded["after_omission_id"], "cursor.after_omission_id")
+            _code_sha(decoded["anchor_omission_sha256"], "cursor.anchor_omission_sha256")
     except (CodeSnapshotError, TypeError, ValueError) as exc:
         raise ValidationError(field, "must be a canonical encoded cursor") from exc
     return text
@@ -4234,6 +4318,278 @@ def code_source_snapshot_sha256(
             "snapshot_schema_version": CODE_SOURCE_SNAPSHOT_SCHEMA_VERSION,
             "workspace_root_sha256": workspace_root_sha256,
         }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSymbol:
+    symbol_id: str
+    graph_build_id: str
+    file_id: str
+    kind: str
+    qualified_name: str
+    parent_symbol_id: str | None
+    start_line: int
+    start_col_utf8: int
+    end_line: int
+    end_col_utf8: int
+    symbol_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "symbol_id", _code_sha(self.symbol_id, "symbol_id"))
+        object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
+        object.__setattr__(self, "file_id", _code_sha(self.file_id, "file_id"))
+        object.__setattr__(self, "kind", _code_graph_choice(self.kind, "kind", _CODE_SYMBOL_KIND_VALUES))
+        object.__setattr__(self, "qualified_name", _code_graph_qualified_name(self.qualified_name))
+        object.__setattr__(self, "parent_symbol_id", _code_graph_optional_sha(self.parent_symbol_id, "parent_symbol_id"))
+        _code_graph_validate_symbol_shape(
+            kind=self.kind,
+            qualified_name=self.qualified_name,
+            parent_symbol_id=self.parent_symbol_id,
+        )
+        span = _code_graph_span(
+            self.start_line,
+            self.start_col_utf8,
+            self.end_line,
+            self.end_col_utf8,
+        )
+        object.__setattr__(self, "start_line", span[0])
+        object.__setattr__(self, "start_col_utf8", span[1])
+        object.__setattr__(self, "end_line", span[2])
+        object.__setattr__(self, "end_col_utf8", span[3])
+        object.__setattr__(self, "symbol_sha256", _code_sha(self.symbol_sha256, "symbol_sha256"))
+        expected = code_symbol_sha256(
+            symbol_id=self.symbol_id,
+            file_id=self.file_id,
+            kind=self.kind,
+            qualified_name=self.qualified_name,
+            parent_symbol_id=self.parent_symbol_id,
+            start_line=self.start_line,
+            start_col_utf8=self.start_col_utf8,
+            end_line=self.end_line,
+            end_col_utf8=self.end_col_utf8,
+        )
+        if self.symbol_sha256 != expected:
+            raise ValidationError("symbol_sha256", "does not match the symbol row")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeEdge:
+    edge_id: str
+    graph_build_id: str
+    kind: str
+    source_node: NodeRef
+    destination_node: NodeRef
+    source_file_id: str
+    start_line: int
+    start_col_utf8: int
+    end_line: int
+    end_col_utf8: int
+    certainty: str
+    edge_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "edge_id", _code_sha(self.edge_id, "edge_id"))
+        object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
+        object.__setattr__(self, "kind", _code_graph_choice(self.kind, "kind", _CODE_EDGE_KIND_VALUES))
+        if not isinstance(self.source_node, NodeRef) or not isinstance(self.destination_node, NodeRef):
+            raise ValidationError("node", "must be a NodeRef")
+        object.__setattr__(self, "source_file_id", _code_sha(self.source_file_id, "source_file_id"))
+        _code_graph_validate_edge_endpoints(
+            kind=self.kind,
+            source_node=self.source_node,
+            destination_node=self.destination_node,
+            source_file_id=self.source_file_id,
+        )
+        span = _code_graph_span(
+            self.start_line,
+            self.start_col_utf8,
+            self.end_line,
+            self.end_col_utf8,
+        )
+        object.__setattr__(self, "start_line", span[0])
+        object.__setattr__(self, "start_col_utf8", span[1])
+        object.__setattr__(self, "end_line", span[2])
+        object.__setattr__(self, "end_col_utf8", span[3])
+        if self.certainty != "syntactic":
+            raise ValidationError("certainty", "must be syntactic")
+        object.__setattr__(self, "edge_sha256", _code_sha(self.edge_sha256, "edge_sha256"))
+        expected = code_edge_sha256(
+            edge_id=self.edge_id,
+            kind=self.kind,
+            source_node=self.source_node,
+            destination_node=self.destination_node,
+            source_file_id=self.source_file_id,
+            start_line=self.start_line,
+            start_col_utf8=self.start_col_utf8,
+            end_line=self.end_line,
+            end_col_utf8=self.end_col_utf8,
+            certainty=self.certainty,
+        )
+        if self.edge_sha256 != expected:
+            raise ValidationError("edge_sha256", "does not match the edge row")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGraphOmission:
+    omission_id: str
+    graph_build_id: str
+    file_id: str
+    omission_ordinal: int
+    reason: str
+    start_line: int | None
+    start_col_utf8: int | None
+    end_line: int | None
+    end_col_utf8: int | None
+    target_sha256: str | None
+    omission_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "omission_id", _code_sha(self.omission_id, "omission_id"))
+        object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
+        object.__setattr__(self, "file_id", _code_sha(self.file_id, "file_id"))
+        object.__setattr__(
+            self,
+            "omission_ordinal",
+            _code_int(
+                self.omission_ordinal,
+                "omission_ordinal",
+                0,
+                MAX_GRAPH_OMISSIONS_PER_BUILD - 1,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "reason",
+            _code_graph_choice(
+                self.reason,
+                "reason",
+                _CODE_GRAPH_OMISSION_REASON_VALUES,
+            ),
+        )
+        span, target_sha256 = _code_graph_omission_shape(
+            reason=self.reason,
+            start_line=self.start_line,
+            start_col_utf8=self.start_col_utf8,
+            end_line=self.end_line,
+            end_col_utf8=self.end_col_utf8,
+            target_sha256=self.target_sha256,
+        )
+        if span is not None:
+            object.__setattr__(self, "start_line", span[0])
+            object.__setattr__(self, "start_col_utf8", span[1])
+            object.__setattr__(self, "end_line", span[2])
+            object.__setattr__(self, "end_col_utf8", span[3])
+        object.__setattr__(self, "target_sha256", target_sha256)
+        object.__setattr__(self, "omission_sha256", _code_sha(self.omission_sha256, "omission_sha256"))
+        expected = code_omission_sha256(
+            omission_id=self.omission_id,
+            file_id=self.file_id,
+            omission_ordinal=self.omission_ordinal,
+            reason=self.reason,
+            start_line=self.start_line,
+            start_col_utf8=self.start_col_utf8,
+            end_line=self.end_line,
+            end_col_utf8=self.end_col_utf8,
+            target_sha256=self.target_sha256,
+        )
+        if self.omission_sha256 != expected:
+            raise ValidationError("omission_sha256", "does not match the omission row")
+
+
+def _code_symbol_value(symbol: CodeSymbol) -> dict[str, object]:
+    return {
+        "end_col_utf8": symbol.end_col_utf8,
+        "end_line": symbol.end_line,
+        "file_id": symbol.file_id,
+        "graph_build_id": symbol.graph_build_id,
+        "kind": symbol.kind,
+        "parent_symbol_id": symbol.parent_symbol_id,
+        "qualified_name": symbol.qualified_name,
+        "start_col_utf8": symbol.start_col_utf8,
+        "start_line": symbol.start_line,
+        "symbol_id": symbol.symbol_id,
+        "symbol_sha256": symbol.symbol_sha256,
+    }
+
+
+def _code_edge_value(edge: CodeEdge) -> dict[str, object]:
+    return {
+        "certainty": edge.certainty,
+        "destination_node": _code_graph_node_value(edge.destination_node),
+        "edge_id": edge.edge_id,
+        "edge_sha256": edge.edge_sha256,
+        "end_col_utf8": edge.end_col_utf8,
+        "end_line": edge.end_line,
+        "graph_build_id": edge.graph_build_id,
+        "kind": edge.kind,
+        "source_file_id": edge.source_file_id,
+        "source_node": _code_graph_node_value(edge.source_node),
+        "start_col_utf8": edge.start_col_utf8,
+        "start_line": edge.start_line,
+    }
+
+
+def _code_omission_value(omission: CodeGraphOmission) -> dict[str, object]:
+    return {
+        "end_col_utf8": omission.end_col_utf8,
+        "end_line": omission.end_line,
+        "file_id": omission.file_id,
+        "graph_build_id": omission.graph_build_id,
+        "omission_id": omission.omission_id,
+        "omission_ordinal": omission.omission_ordinal,
+        "omission_sha256": omission.omission_sha256,
+        "reason": omission.reason,
+        "start_col_utf8": omission.start_col_utf8,
+        "start_line": omission.start_line,
+        "target_sha256": omission.target_sha256,
+    }
+
+
+def _code_symbol_sort_key(symbol: CodeSymbol) -> tuple[object, ...]:
+    return (
+        symbol.file_id,
+        symbol.start_line,
+        symbol.start_col_utf8,
+        symbol.end_line,
+        symbol.end_col_utf8,
+        symbol.kind,
+        symbol.qualified_name,
+        symbol.symbol_id,
+    )
+
+
+def _code_edge_sort_key(edge: CodeEdge) -> tuple[object, ...]:
+    return (
+        edge.source_file_id,
+        edge.start_line,
+        edge.start_col_utf8,
+        edge.end_line,
+        edge.end_col_utf8,
+        edge.kind,
+        edge.source_node.node_kind,
+        edge.source_node.node_id,
+        edge.destination_node.node_kind,
+        edge.destination_node.node_id,
+        edge.edge_id,
+    )
+
+
+def _code_omission_sort_key(omission: CodeGraphOmission) -> tuple[object, ...]:
+    span_present = omission.start_line is not None
+    target_present = omission.target_sha256 is not None
+    return (
+        omission.file_id,
+        1 if span_present else 0,
+        omission.start_line if span_present else 0,
+        omission.start_col_utf8 if span_present else 0,
+        omission.end_line if span_present else 0,
+        omission.end_col_utf8 if span_present else 0,
+        omission.reason,
+        1 if target_present else 0,
+        omission.target_sha256 if target_present else "",
+        omission.omission_ordinal,
+        omission.omission_id,
     )
 
 
@@ -4504,7 +4860,7 @@ def _code_list_result_sha256(
     next_cursor: str | None,
     returned_count: int,
 ) -> str:
-    if result_kind not in {"snapshot", "file"}:
+    if result_kind not in {"snapshot", "file", "symbol", "edge", "omission"}:
         raise ValidationError("result_kind", "must be a finite code result kind")
     return _code_digest(
         {
@@ -4752,20 +5108,1109 @@ def _decode_code_cursor(value: object) -> dict[str, object]:
     try:
         if len(value.encode("utf-8")) > MAX_CODE_CURSOR_BYTES:
             raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid")
-    except UnicodeEncodeError as exc:
-        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid") from exc
+    except UnicodeEncodeError:
+        raise CodeSnapshotError(
+            CodeFailureCode.CURSOR_SCOPE_MISMATCH,
+            "cursor encoding is invalid",
+        ) from None
     try:
         padded = value + "=" * (-len(value) % 4)
         raw = base64.urlsafe_b64decode(padded.encode("ascii"))
         decoded = raw.decode("utf-8")
         parsed = json.loads(decoded)
-    except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError, UnicodeEncodeError) as exc:
-        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is invalid") from exc
-    if not isinstance(parsed, dict) or _code_canonical_json(parsed) != decoded:
-        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor JSON is not canonical")
-    if _encode_code_cursor(parsed) != value:
-        raise CodeSnapshotError(CodeFailureCode.CURSOR_SCOPE_MISMATCH, "cursor encoding is not canonical")
+        if not isinstance(parsed, dict) or _code_canonical_json(parsed) != decoded:
+            raise ValueError("cursor JSON is not canonical")
+        if _encode_code_cursor(parsed) != value:
+            raise ValueError("cursor encoding is not canonical")
+    except (
+        binascii.Error,
+        ValueError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        UnicodeEncodeError,
+        RecursionError,
+        OverflowError,
+    ):
+        raise CodeSnapshotError(
+            CodeFailureCode.CURSOR_SCOPE_MISMATCH,
+            "cursor encoding is invalid",
+        ) from None
     return parsed
+
+
+# ---------------------------------------------------------------------------
+# V3.1 deterministic code graph
+# ---------------------------------------------------------------------------
+
+CODE_GRAPH_SCHEMA_VERSION = 6
+CODE_GRAPH_ROW_SCHEMA_VERSION = 1
+CODE_PARSER_PROFILE_PYTHON_AST_3_11_15_CANONICAL_V1 = "python-ast-3.11.15-canonical-v1"
+CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15 = "cpython-3.11.15"
+CODE_PARSER_STATUS_PARSED = "parsed"
+
+MAX_SYMBOLS_PER_FILE = 20_000
+MAX_SYMBOLS_PER_BUILD = 200_000
+MAX_EDGES_PER_BUILD = 200_000
+MAX_GRAPH_OMISSIONS_PER_BUILD = 200_000
+MAX_CODE_QUALIFIED_NAME_BYTES = 4_096
+MAX_CODE_TARGET_BYTES = 4_096
+_MAX_CODE_SQLITE_INTEGER = (1 << 63) - 1
+
+
+class ParserFailure(str, Enum):
+    """The finite V3.1 parser boundary failures."""
+
+    UNSUPPORTED_LANGUAGE = CodeFailureCode.UNSUPPORTED_LANGUAGE.value
+    PARSER_PROFILE_UNSUPPORTED = CodeFailureCode.PARSER_PROFILE_UNSUPPORTED.value
+    PARSER_RUNTIME_MISMATCH = CodeFailureCode.PARSER_RUNTIME_MISMATCH.value
+    PARSE_FAILED = CodeFailureCode.PARSE_FAILED.value
+
+
+class CodeNodeKind(str, Enum):
+    FILE = "file"
+    SYMBOL = "symbol"
+
+
+class CodeSymbolKind(str, Enum):
+    MODULE = "module"
+    CLASS = "class"
+    FUNCTION = "function"
+    ASYNC_FUNCTION = "async_function"
+    METHOD = "method"
+    ASYNC_METHOD = "async_method"
+    IMPORT_BINDING = "import_binding"
+    ASSIGNMENT_BINDING = "assignment_binding"
+    PARAMETER = "parameter"
+
+
+class CodeEdgeKind(str, Enum):
+    CONTAINS = "contains"
+    IMPORTS = "imports"
+    DEFINES = "defines"
+    REFERENCES = "references"
+    INHERITS = "inherits"
+
+
+class CodeGraphOmissionReason(str, Enum):
+    UNRESOLVED_IMPORT = "unresolved_import"
+    AMBIGUOUS_IMPORT = "ambiguous_import"
+    UNRESOLVED_REFERENCE = "unresolved_reference"
+    AMBIGUOUS_REFERENCE = "ambiguous_reference"
+    DYNAMIC_REFERENCE = "dynamic_reference"
+    REFLECTION = "reflection"
+    GENERATED_CONSTRUCT = "generated_construct"
+    UNSUPPORTED_SYNTAX = "unsupported_syntax"
+
+
+_CODE_NODE_KIND_VALUES = frozenset(item.value for item in CodeNodeKind)
+_CODE_SYMBOL_KIND_VALUES = frozenset(item.value for item in CodeSymbolKind)
+_CODE_EDGE_KIND_VALUES = frozenset(item.value for item in CodeEdgeKind)
+_CODE_GRAPH_OMISSION_REASON_VALUES = frozenset(
+    item.value for item in CodeGraphOmissionReason
+)
+
+
+def _code_graph_choice(value: object, field: str, choices: frozenset[str]) -> str:
+    if isinstance(value, Enum):
+        value = value.value
+    if not isinstance(value, str) or value not in choices:
+        raise ValidationError(field, "must be a supported deterministic graph value")
+    return value
+
+
+def _code_graph_qualified_name(value: object, field: str = "qualified_name") -> str:
+    return _code_text(value, field, MAX_CODE_QUALIFIED_NAME_BYTES)
+
+
+def _code_graph_validate_qualified_name(*, kind: str, qualified_name: str) -> None:
+    qualified_name = _code_graph_qualified_name(qualified_name)
+    if kind == CodeSymbolKind.MODULE.value:
+        if qualified_name != "<module>":
+            raise ValidationError("qualified_name", "must match the module symbol")
+        return
+    if qualified_name == "<module>":
+        raise ValidationError("qualified_name", "must not use the module sentinel")
+    components = qualified_name.split(".")
+    if not components or any(not component for component in components):
+        raise ValidationError("qualified_name", "must use nonempty lexical components")
+    for ordinal, component in enumerate(components):
+        if component == "*":
+            if kind != CodeSymbolKind.IMPORT_BINDING.value or ordinal != len(components) - 1:
+                raise ValidationError(
+                    "qualified_name",
+                    "only an import binding may end with a star component",
+                )
+        elif not component.isidentifier() or keyword.iskeyword(component):
+            raise ValidationError(
+                "qualified_name",
+                "must use Python identifier components",
+            )
+
+
+def _code_graph_span(
+    start_line: object,
+    start_col_utf8: object,
+    end_line: object,
+    end_col_utf8: object,
+    field: str = "span",
+) -> tuple[int, int, int, int]:
+    start_line_value = _code_int(
+        start_line,
+        f"{field}.start_line",
+        1,
+        _MAX_CODE_SQLITE_INTEGER,
+    )
+    start_col_value = _code_int(
+        start_col_utf8,
+        f"{field}.start_col_utf8",
+        0,
+        _MAX_CODE_SQLITE_INTEGER,
+    )
+    end_line_value = _code_int(
+        end_line,
+        f"{field}.end_line",
+        1,
+        _MAX_CODE_SQLITE_INTEGER,
+    )
+    end_col_value = _code_int(
+        end_col_utf8,
+        f"{field}.end_col_utf8",
+        0,
+        _MAX_CODE_SQLITE_INTEGER,
+    )
+    if (end_line_value, end_col_value) < (start_line_value, start_col_value):
+        raise ValidationError(field, "must be end-exclusive and non-inverted")
+    return (start_line_value, start_col_value, end_line_value, end_col_value)
+
+
+def _code_graph_optional_sha(value: object, field: str) -> str | None:
+    if value is None:
+        return None
+    return _code_sha(value, field)
+
+
+def _code_graph_omission_shape(
+    *,
+    reason: str,
+    start_line: object,
+    start_col_utf8: object,
+    end_line: object,
+    end_col_utf8: object,
+    target_sha256: object,
+) -> tuple[tuple[int, int, int, int] | None, str | None]:
+    """Validate the exact nullable-span/target matrix for one omission."""
+
+    coordinates = (start_line, start_col_utf8, end_line, end_col_utf8)
+    if reason == CodeGraphOmissionReason.UNSUPPORTED_SYNTAX.value:
+        if any(value is not None for value in coordinates):
+            raise ValidationError("span", "must be wholly null for unsupported syntax")
+        if target_sha256 is not None:
+            raise ValidationError("target_sha256", "must be null for unsupported syntax")
+        return None, None
+    if any(value is None for value in coordinates):
+        raise ValidationError("span", "must be wholly present outside unsupported syntax")
+    if target_sha256 is None:
+        raise ValidationError("target_sha256", "must be present outside unsupported syntax")
+    return _code_graph_span(*coordinates), _code_sha(target_sha256, "target_sha256")
+
+
+def _code_graph_validate_symbol_shape(
+    *,
+    kind: str,
+    qualified_name: str,
+    parent_symbol_id: str | None,
+) -> None:
+    _code_graph_validate_qualified_name(
+        kind=kind,
+        qualified_name=qualified_name,
+    )
+    if kind == CodeSymbolKind.MODULE.value:
+        if parent_symbol_id is not None:
+            raise ValidationError(
+                "symbol",
+                "module symbols require the exact module name and a null parent",
+            )
+    elif parent_symbol_id is None:
+        raise ValidationError(
+            "symbol",
+            "non-module symbols require a containing parent and non-module name",
+        )
+
+
+def _code_graph_node_value(node: "NodeRef") -> dict[str, str]:
+    return {"node_id": node.node_id, "node_kind": node.node_kind}
+
+
+def _code_graph_span_value(
+    start_line: int | None,
+    start_col_utf8: int | None,
+    end_line: int | None,
+    end_col_utf8: int | None,
+) -> list[int] | None:
+    if start_line is None:
+        return None
+    assert start_col_utf8 is not None and end_line is not None and end_col_utf8 is not None
+    return [start_line, start_col_utf8, end_line, end_col_utf8]
+
+
+@dataclass(frozen=True, slots=True)
+class NodeRef:
+    """One closed file-or-symbol endpoint in a V3.1 graph."""
+
+    node_kind: str
+    node_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "node_kind",
+            _code_graph_choice(self.node_kind, "node_kind", _CODE_NODE_KIND_VALUES),
+        )
+        object.__setattr__(self, "node_id", _code_sha(self.node_id, "node_id"))
+
+
+def _code_graph_validate_edge_endpoints(
+    *,
+    kind: str,
+    source_node: NodeRef,
+    destination_node: NodeRef,
+    source_file_id: str,
+) -> None:
+    endpoint_kinds = (source_node.node_kind, destination_node.node_kind)
+    allowed_endpoint_kinds = {
+        CodeEdgeKind.CONTAINS.value: {
+            (CodeNodeKind.FILE.value, CodeNodeKind.SYMBOL.value),
+            (CodeNodeKind.SYMBOL.value, CodeNodeKind.SYMBOL.value),
+        },
+        CodeEdgeKind.IMPORTS.value: {
+            (CodeNodeKind.FILE.value, CodeNodeKind.FILE.value),
+        },
+        CodeEdgeKind.DEFINES.value: {
+            (CodeNodeKind.FILE.value, CodeNodeKind.SYMBOL.value),
+            (CodeNodeKind.SYMBOL.value, CodeNodeKind.SYMBOL.value),
+        },
+        CodeEdgeKind.REFERENCES.value: {
+            (CodeNodeKind.SYMBOL.value, CodeNodeKind.SYMBOL.value),
+        },
+        CodeEdgeKind.INHERITS.value: {
+            (CodeNodeKind.SYMBOL.value, CodeNodeKind.SYMBOL.value),
+        },
+    }
+    if endpoint_kinds not in allowed_endpoint_kinds[kind]:
+        raise ValidationError("node", "does not match the edge-kind endpoint contract")
+    if source_node.node_kind == CodeNodeKind.FILE.value and source_node.node_id != source_file_id:
+        raise ValidationError("source_file_id", "must match a file source endpoint")
+
+
+@_code_function_guard
+def code_graph_target_sha256(*, target_kind: str, normalized_target: str) -> str:
+    target_kind_value = _code_identifier(
+        target_kind,
+        "target_kind",
+        MAX_CODE_IDENTIFIER_BYTES,
+    )
+    target_value = _code_text(
+        normalized_target,
+        "normalized_target",
+        MAX_CODE_TARGET_BYTES,
+    )
+    return _code_digest(
+        {
+            "normalized_target": target_value,
+            "target_kind": target_kind_value,
+        }
+    )
+
+
+@_code_function_guard
+def code_symbol_id(
+    *,
+    snapshot_manifest_sha256: str,
+    parser_runtime_id: str,
+    file_id: str,
+    file_path: str,
+    qualified_name: str,
+    kind: str,
+    start_line: int,
+    start_col_utf8: int,
+    end_line: int,
+    end_col_utf8: int,
+) -> str:
+    span = _code_graph_span(
+        start_line,
+        start_col_utf8,
+        end_line,
+        end_col_utf8,
+    )
+    parser_runtime_value = _code_identifier(
+        parser_runtime_id,
+        "parser_runtime_id",
+        MAX_CODE_IDENTIFIER_BYTES,
+    )
+    if parser_runtime_value != CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15:
+        raise ValidationError("parser_runtime_id", "must use the frozen V3.1 parser runtime")
+    kind_value = _code_graph_choice(kind, "kind", _CODE_SYMBOL_KIND_VALUES)
+    qualified_name_value = _code_graph_qualified_name(qualified_name)
+    _code_graph_validate_qualified_name(
+        kind=kind_value,
+        qualified_name=qualified_name_value,
+    )
+    return _code_digest(
+        {
+            "file_id": _code_sha(file_id, "file_id"),
+            "file_path": _code_path(file_path, "file_path"),
+            "kind": kind_value,
+            "parser_runtime_id": parser_runtime_value,
+            "qualified_name": qualified_name_value,
+            "snapshot_manifest_sha256": _code_sha(
+                snapshot_manifest_sha256,
+                "snapshot_manifest_sha256",
+            ),
+            "span": list(span),
+        }
+    )
+
+
+@_code_function_guard
+def code_edge_id(
+    *,
+    snapshot_manifest_sha256: str,
+    kind: str,
+    source_node: NodeRef,
+    destination_node: NodeRef,
+    source_file_id: str,
+    start_line: int,
+    start_col_utf8: int,
+    end_line: int,
+    end_col_utf8: int,
+    certainty: str,
+) -> str:
+    if not isinstance(source_node, NodeRef) or not isinstance(destination_node, NodeRef):
+        raise ValidationError("node", "must be a NodeRef")
+    span = _code_graph_span(
+        start_line,
+        start_col_utf8,
+        end_line,
+        end_col_utf8,
+    )
+    if certainty != "syntactic":
+        raise ValidationError("certainty", "must be syntactic")
+    kind_value = _code_graph_choice(kind, "kind", _CODE_EDGE_KIND_VALUES)
+    source_file_id_value = _code_sha(source_file_id, "source_file_id")
+    _code_graph_validate_edge_endpoints(
+        kind=kind_value,
+        source_node=source_node,
+        destination_node=destination_node,
+        source_file_id=source_file_id_value,
+    )
+    return _code_digest(
+        {
+            "certainty": certainty,
+            "destination_node": _code_graph_node_value(destination_node),
+            "edge_id_schema_version": CODE_GRAPH_ROW_SCHEMA_VERSION,
+            "kind": kind_value,
+            "snapshot_manifest_sha256": _code_sha(
+                snapshot_manifest_sha256,
+                "snapshot_manifest_sha256",
+            ),
+            "source_file_id": source_file_id_value,
+            "source_node": _code_graph_node_value(source_node),
+            "span": list(span),
+        }
+    )
+
+
+@_code_function_guard
+def code_omission_id(
+    *,
+    snapshot_manifest_sha256: str,
+    file_id: str,
+    omission_ordinal: int,
+    reason: str,
+    start_line: int | None,
+    start_col_utf8: int | None,
+    end_line: int | None,
+    end_col_utf8: int | None,
+    target_sha256: str | None,
+) -> str:
+    reason_value = _code_graph_choice(
+        reason,
+        "reason",
+        _CODE_GRAPH_OMISSION_REASON_VALUES,
+    )
+    span, target_value = _code_graph_omission_shape(
+        reason=reason_value,
+        start_line=start_line,
+        start_col_utf8=start_col_utf8,
+        end_line=end_line,
+        end_col_utf8=end_col_utf8,
+        target_sha256=target_sha256,
+    )
+    span_value = None if span is None else list(span)
+    return _code_digest(
+        {
+            "file_id": _code_sha(file_id, "file_id"),
+            "omission_id_schema_version": CODE_GRAPH_ROW_SCHEMA_VERSION,
+            "omission_ordinal": _code_int(
+                omission_ordinal,
+                "omission_ordinal",
+                0,
+                MAX_GRAPH_OMISSIONS_PER_BUILD - 1,
+            ),
+            "reason": reason_value,
+            "snapshot_manifest_sha256": _code_sha(
+                snapshot_manifest_sha256,
+                "snapshot_manifest_sha256",
+            ),
+            "span": span_value,
+            "target_sha256": target_value,
+        }
+    )
+
+
+@_code_function_guard
+def code_symbol_sha256(
+    *,
+    symbol_id: str,
+    file_id: str,
+    kind: str,
+    qualified_name: str,
+    parent_symbol_id: str | None,
+    start_line: int,
+    start_col_utf8: int,
+    end_line: int,
+    end_col_utf8: int,
+) -> str:
+    span = _code_graph_span(start_line, start_col_utf8, end_line, end_col_utf8)
+    kind_value = _code_graph_choice(kind, "kind", _CODE_SYMBOL_KIND_VALUES)
+    qualified_name_value = _code_graph_qualified_name(qualified_name)
+    parent_symbol_id_value = _code_graph_optional_sha(parent_symbol_id, "parent_symbol_id")
+    _code_graph_validate_symbol_shape(
+        kind=kind_value,
+        qualified_name=qualified_name_value,
+        parent_symbol_id=parent_symbol_id_value,
+    )
+    return _code_digest(
+        {
+            "file_id": _code_sha(file_id, "file_id"),
+            "kind": kind_value,
+            "parent_symbol_id": parent_symbol_id_value,
+            "qualified_name": qualified_name_value,
+            "span": list(span),
+            "symbol_id": _code_sha(symbol_id, "symbol_id"),
+            "symbol_row_schema_version": CODE_GRAPH_ROW_SCHEMA_VERSION,
+        }
+    )
+
+
+@_code_function_guard
+def code_edge_sha256(
+    *,
+    edge_id: str,
+    kind: str,
+    source_node: NodeRef,
+    destination_node: NodeRef,
+    source_file_id: str,
+    start_line: int,
+    start_col_utf8: int,
+    end_line: int,
+    end_col_utf8: int,
+    certainty: str,
+) -> str:
+    if not isinstance(source_node, NodeRef) or not isinstance(destination_node, NodeRef):
+        raise ValidationError("node", "must be a NodeRef")
+    span = _code_graph_span(start_line, start_col_utf8, end_line, end_col_utf8)
+    if certainty != "syntactic":
+        raise ValidationError("certainty", "must be syntactic")
+    kind_value = _code_graph_choice(kind, "kind", _CODE_EDGE_KIND_VALUES)
+    source_file_id_value = _code_sha(source_file_id, "source_file_id")
+    _code_graph_validate_edge_endpoints(
+        kind=kind_value,
+        source_node=source_node,
+        destination_node=destination_node,
+        source_file_id=source_file_id_value,
+    )
+    return _code_digest(
+        {
+            "certainty": certainty,
+            "destination_node": _code_graph_node_value(destination_node),
+            "edge_id": _code_sha(edge_id, "edge_id"),
+            "edge_row_schema_version": CODE_GRAPH_ROW_SCHEMA_VERSION,
+            "kind": kind_value,
+            "source_file_id": source_file_id_value,
+            "source_node": _code_graph_node_value(source_node),
+            "span": list(span),
+        }
+    )
+
+
+@_code_function_guard
+def code_omission_sha256(
+    *,
+    omission_id: str,
+    file_id: str,
+    omission_ordinal: int,
+    reason: str,
+    start_line: int | None,
+    start_col_utf8: int | None,
+    end_line: int | None,
+    end_col_utf8: int | None,
+    target_sha256: str | None,
+) -> str:
+    reason_value = _code_graph_choice(reason, "reason", _CODE_GRAPH_OMISSION_REASON_VALUES)
+    span, target_value = _code_graph_omission_shape(
+        reason=reason_value,
+        start_line=start_line,
+        start_col_utf8=start_col_utf8,
+        end_line=end_line,
+        end_col_utf8=end_col_utf8,
+        target_sha256=target_sha256,
+    )
+    span_value = None if span is None else list(span)
+    return _code_digest(
+        {
+            "file_id": _code_sha(file_id, "file_id"),
+            "omission_id": _code_sha(omission_id, "omission_id"),
+            "omission_ordinal": _code_int(
+                omission_ordinal,
+                "omission_ordinal",
+                0,
+                MAX_GRAPH_OMISSIONS_PER_BUILD - 1,
+            ),
+            "omission_row_schema_version": CODE_GRAPH_ROW_SCHEMA_VERSION,
+            "reason": reason_value,
+            "span": span_value,
+            "target_sha256": target_value,
+        }
+    )
+
+@_code_function_guard
+def code_graph_children_sha256(*, child_kind: str, ordered_row_sha256: tuple[str, ...]) -> str:
+    if child_kind not in {"symbol", "edge", "omission"}:
+        raise ValidationError("child_kind", "must be a supported graph child kind")
+    if not isinstance(ordered_row_sha256, tuple):
+        raise ValidationError("ordered_row_sha256", "must be a tuple")
+    maximum = {
+        "symbol": MAX_SYMBOLS_PER_BUILD,
+        "edge": MAX_EDGES_PER_BUILD,
+        "omission": MAX_GRAPH_OMISSIONS_PER_BUILD,
+    }[child_kind]
+    if len(ordered_row_sha256) > maximum:
+        raise ValidationError("ordered_row_sha256", "exceeds the graph child bound")
+    for ordinal, digest in enumerate(ordered_row_sha256):
+        _code_sha(digest, f"ordered_row_sha256[{ordinal}]")
+    return _code_digest(list(ordered_row_sha256))
+
+
+@_code_function_guard
+def code_graph_sha256(
+    *,
+    snapshot_build_sha256: str,
+    snapshot_manifest_sha256: str,
+    parser_profile_id: str,
+    parser_runtime_id: str,
+    parser_status: str,
+    symbol_count: int,
+    edge_count: int,
+    omission_count: int,
+    symbol_sha256: str,
+    edge_sha256: str,
+    omission_sha256: str,
+) -> str:
+    parser_profile_value = _code_identifier(
+        parser_profile_id,
+        "parser_profile_id",
+        MAX_CODE_IDENTIFIER_BYTES,
+    )
+    parser_runtime_value = _code_identifier(
+        parser_runtime_id,
+        "parser_runtime_id",
+        MAX_CODE_IDENTIFIER_BYTES,
+    )
+    if parser_profile_value != CODE_PARSER_PROFILE_PYTHON_AST_3_11_15_CANONICAL_V1:
+        raise ValidationError("parser_profile_id", "must use the frozen V3.1 parser profile")
+    if parser_runtime_value != CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15:
+        raise ValidationError("parser_runtime_id", "must use the frozen V3.1 parser runtime")
+    if parser_status != CODE_PARSER_STATUS_PARSED:
+        raise ValidationError("parser_status", "must be parsed")
+    return _code_digest(
+        {
+            "edge_count": _code_int(edge_count, "edge_count", 0, MAX_EDGES_PER_BUILD),
+            "edge_sha256": _code_sha(edge_sha256, "edge_sha256"),
+            "graph_schema_version": CODE_GRAPH_SCHEMA_VERSION,
+            "omission_count": _code_int(
+                omission_count,
+                "omission_count",
+                0,
+                MAX_GRAPH_OMISSIONS_PER_BUILD,
+            ),
+            "omission_sha256": _code_sha(omission_sha256, "omission_sha256"),
+            "parser_profile_id": parser_profile_value,
+            "parser_runtime_id": parser_runtime_value,
+            "parser_status": parser_status,
+            "snapshot_build_sha256": _code_sha(
+                snapshot_build_sha256,
+                "snapshot_build_sha256",
+            ),
+            "snapshot_manifest_sha256": _code_sha(
+                snapshot_manifest_sha256,
+                "snapshot_manifest_sha256",
+            ),
+            "symbol_count": _code_int(
+                symbol_count,
+                "symbol_count",
+                0,
+                MAX_SYMBOLS_PER_BUILD,
+            ),
+            "symbol_sha256": _code_sha(symbol_sha256, "symbol_sha256"),
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGraphBuild:
+    graph_build_id: str
+    snapshot_build_id: str
+    operation_task_id: str
+    parser_profile_id: str
+    parser_runtime_id: str
+    parser_status: str
+    symbol_count: int
+    edge_count: int
+    omission_count: int
+    symbol_sha256: str
+    edge_sha256: str
+    omission_sha256: str
+    graph_sha256: str
+    created_at: str
+    audit_event_id: str
+    actor: str
+    trace_id: str
+    audit_payload_json: str
+    audit_payload_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
+        object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "parser_profile_id", _code_identifier(self.parser_profile_id, "parser_profile_id", MAX_CODE_IDENTIFIER_BYTES))
+        object.__setattr__(self, "parser_runtime_id", _code_identifier(self.parser_runtime_id, "parser_runtime_id", MAX_CODE_IDENTIFIER_BYTES))
+        if self.parser_profile_id != CODE_PARSER_PROFILE_PYTHON_AST_3_11_15_CANONICAL_V1:
+            raise ValidationError("parser_profile_id", "must use the frozen V3.1 parser profile")
+        if self.parser_runtime_id != CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15:
+            raise ValidationError("parser_runtime_id", "must use the frozen V3.1 parser runtime")
+        if self.parser_status != CODE_PARSER_STATUS_PARSED:
+            raise ValidationError("parser_status", "must be parsed")
+        object.__setattr__(self, "symbol_count", _code_int(self.symbol_count, "symbol_count", 0, MAX_SYMBOLS_PER_BUILD))
+        object.__setattr__(self, "edge_count", _code_int(self.edge_count, "edge_count", 0, MAX_EDGES_PER_BUILD))
+        object.__setattr__(self, "omission_count", _code_int(self.omission_count, "omission_count", 0, MAX_GRAPH_OMISSIONS_PER_BUILD))
+        object.__setattr__(self, "symbol_sha256", _code_sha(self.symbol_sha256, "symbol_sha256"))
+        object.__setattr__(self, "edge_sha256", _code_sha(self.edge_sha256, "edge_sha256"))
+        object.__setattr__(self, "omission_sha256", _code_sha(self.omission_sha256, "omission_sha256"))
+        object.__setattr__(self, "graph_sha256", _code_sha(self.graph_sha256, "graph_sha256"))
+        object.__setattr__(self, "created_at", _code_timestamp(self.created_at, "created_at"))
+        object.__setattr__(self, "audit_event_id", _code_uuid(self.audit_event_id, "audit_event_id"))
+        object.__setattr__(self, "actor", _code_text(self.actor, "actor", MAX_CODE_ACTOR_BYTES))
+        object.__setattr__(self, "trace_id", _code_text(self.trace_id, "trace_id", MAX_CODE_TRACE_ID_BYTES))
+        object.__setattr__(self, "audit_payload_json", _code_text(self.audit_payload_json, "audit_payload_json", MAX_CODE_AUDIT_PAYLOAD_BYTES))
+        object.__setattr__(self, "audit_payload_sha256", _code_sha(self.audit_payload_sha256, "audit_payload_sha256"))
+        try:
+            payload_value = json.loads(self.audit_payload_json)
+            canonical_payload = _code_canonical_json(payload_value)
+        except (json.JSONDecodeError, RecursionError, OverflowError):
+            raise ValidationError(
+                "audit_payload_json",
+                "must be canonical JSON",
+            ) from None
+        if (
+            not isinstance(payload_value, dict)
+            or canonical_payload != self.audit_payload_json
+            or hashlib.sha256(self.audit_payload_json.encode("utf-8")).hexdigest()
+            != self.audit_payload_sha256
+        ):
+            raise ValidationError("audit_payload_json", "must match its canonical digest")
+        expected_keys = {
+            "schema_version", "event_kind", "task_id", "parent_event_id", "actor", "trace_id",
+            "snapshot_build_id", "graph_build_id", "parser_profile_id", "parser_runtime_id",
+            "parser_status", "symbol_count", "edge_count", "omission_count", "symbol_sha256",
+            "edge_sha256", "omission_sha256", "graph_sha256",
+        }
+        if set(payload_value) != expected_keys:
+            raise ValidationError("audit_payload_json", "has the wrong graph audit fields")
+        if type(payload_value.get("schema_version")) is not int or payload_value.get("schema_version") != 1:
+            raise ValidationError("audit_payload_json", "has the wrong graph audit schema")
+        if payload_value.get("event_kind") != "code.graph_built":
+            raise ValidationError("audit_payload_json", "has the wrong graph audit kind")
+        expected_values = {
+            "task_id": self.operation_task_id,
+            "actor": self.actor,
+            "trace_id": self.trace_id,
+            "snapshot_build_id": self.snapshot_build_id,
+            "graph_build_id": self.graph_build_id,
+            "parser_profile_id": self.parser_profile_id,
+            "parser_runtime_id": self.parser_runtime_id,
+            "parser_status": self.parser_status,
+            "symbol_count": self.symbol_count,
+            "edge_count": self.edge_count,
+            "omission_count": self.omission_count,
+            "symbol_sha256": self.symbol_sha256,
+            "edge_sha256": self.edge_sha256,
+            "omission_sha256": self.omission_sha256,
+            "graph_sha256": self.graph_sha256,
+        }
+        if any(payload_value.get(field) != expected for field, expected in expected_values.items()):
+            raise ValidationError("audit_payload_json", "graph audit values differ")
+        if payload_value.get("parent_event_id") is not None:
+            _code_uuid(payload_value["parent_event_id"], "parent_event_id")
+
+
+def _code_graph_build_value(build: CodeGraphBuild) -> dict[str, object]:
+    return {
+        "actor": build.actor,
+        "audit_event_id": build.audit_event_id,
+        "audit_payload_json": build.audit_payload_json,
+        "audit_payload_sha256": build.audit_payload_sha256,
+        "created_at": build.created_at,
+        "edge_count": build.edge_count,
+        "edge_sha256": build.edge_sha256,
+        "graph_build_id": build.graph_build_id,
+        "graph_sha256": build.graph_sha256,
+        "omission_count": build.omission_count,
+        "omission_sha256": build.omission_sha256,
+        "operation_task_id": build.operation_task_id,
+        "parser_profile_id": build.parser_profile_id,
+        "parser_runtime_id": build.parser_runtime_id,
+        "parser_status": build.parser_status,
+        "snapshot_build_id": build.snapshot_build_id,
+        "symbol_count": build.symbol_count,
+        "symbol_sha256": build.symbol_sha256,
+        "trace_id": build.trace_id,
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGraphBuildRequest:
+    snapshot_build_id: str
+    snapshot: CodeSourceSnapshot
+    operation_task_id: str
+    actor: str
+    trace_id: str
+
+    @_code_input_guard
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
+        if not isinstance(self.snapshot, CodeSourceSnapshot):
+            raise ValidationError("snapshot", "must be CodeSourceSnapshot")
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        if self.snapshot.operation_task_id != self.operation_task_id:
+            raise ValidationError("operation_task_id", "must match snapshot operation task")
+        object.__setattr__(self, "actor", _code_text(self.actor, "actor", MAX_CODE_ACTOR_BYTES))
+        object.__setattr__(self, "trace_id", _code_text(self.trace_id, "trace_id", MAX_CODE_TRACE_ID_BYTES))
+
+    @property
+    def snapshot_bytes(self) -> tuple[bytes, ...]:
+        """Return the validated, transaction-only source bytes in file order."""
+
+        return tuple(item.source_bytes for item in self.snapshot.files)
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGraphBuildResult:
+    graph: CodeGraphBuild
+    created: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.graph, CodeGraphBuild) or not isinstance(self.created, bool):
+            raise ValidationError("result", "has invalid code graph result fields")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeGraphLookupRequest:
+    operation_task_id: str
+    snapshot_build_id: str
+    graph_build_id: str
+    expected_graph_sha256: str
+
+    @_code_input_guard
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
+        object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
+        object.__setattr__(self, "expected_graph_sha256", _code_sha(self.expected_graph_sha256, "expected_graph_sha256"))
+
+
+@dataclass(frozen=True, slots=True)
+class _CodeGraphListRequest:
+    operation_task_id: str
+    snapshot_build_id: str
+    graph_build_id: str
+    expected_graph_sha256: str
+    page_size: int
+    cursor: str | None = None
+
+    @_code_input_guard
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "snapshot_build_id", _code_uuid(self.snapshot_build_id, "snapshot_build_id"))
+        object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
+        object.__setattr__(self, "expected_graph_sha256", _code_sha(self.expected_graph_sha256, "expected_graph_sha256"))
+        object.__setattr__(self, "page_size", _code_int(self.page_size, "page_size", 1, MAX_PAGE_SIZE))
+        object.__setattr__(self, "cursor", _code_cursor_text(self.cursor, "cursor"))
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSymbolListRequest(_CodeGraphListRequest):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class CodeEdgeListRequest(_CodeGraphListRequest):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class CodeOmissionListRequest(_CodeGraphListRequest):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _CodeGraphListResult:
+    """Private common validation used by the three typed public results."""
+
+    @staticmethod
+    def _validate(
+        *,
+        result_kind: str,
+        items: tuple[object, ...],
+        expected_item_type: type[object],
+        next_cursor: str | None,
+        returned_count: int,
+        result_sha256: str,
+        cursor_fields: frozenset[str],
+        value_factory: Callable[[object], dict[str, object]],
+        sort_key: Callable[[object], tuple[object, ...]],
+    ) -> tuple[str | None, int, str]:
+        if not isinstance(items, tuple) or not all(isinstance(item, expected_item_type) for item in items):
+            raise ValidationError("items", "must be a typed immutable graph tuple")
+        if tuple(sorted(items, key=sort_key)) != items:
+            raise ValidationError("items", "must use the canonical graph order")
+        returned = _code_int(returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS)
+        if returned != len(items):
+            raise ValidationError("returned_count", "must equal item count")
+        canonical_cursor = _code_result_cursor_text(
+            next_cursor,
+            "next_cursor",
+            expected_kind=result_kind,
+            expected_fields=cursor_fields,
+        )
+        digest = _code_sha(result_sha256, "result_sha256")
+        expected = _code_list_result_sha256(
+            result_kind,
+            tuple(value_factory(item) for item in items),
+            canonical_cursor,
+            returned,
+        )
+        if digest != expected:
+            raise ValidationError("result_sha256", "does not match the result envelope")
+        if len(
+            _code_canonical_json(
+                {
+                    "items": [value_factory(item) for item in items],
+                    "next_cursor": canonical_cursor,
+                    "returned_count": returned,
+                    "result_sha256": digest,
+                }
+            ).encode("utf-8")
+        ) > MAX_LOOKUP_BYTES:
+            raise ValidationError("result", "exceeds the lookup byte bound")
+        return canonical_cursor, returned, digest
+
+
+_CODE_SYMBOL_CURSOR_FIELDS = frozenset(
+    {
+        "kind", "operation_task_id", "snapshot_build_id", "graph_build_id", "graph_sha256",
+        "after_file_id", "after_start_line", "after_start_col_utf8", "after_end_line",
+        "after_end_col_utf8", "after_kind", "after_qualified_name", "after_symbol_id",
+        "anchor_symbol_sha256",
+    }
+)
+_CODE_EDGE_CURSOR_FIELDS = frozenset(
+    {
+        "kind", "operation_task_id", "snapshot_build_id", "graph_build_id", "graph_sha256",
+        "after_source_file_id", "after_start_line", "after_start_col_utf8", "after_end_line",
+        "after_end_col_utf8", "after_kind", "after_source_node_kind", "after_source_node_id",
+        "after_destination_node_kind", "after_destination_node_id", "after_edge_id",
+        "anchor_edge_sha256",
+    }
+)
+_CODE_OMISSION_CURSOR_FIELDS = frozenset(
+    {
+        "kind", "operation_task_id", "snapshot_build_id", "graph_build_id", "graph_sha256",
+        "after_file_id", "after_span_present", "after_start_line", "after_start_col_utf8",
+        "after_end_line", "after_end_col_utf8", "after_reason", "after_target_present",
+        "after_target_sha256", "after_omission_ordinal", "after_omission_id",
+        "anchor_omission_sha256",
+    }
+)
+
+
+@_code_function_guard
+def code_symbol_list_result_sha256(
+    items: tuple[CodeSymbol, ...],
+    next_cursor: str | None,
+    returned_count: int,
+) -> str:
+    _CodeGraphListResult._validate(
+        result_kind="symbol",
+        items=items,
+        expected_item_type=CodeSymbol,
+        next_cursor=next_cursor,
+        returned_count=returned_count,
+        result_sha256=_code_list_result_sha256(
+            "symbol",
+            tuple(_code_symbol_value(item) for item in items) if isinstance(items, tuple) and all(isinstance(item, CodeSymbol) for item in items) else (),
+            next_cursor,
+            returned_count,
+        ),
+        cursor_fields=_CODE_SYMBOL_CURSOR_FIELDS,
+        value_factory=lambda item: _code_symbol_value(cast(CodeSymbol, item)),
+        sort_key=lambda item: _code_symbol_sort_key(cast(CodeSymbol, item)),
+    )
+    return _code_list_result_sha256(
+        "symbol",
+        tuple(_code_symbol_value(item) for item in items),
+        _code_result_cursor_text(next_cursor, "next_cursor", expected_kind="symbol", expected_fields=_CODE_SYMBOL_CURSOR_FIELDS),
+        _code_int(returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS),
+    )
+
+
+@_code_function_guard
+def code_edge_list_result_sha256(
+    items: tuple[CodeEdge, ...],
+    next_cursor: str | None,
+    returned_count: int,
+) -> str:
+    digest = _code_list_result_sha256(
+        "edge",
+        tuple(_code_edge_value(item) for item in items)
+        if isinstance(items, tuple) and all(isinstance(item, CodeEdge) for item in items)
+        else (),
+        next_cursor,
+        returned_count,
+    )
+    canonical_cursor, returned, _ = _CodeGraphListResult._validate(
+        result_kind="edge",
+        items=items,
+        expected_item_type=CodeEdge,
+        next_cursor=next_cursor,
+        returned_count=returned_count,
+        result_sha256=digest,
+        cursor_fields=_CODE_EDGE_CURSOR_FIELDS,
+        value_factory=lambda item: _code_edge_value(cast(CodeEdge, item)),
+        sort_key=lambda item: _code_edge_sort_key(cast(CodeEdge, item)),
+    )
+    return _code_list_result_sha256(
+        "edge",
+        tuple(_code_edge_value(item) for item in items),
+        canonical_cursor,
+        returned,
+    )
+
+
+@_code_function_guard
+def code_omission_list_result_sha256(
+    items: tuple[CodeGraphOmission, ...],
+    next_cursor: str | None,
+    returned_count: int,
+) -> str:
+    digest = _code_list_result_sha256(
+        "omission",
+        tuple(_code_omission_value(item) for item in items)
+        if isinstance(items, tuple) and all(isinstance(item, CodeGraphOmission) for item in items)
+        else (),
+        next_cursor,
+        returned_count,
+    )
+    canonical_cursor, returned, _ = _CodeGraphListResult._validate(
+        result_kind="omission",
+        items=items,
+        expected_item_type=CodeGraphOmission,
+        next_cursor=next_cursor,
+        returned_count=returned_count,
+        result_sha256=digest,
+        cursor_fields=_CODE_OMISSION_CURSOR_FIELDS,
+        value_factory=lambda item: _code_omission_value(cast(CodeGraphOmission, item)),
+        sort_key=lambda item: _code_omission_sort_key(cast(CodeGraphOmission, item)),
+    )
+    return _code_list_result_sha256(
+        "omission",
+        tuple(_code_omission_value(item) for item in items),
+        canonical_cursor,
+        returned,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSymbolListResult:
+    items: tuple[CodeSymbol, ...]
+    next_cursor: str | None
+    returned_count: int
+    result_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.items, tuple) or not all(isinstance(item, CodeSymbol) for item in self.items):
+            raise ValidationError("items", "must be a tuple of CodeSymbol")
+        if tuple(sorted(self.items, key=_code_symbol_sort_key)) != self.items:
+            raise ValidationError("items", "must use the canonical graph order")
+        object.__setattr__(self, "next_cursor", _code_result_cursor_text(self.next_cursor, "next_cursor", expected_kind="symbol", expected_fields=_CODE_SYMBOL_CURSOR_FIELDS))
+        object.__setattr__(self, "returned_count", _code_int(self.returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS))
+        if self.returned_count != len(self.items):
+            raise ValidationError("returned_count", "must equal item count")
+        object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
+        if self.result_sha256 != code_symbol_list_result_sha256(self.items, self.next_cursor, self.returned_count):
+            raise ValidationError("result_sha256", "does not match the result envelope")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeEdgeListResult:
+    items: tuple[CodeEdge, ...]
+    next_cursor: str | None
+    returned_count: int
+    result_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.items, tuple) or not all(isinstance(item, CodeEdge) for item in self.items):
+            raise ValidationError("items", "must be a tuple of CodeEdge")
+        if tuple(sorted(self.items, key=_code_edge_sort_key)) != self.items:
+            raise ValidationError("items", "must use the canonical graph order")
+        object.__setattr__(self, "next_cursor", _code_result_cursor_text(self.next_cursor, "next_cursor", expected_kind="edge", expected_fields=_CODE_EDGE_CURSOR_FIELDS))
+        object.__setattr__(self, "returned_count", _code_int(self.returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS))
+        if self.returned_count != len(self.items):
+            raise ValidationError("returned_count", "must equal item count")
+        object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
+        if self.result_sha256 != code_edge_list_result_sha256(self.items, self.next_cursor, self.returned_count):
+            raise ValidationError("result_sha256", "does not match the result envelope")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeOmissionListResult:
+    items: tuple[CodeGraphOmission, ...]
+    next_cursor: str | None
+    returned_count: int
+    result_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.items, tuple) or not all(isinstance(item, CodeGraphOmission) for item in self.items):
+            raise ValidationError("items", "must be a tuple of CodeGraphOmission")
+        if tuple(sorted(self.items, key=_code_omission_sort_key)) != self.items:
+            raise ValidationError("items", "must use the canonical graph order")
+        object.__setattr__(self, "next_cursor", _code_result_cursor_text(self.next_cursor, "next_cursor", expected_kind="omission", expected_fields=_CODE_OMISSION_CURSOR_FIELDS))
+        object.__setattr__(self, "returned_count", _code_int(self.returned_count, "returned_count", 0, MAX_LOOKUP_ITEMS))
+        if self.returned_count != len(self.items):
+            raise ValidationError("returned_count", "must equal item count")
+        object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
+        if self.result_sha256 != code_omission_list_result_sha256(self.items, self.next_cursor, self.returned_count):
+            raise ValidationError("result_sha256", "does not match the result envelope")
 
 
 @dataclass(frozen=True, slots=True)

@@ -1530,3 +1530,93 @@ experiment_eligible: false
 deployed: false
 next_action: preserve the accepted V3.0 state; V3.1 remains unauthorized and may begin only after separate user authorization under the accepted V3 plan, followed by separate implementation review
 ```
+
+## 2026-08-09 V3.1 deterministic code graph implementation candidate
+
+- Continued only the separately authorized V3.1 slice from exact
+  `origin/bootstrap/codex` base
+  `b07a1e023c6f39167fb691a8adafbc73d4cbf48d` on
+  `task/v3-code-graph`. Permanent refs and `experiment/v1` were not moved.
+- Added frozen V3.1 contracts and a private exact-runtime CPython 3.11.15 AST
+  extractor. It derives deterministic module/class/function/method/parameter/
+  import/assignment symbols, closed `contains`/`defines`/`imports`/
+  `references`/`inherits` edges, and finite omission facts from caller-supplied
+  snapshot bytes only. Source bytes are normalized and parsed in memory, then
+  released before SQLite write work; no live path read or raw-source row exists.
+- Added immutable `0006_code_graph.sql` and schema-6 storage/readiness support:
+  four graph tables, eleven indexes, exact task/audit linkage, child and graph
+  digests, one graph per immutable snapshot, idempotent duplicate reads,
+  file-ID-first keyset pagination, bounded result bytes, reopen verification,
+  rollback checks, and fail-closed endpoint/parent/span/count guards.
+- Closed the final multi-review findings: foreign persisted snapshot scope now
+  precedes parser failures while a missing build preserves parser-before-
+  `BUILD_NOT_FOUND`; every persisted symbol is proven representable by the
+  exact bounded cursor before commit and again on reopen; the 20,000-symbol
+  per-file bound is enforced by parsing, SQLite trigger, and readiness; deep
+  malformed cursors map source-free to `CURSOR_SCOPE_MISMATCH`; and an import
+  alias without a representable span produces `unsupported_syntax` rather than
+  a successful import edge.
+- The last read-only audit also made foreign graph IDs precede runtime drift,
+  bounded all graph spans/cursor coordinates to SQLite signed-int64, rejected
+  impossible or keyword qualified-name components at the narrow waist and
+  cursor boundary while retaining import-binding `*`, and mapped deeply
+  recursive persisted audit JSON to finite graph corruption / `MigrationError`
+  with the failed initialize connection closed.
+- The accepted plan lists eleven exact V3.1 trigger names, but SQLite cannot use
+  one trigger for inserts on both the symbol and omission tables. The candidate
+  therefore adds the minimal twelfth `trg_code_graph_omission_guard` while
+  retaining `trg_code_graph_child_guard` for symbols. This executable-safety
+  correction is called out for explicit ChatGPT Web review rather than being
+  hidden as plan conformance.
+- Expanded deterministic coverage to 31 focused V3.1 tests, including CRLF/CR
+  normalization, UTF-8 byte columns, empty/module spans, sync/async method
+  normalization, exact IDs and aggregate digests, fresh-database parity,
+  nullable omission cursors, source/provenance mismatch, insertion/verification/
+  precommit rollback, trigger loss, child corruption, foreign-scope precedence,
+  cursor capacity, per-file bounds, and missing alias spans.
+- Final exact CPython 3.11.15 verification passed focused `31/31` and complete
+  `304` tests with one existing Windows directory-link privilege skip. CPython
+  3.14.6 passed the 31-test focused suite with 22 exact-runtime positive-path
+  skips and the complete 304-test suite with 23 skips including the existing
+  privilege fixture. `compileall` passed on both runtimes.
+- Fresh schema-6 initialization and reopen reported four tables, eleven indexes,
+  twelve triggers, empty `foreign_key_check`, and `integrity_check: ok`.
+  `git diff --check`, schema-1-through-5 blob identity, dependency identity,
+  negative-capability scans, and `git fsck --full --no-reflogs` passed. Fsck
+  reports only the same four pre-existing dangling blobs (`c3b37cc1`,
+  `e69de29b`, `44979249`, `d10f9151`).
+- The fail-closed symbol/edge/omission insert guards use per-row `count(*)` to
+  prevent post-completion appends. An exact-runtime local probe showed
+  quadratic growth and took about 25.5 seconds at 10,000 symbols / 20,000
+  edges; the legal 200,000-edge maximum was not timed. This is disclosed for
+  Web review as an upper-bound performance risk rather than hidden behind the
+  ordinary fast test matrix.
+
+```text
+change_origin: codex-bootstrap
+required_base: b07a1e023c6f39167fb691a8adafbc73d4cbf48d
+branch: task/v3-code-graph
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.1-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+implementation_scope: v3.1-only
+experiment_eligible: false
+deployed: false
+runtime_impact: exact CPython 3.11.15 AST graph facts and bounded exact reads
+storage_impact: additive schema 6 with four immutable tables, eleven indexes, and twelve triggers
+security_impact: ephemeral source, parser-before-write, finite source-free failures, foreign-scope precedence, fail-closed persistence and reopen checks
+dependency_impact: none
+migration_impact: additive 0006_code_graph.sql; 0001-0005 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact parser positive paths intentionally skip on other runtimes
+known_untested_path: authoritative trusted-mode Linux review has not yet run for this candidate
+known_review_gate: accepted plan lists eleven triggers; executable safety requires separate twelfth omission insert guard
+known_performance_path: immutable child count triggers are O(n^2); 10k-symbol/20k-edge probe was about 25.5s and the maximum bound is untested
+candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
+next_action: create one scoped commit, push only task/v3-code-graph, and submit its exact SHA to ChatGPT Web; do not close out, move permanent refs, or start V3.2 before acceptance
+```
