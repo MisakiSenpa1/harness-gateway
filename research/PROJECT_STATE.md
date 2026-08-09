@@ -2,8 +2,8 @@
 
 Last updated: 2026-08-09
 
-State-source rule: all versioned sections before the final **Current V3.1
-implementation accepted; documentation closeout pending** section are
+State-source rule: all versioned sections before the final **Current V3.2
+implementation candidate pending ChatGPT review** section are
 historical checkpoints.
 Only that final section is authoritative for the repository's present state.
 
@@ -927,4 +927,65 @@ fsck_web_mcp_result: exit 0; seven pre-existing dangling blobs
 implementation_candidate_commit: 7047fd5d583da528d393f0f8398d67b874454303
 remaining_work: exact corrected-closeout Web review and a separately user-authorized permanent-ref operation
 next_action: create and submit one documentation-only correction child of 33802063a1d992a92ba83d056cc047f329683374; after exact closeout acceptance, require separate user authorization before any permanent-ref move, and require another independent authorization before V3.2
+```
+
+## Current V3.2 implementation candidate pending ChatGPT review
+
+ChatGPT Web accepted the corrected V3.1 documentation closeout
+`bfe277e28c94d1c94854c3be65811d0f8b0dd045`; the permanent refs `main`,
+`stable`, and `bootstrap/codex` were then atomically synchronized to that exact
+SHA under separate user authorization. The user subsequently and explicitly
+authorized `V3.2-only implementation`. Desktop Codex created
+`task/v3-impact-analysis` directly from the fully verified permanent-ref SHA,
+not from stale local permanent branches.
+
+The V3.2 candidate adds only deterministic bounded forward/reverse impact
+analysis over one caller-selected exact V3.1 graph build. Public immutable
+contracts cover the exact request, typed node/edge candidates, traversal
+orientation, finite depth/edge/node omissions, canonical digests, and the four
+frozen hard bounds. The SQLite operation is read-only: it validates the exact
+task, graph ID, graph digest, parser/runtime, persisted graph facts, and root
+membership, then performs canonical bounded BFS with fixed adjacency/frontier
+ordering, candidate deduplication, omission precedence, and exact candidate
+counts. It never chooses a latest build, reads live source, changes a task,
+persists an impact result, executes code, or emits a recommendation.
+
+No migration, schema object, dependency, event type, raw-source path,
+MCP/system behavior, model, Agent loop, delegation, deployment, experiment, or
+V3.3/V4 contract was added. Migrations `0001_core.sql` through
+`0006_code_graph.sql` and `pyproject.toml` remain byte-identical to the accepted
+base. Local exact CPython 3.11.15 verification passed the combined V3.1/V3.2
+focused suite `41/41`, the complete deterministic suite `314` tests with the
+one existing Windows directory-link privilege skip, and `compileall`. CPython
+3.14.6 passed the same `41` focused tests with `29` exact-runtime skips and the
+complete `314` tests with `30` skips including the existing privilege fixture.
+
+```text
+change_origin: codex-bootstrap
+required_base: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+branch: task/v3-impact-analysis
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+implementation_scope: v3.2-only
+experiment_eligible: false
+deployed: false
+runtime_impact: read-only exact-build bounded forward/reverse graph traversal with canonical omissions and digests
+storage_impact: none; V3.2 reads and verifies accepted schema-6 facts without persistence mutation
+security_impact: finite bounded failures, exact task/build/digest/root binding, no latest fallback, no source read, no execution or recommendation
+dependency_impact: none
+migration_impact: none; 0001-0006 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths intentionally skip outside CPython 3.11.15
+known_untested_path: trusted Linux review and maximum legal graph traversal timing have not yet run for this candidate
+known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^2) during graph build; V3.2 adds no write-path cost
+candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
+remaining_work: task-branch push and exact-SHA ChatGPT implementation review
+next_action: push only task/v3-impact-analysis and submit the exact V3.2 candidate; do not begin V3.3/V4, move permanent refs, deploy, or experiment
 ```

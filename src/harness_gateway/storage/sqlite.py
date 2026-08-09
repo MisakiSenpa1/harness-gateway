@@ -55,6 +55,8 @@ from harness_gateway.core.contracts import (
     CodeSymbol,
     CodeSymbolListRequest,
     CodeSymbolListResult,
+    ImpactAnalysisRequest,
+    ImpactResult,
     NodeRef,
     code_build_sha256,
     code_edge_id,
@@ -192,6 +194,7 @@ from harness_gateway.core.code_graph import (
     validate_code_graph_parser_boundary,
     validate_code_graph_runtime,
 )
+from harness_gateway.core.code_impact import prepare_code_impact
 from harness_gateway.core.context_sources import (
     event_context_item,
     memory_context_item,
@@ -10199,7 +10202,7 @@ class SQLiteStorage:
                 "code graph transaction failed",
             ) from exc
 
-    def _code_graph_load_exact(
+    def _code_graph_load_exact_verified(
         self,
         connection: sqlite3.Connection,
         *,
@@ -10207,7 +10210,12 @@ class SQLiteStorage:
         snapshot_build_id: str,
         graph_build_id: str,
         expected_graph_sha256: str,
-    ) -> CodeGraphBuild:
+    ) -> tuple[
+        CodeGraphBuild,
+        tuple[CodeSymbol, ...],
+        tuple[CodeEdge, ...],
+        tuple[CodeGraphOmission, ...],
+    ]:
         operation_task = self._code_load_operation_task(
             connection,
             operation_task_id,
@@ -10285,7 +10293,25 @@ class SQLiteStorage:
         if row["graph_sha256"] != expected_graph_sha256:
             raise CodeSnapshotError(CodeFailureCode.DIGEST_MISMATCH, "expected graph digest differs")
         graph = self._code_graph_from_row(row)
-        self._verify_code_graph_rows(connection, graph)
+        symbols, edges, omissions = self._verify_code_graph_rows(connection, graph)
+        return graph, symbols, edges, omissions
+
+    def _code_graph_load_exact(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        operation_task_id: str,
+        snapshot_build_id: str,
+        graph_build_id: str,
+        expected_graph_sha256: str,
+    ) -> CodeGraphBuild:
+        graph, _, _, _ = self._code_graph_load_exact_verified(
+            connection,
+            operation_task_id=operation_task_id,
+            snapshot_build_id=snapshot_build_id,
+            graph_build_id=graph_build_id,
+            expected_graph_sha256=expected_graph_sha256,
+        )
         return graph
 
     def get_code_graph(self, request: CodeGraphLookupRequest) -> CodeGraphBuild:
@@ -10313,6 +10339,73 @@ class SQLiteStorage:
             raise
         except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
             raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "graph lookup failed") from exc
+
+    def analyze_code_impact(self, request: ImpactAnalysisRequest) -> ImpactResult:
+        """Run the V3.2 read-only traversal over one exact verified graph."""
+
+        self._require_code_graph_ready()
+        if not isinstance(request, ImpactAnalysisRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "impact request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_load_operation_task(
+                    transaction,
+                    request.operation_task_id,
+                )
+                scope_row = transaction.execute(
+                    """
+                    SELECT operation_task_id, snapshot_build_id
+                    FROM code_graph_builds
+                    WHERE graph_build_id = ?
+                    """,
+                    (request.graph_build_id,),
+                ).fetchone()
+                if scope_row is None:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_BUILD_NOT_FOUND,
+                        "graph build is absent",
+                    )
+                if scope_row["operation_task_id"] != request.operation_task_id:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.INVALID_SCOPE,
+                        "graph build scope differs",
+                    )
+                if type(scope_row["snapshot_build_id"]) is not str:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "graph snapshot identity is invalid",
+                    )
+                graph, symbols, edges, _ = self._code_graph_load_exact_verified(
+                    transaction,
+                    operation_task_id=request.operation_task_id,
+                    snapshot_build_id=scope_row["snapshot_build_id"],
+                    graph_build_id=request.graph_build_id,
+                    expected_graph_sha256=request.graph_sha256,
+                )
+                file_rows = transaction.execute(
+                    """
+                    SELECT file_id FROM code_snapshot_files
+                    WHERE build_id = ?
+                    ORDER BY file_ordinal ASC
+                    """,
+                    (graph.snapshot_build_id,),
+                ).fetchall()
+                file_ids = tuple(row["file_id"] for row in file_rows)
+                if any(type(file_id) is not str for file_id in file_ids):
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "graph file node identity is invalid",
+                    )
+                return prepare_code_impact(
+                    request,
+                    file_ids=file_ids,
+                    symbols=symbols,
+                    edges=edges,
+                )
+        except CodeSnapshotError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "impact analysis failed") from exc
 
     def _code_graph_symbol_cursor(
         self,

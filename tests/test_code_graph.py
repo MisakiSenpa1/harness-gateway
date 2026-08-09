@@ -200,7 +200,7 @@ class CodeGraphStorageTests(unittest.TestCase):
             "NodeRef",
         ):
             self.assertTrue(hasattr(public_core, name), name)
-        self.assertFalse(hasattr(public_core, "ImpactResult"))
+        self.assertTrue(hasattr(public_core, "ImpactResult"))
         self.assertFalse(hasattr(public_core, "CodeContextPacket"))
 
     def test_language_and_profile_precedence(self) -> None:

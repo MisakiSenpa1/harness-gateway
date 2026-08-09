@@ -1746,3 +1746,69 @@ fsck_web_mcp_result: exit 0; seven pre-existing dangling blobs
 remaining_work: exact corrected-closeout Web review and a separately user-authorized permanent-ref operation
 next_action: create and submit one documentation-only correction child of 33802063a1d992a92ba83d056cc047f329683374; do not move permanent refs or begin V3.2 before exact closeout acceptance and separate authorization
 ```
+
+## 2026-08-09 V3.2 bounded impact-analysis implementation candidate
+
+- Consumed the user's explicit `V3.2-only implementation` authorization after
+  the accepted V3.1 closeout and permanent-ref synchronization. Verified
+  `origin/bootstrap/codex` at exact base
+  `bfe277e28c94d1c94854c3be65811d0f8b0dd045`, then created
+  `task/v3-impact-analysis` directly from that full SHA.
+- Added frozen slot-based V3.2 contracts for `ImpactAnalysisRequest`,
+  `ImpactCandidate`, `ImpactEdgeVisit`, `ImpactOmission`, and `ImpactResult`,
+  plus finite direction/candidate/omission enums, `IMPACT_LIMIT`, canonical
+  omission/result digests, and exact hard bounds of depth `256`, nodes `10,000`,
+  edges `20,000`, and roots `256`.
+- Added a private deterministic traversal that uses canonical root/frontier and
+  direction-specific adjacency ordering, edge-before-node candidate admission,
+  root/cycle/candidate deduplication, fixed `depth_limit` then `edge_limit` then
+  `node_limit` precedence, exact omission counts, persisted-versus-traversal
+  orientation, and stable result bytes.
+- Added `SQLiteStorage.analyze_code_impact(...)` as a read-only exact-build
+  operation. It validates the operation task before build-not-found handling,
+  resolves only the snapshot linked by the requested graph ID, reuses full
+  V3.1 corruption/readiness verification, checks root membership, and performs
+  no database mutation or latest-build lookup.
+- Added ten focused V3.2 tests covering public boundaries and hard limits,
+  tagged candidate identity, file/symbol and multiple roots, forward/reverse
+  cycles, incoming-edge order and reversed orientation, edge allowlists,
+  rejected-edge non-expansion, exact depth boundaries, node/edge/depth and
+  compound omission precedence, candidate deduplication/counts, repeated and
+  manual digest parity, exact-build/no-latest behavior, finite scope/digest/
+  absent-build/root failures, graph corruption, and database read-only parity.
+- Updated the historical V3.1 public-boundary fixture so V3.2 presence is now
+  required while V3.3 `CodeContextPacket` remains absent.
+- Exact CPython 3.11.15 verification passed focused `41/41`, complete `314`
+  tests with one existing Windows directory-link privilege skip, and
+  `compileall`. CPython 3.14.6 passed focused `41` tests with `29` exact-runtime
+  skips and complete `314` tests with `30` skips including the privilege
+  fixture. No migration, dependency, deployment, experiment, MCP/system,
+  model, Agent-loop, delegation, V3.3, or V4 behavior was added.
+
+```text
+change_origin: codex-bootstrap
+required_base: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+branch: task/v3-impact-analysis
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+implementation_scope: v3.2-only
+experiment_eligible: false
+deployed: false
+runtime_impact: deterministic read-only exact-build bounded impact traversal
+storage_impact: none; accepted schema 6 is read and verified without new rows or objects
+security_impact: exact task/build/digest/root binding, finite bounded failures, no source read/latest fallback/execution/recommendation
+dependency_impact: none
+migration_impact: none; 0001-0006 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
+known_untested_path: trusted Linux review and maximum legal graph traversal timing remain pending
+candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
+next_action: push only task/v3-impact-analysis and submit its exact candidate SHA for ChatGPT review; do not start V3.3/V4, deploy, experiment, or move permanent refs
+```

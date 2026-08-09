@@ -3884,7 +3884,7 @@ MAX_CODE_CURSOR_BYTES = 4_096
 
 
 class CodeFailureCode(str, Enum):
-    """Finite public V3.0/V3.1 code-capability failure codes."""
+    """Finite public V3.0/V3.1/V3.2 code-capability failure codes."""
 
     INVALID_SCOPE = "invalid_scope"
     INVALID_PATH = "invalid_path"
@@ -3901,6 +3901,7 @@ class CodeFailureCode(str, Enum):
     GRAPH_CORRUPTION = "graph_corruption"
     CURSOR_SCOPE_MISMATCH = "cursor_scope_mismatch"
     CURSOR_ANCHOR_MISMATCH = "cursor_anchor_mismatch"
+    IMPACT_LIMIT = "impact_limit"
 
 
 class CodeSnapshotError(HarnessGatewayError, ValueError):
@@ -5152,9 +5153,14 @@ MAX_SYMBOLS_PER_FILE = 20_000
 MAX_SYMBOLS_PER_BUILD = 200_000
 MAX_EDGES_PER_BUILD = 200_000
 MAX_GRAPH_OMISSIONS_PER_BUILD = 200_000
+MAX_IMPACT_DEPTH = 256
+MAX_IMPACT_NODES = 10_000
+MAX_IMPACT_EDGES = 20_000
+MAX_IMPACT_ROOTS = 256
 MAX_CODE_QUALIFIED_NAME_BYTES = 4_096
 MAX_CODE_TARGET_BYTES = 4_096
 _MAX_CODE_SQLITE_INTEGER = (1 << 63) - 1
+_MAX_IMPACT_CANDIDATES = MAX_EDGES_PER_BUILD + MAX_SYMBOLS_PER_BUILD + MAX_CODE_FILES
 
 
 class ParserFailure(str, Enum):
@@ -6211,6 +6217,429 @@ class CodeOmissionListResult:
         object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
         if self.result_sha256 != code_omission_list_result_sha256(self.items, self.next_cursor, self.returned_count):
             raise ValidationError("result_sha256", "does not match the result envelope")
+
+
+# ---------------------------------------------------------------------------
+# V3.2 deterministic bounded impact analysis
+# ---------------------------------------------------------------------------
+
+
+class ImpactDirection(str, Enum):
+    FORWARD = "forward"
+    REVERSE = "reverse"
+
+
+class ImpactCandidateKind(str, Enum):
+    NODE = "node"
+    EDGE = "edge"
+
+
+class ImpactOmissionReason(str, Enum):
+    DEPTH_LIMIT = "depth_limit"
+    EDGE_LIMIT = "edge_limit"
+    NODE_LIMIT = "node_limit"
+
+
+_IMPACT_DIRECTION_VALUES = frozenset(item.value for item in ImpactDirection)
+_IMPACT_CANDIDATE_KIND_VALUES = frozenset(item.value for item in ImpactCandidateKind)
+_IMPACT_OMISSION_REASON_VALUES = frozenset(item.value for item in ImpactOmissionReason)
+_IMPACT_OMISSION_REASON_ORDER = {
+    ImpactOmissionReason.DEPTH_LIMIT.value: 0,
+    ImpactOmissionReason.EDGE_LIMIT.value: 1,
+    ImpactOmissionReason.NODE_LIMIT.value: 2,
+}
+
+
+def _impact_node_sort_key(node: NodeRef) -> tuple[str, str]:
+    return (node.node_kind, node.node_id)
+
+
+def _impact_candidate_value(candidate: "ImpactCandidate") -> dict[str, object]:
+    candidate_id: object
+    if candidate.candidate_kind == ImpactCandidateKind.NODE.value:
+        assert isinstance(candidate.candidate_id, NodeRef)
+        candidate_id = _code_graph_node_value(candidate.candidate_id)
+    else:
+        assert isinstance(candidate.candidate_id, str)
+        candidate_id = candidate.candidate_id
+    return {
+        "candidate_id": candidate_id,
+        "candidate_kind": candidate.candidate_kind,
+        "depth": candidate.depth,
+    }
+
+
+def _impact_candidate_sort_key(candidate: "ImpactCandidate") -> tuple[object, ...]:
+    if candidate.candidate_kind == ImpactCandidateKind.NODE.value:
+        assert isinstance(candidate.candidate_id, NodeRef)
+        identity: tuple[object, ...] = (
+            candidate.candidate_id.node_kind,
+            candidate.candidate_id.node_id,
+        )
+    else:
+        assert isinstance(candidate.candidate_id, str)
+        identity = (candidate.candidate_id,)
+    return (candidate.candidate_kind, *identity, candidate.depth)
+
+
+def _impact_edge_visit_value(visit: "ImpactEdgeVisit") -> dict[str, object]:
+    return {
+        "edge_id": visit.edge_id,
+        "source_depth": visit.source_depth,
+        "traversal_from": _code_graph_node_value(visit.traversal_from),
+        "traversal_to": _code_graph_node_value(visit.traversal_to),
+    }
+
+
+def _impact_omission_value(omission: "ImpactOmission") -> dict[str, object]:
+    return {
+        "first_candidate": _impact_candidate_value(omission.first_candidate),
+        "omission_sha256": omission.omission_sha256,
+        "omitted_count": omission.omitted_count,
+        "reason": omission.reason,
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class ImpactAnalysisRequest:
+    operation_task_id: str
+    graph_build_id: str
+    graph_sha256: str
+    roots: tuple[NodeRef, ...]
+    direction: str
+    edge_kinds: tuple[str, ...]
+    max_depth: int
+    max_nodes: int
+    max_edges: int
+
+    @_code_input_guard
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operation_task_id", _code_uuid(self.operation_task_id, "operation_task_id"))
+        object.__setattr__(self, "graph_build_id", _code_uuid(self.graph_build_id, "graph_build_id"))
+        object.__setattr__(self, "graph_sha256", _code_sha(self.graph_sha256, "graph_sha256"))
+        if not isinstance(self.roots, tuple) or not all(isinstance(root, NodeRef) for root in self.roots):
+            raise ValidationError("roots", "must be a tuple of NodeRef")
+        if not 1 <= len(self.roots) <= MAX_IMPACT_ROOTS:
+            raise CodeSnapshotError(CodeFailureCode.IMPACT_LIMIT, "impact roots exceed their bound")
+        canonical_roots = tuple(sorted(self.roots, key=_impact_node_sort_key))
+        if len(set(_impact_node_sort_key(root) for root in canonical_roots)) != len(canonical_roots):
+            raise ValidationError("roots", "must not contain duplicate nodes")
+        object.__setattr__(self, "roots", canonical_roots)
+        object.__setattr__(
+            self,
+            "direction",
+            _code_graph_choice(self.direction, "direction", _IMPACT_DIRECTION_VALUES),
+        )
+        if not isinstance(self.edge_kinds, tuple) or not self.edge_kinds:
+            raise ValidationError("edge_kinds", "must be a nonempty tuple")
+        canonical_edge_kinds = tuple(
+            sorted(
+                _code_graph_choice(kind, "edge_kinds", _CODE_EDGE_KIND_VALUES)
+                for kind in self.edge_kinds
+            )
+        )
+        if len(set(canonical_edge_kinds)) != len(canonical_edge_kinds):
+            raise ValidationError("edge_kinds", "must not contain duplicates")
+        object.__setattr__(self, "edge_kinds", canonical_edge_kinds)
+        for field_name, value, minimum, maximum in (
+            ("max_depth", self.max_depth, 0, MAX_IMPACT_DEPTH),
+            ("max_nodes", self.max_nodes, 1, MAX_IMPACT_NODES),
+            ("max_edges", self.max_edges, 1, MAX_IMPACT_EDGES),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+                raise CodeSnapshotError(CodeFailureCode.IMPACT_LIMIT, "impact request limit is invalid")
+            object.__setattr__(self, field_name, value)
+        if self.max_nodes < len(self.roots):
+            raise CodeSnapshotError(CodeFailureCode.IMPACT_LIMIT, "impact node limit cannot contain roots")
+
+
+@dataclass(frozen=True, slots=True)
+class ImpactCandidate:
+    candidate_kind: str
+    candidate_id: NodeRef | str
+    depth: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "candidate_kind",
+            _code_graph_choice(
+                self.candidate_kind,
+                "candidate_kind",
+                _IMPACT_CANDIDATE_KIND_VALUES,
+            ),
+        )
+        if self.candidate_kind == ImpactCandidateKind.NODE.value:
+            if not isinstance(self.candidate_id, NodeRef):
+                raise ValidationError("candidate_id", "must be a NodeRef for a node candidate")
+        else:
+            object.__setattr__(self, "candidate_id", _code_sha(self.candidate_id, "candidate_id"))
+        object.__setattr__(
+            self,
+            "depth",
+            _code_int(self.depth, "depth", 0, MAX_IMPACT_DEPTH + 1),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ImpactEdgeVisit:
+    edge_id: str
+    traversal_from: NodeRef
+    traversal_to: NodeRef
+    source_depth: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "edge_id", _code_sha(self.edge_id, "edge_id"))
+        if not isinstance(self.traversal_from, NodeRef) or not isinstance(self.traversal_to, NodeRef):
+            raise ValidationError("traversal", "must use NodeRef endpoints")
+        object.__setattr__(
+            self,
+            "source_depth",
+            _code_int(self.source_depth, "source_depth", 0, MAX_IMPACT_DEPTH),
+        )
+
+
+@_code_function_guard
+def impact_omission_sha256(
+    *,
+    reason: str,
+    first_candidate: ImpactCandidate,
+    omitted_count: int,
+) -> str:
+    reason_value = _code_graph_choice(reason, "reason", _IMPACT_OMISSION_REASON_VALUES)
+    if not isinstance(first_candidate, ImpactCandidate):
+        raise ValidationError("first_candidate", "must be an ImpactCandidate")
+    count = _code_int(omitted_count, "omitted_count", 1, _MAX_IMPACT_CANDIDATES)
+    return _code_digest(
+        {
+            "first_candidate": _impact_candidate_value(first_candidate),
+            "omitted_count": count,
+            "reason": reason_value,
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ImpactOmission:
+    reason: str
+    first_candidate: ImpactCandidate
+    omitted_count: int
+    omission_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "reason",
+            _code_graph_choice(self.reason, "reason", _IMPACT_OMISSION_REASON_VALUES),
+        )
+        if not isinstance(self.first_candidate, ImpactCandidate):
+            raise ValidationError("first_candidate", "must be an ImpactCandidate")
+        expected_kind = (
+            ImpactCandidateKind.NODE.value
+            if self.reason == ImpactOmissionReason.NODE_LIMIT.value
+            else ImpactCandidateKind.EDGE.value
+        )
+        if self.first_candidate.candidate_kind != expected_kind:
+            raise ValidationError("first_candidate", "does not match the omission reason")
+        object.__setattr__(
+            self,
+            "omitted_count",
+            _code_int(self.omitted_count, "omitted_count", 1, _MAX_IMPACT_CANDIDATES),
+        )
+        object.__setattr__(self, "omission_sha256", _code_sha(self.omission_sha256, "omission_sha256"))
+        expected = impact_omission_sha256(
+            reason=self.reason,
+            first_candidate=self.first_candidate,
+            omitted_count=self.omitted_count,
+        )
+        if self.omission_sha256 != expected:
+            raise ValidationError("omission_sha256", "does not match the impact omission")
+
+
+def _impact_result_value(
+    *,
+    operation_task_id: str,
+    graph_build_id: str,
+    graph_sha256: str,
+    roots: tuple[NodeRef, ...],
+    direction: str,
+    edge_kinds: tuple[str, ...],
+    max_depth: int,
+    max_nodes: int,
+    max_edges: int,
+    visited_nodes: tuple[ImpactCandidate, ...],
+    traversed_edges: tuple[ImpactEdgeVisit, ...],
+    omissions: tuple[ImpactOmission, ...],
+    candidate_count: int,
+) -> dict[str, object]:
+    return {
+        "candidate_count": candidate_count,
+        "direction": direction,
+        "edge_kinds": list(edge_kinds),
+        "graph_build_id": graph_build_id,
+        "graph_sha256": graph_sha256,
+        "max_depth": max_depth,
+        "max_edges": max_edges,
+        "max_nodes": max_nodes,
+        "omissions": [_impact_omission_value(item) for item in omissions],
+        "operation_task_id": operation_task_id,
+        "roots": [_code_graph_node_value(root) for root in roots],
+        "traversed_edges": [_impact_edge_visit_value(item) for item in traversed_edges],
+        "visited_nodes": [_impact_candidate_value(item) for item in visited_nodes],
+    }
+
+
+@_code_function_guard
+def impact_result_sha256(
+    *,
+    operation_task_id: str,
+    graph_build_id: str,
+    graph_sha256: str,
+    roots: tuple[NodeRef, ...],
+    direction: str,
+    edge_kinds: tuple[str, ...],
+    max_depth: int,
+    max_nodes: int,
+    max_edges: int,
+    visited_nodes: tuple[ImpactCandidate, ...],
+    traversed_edges: tuple[ImpactEdgeVisit, ...],
+    omissions: tuple[ImpactOmission, ...],
+    candidate_count: int,
+) -> str:
+    request = ImpactAnalysisRequest(
+        operation_task_id,
+        graph_build_id,
+        graph_sha256,
+        roots,
+        direction,
+        edge_kinds,
+        max_depth,
+        max_nodes,
+        max_edges,
+    )
+    if not isinstance(visited_nodes, tuple) or not all(isinstance(item, ImpactCandidate) for item in visited_nodes):
+        raise ValidationError("visited_nodes", "must be a tuple of ImpactCandidate")
+    if not isinstance(traversed_edges, tuple) or not all(isinstance(item, ImpactEdgeVisit) for item in traversed_edges):
+        raise ValidationError("traversed_edges", "must be a tuple of ImpactEdgeVisit")
+    if not isinstance(omissions, tuple) or not all(isinstance(item, ImpactOmission) for item in omissions):
+        raise ValidationError("omissions", "must be a tuple of ImpactOmission")
+    count = _code_int(candidate_count, "candidate_count", 0, _MAX_IMPACT_CANDIDATES)
+    return _code_digest(
+        _impact_result_value(
+            operation_task_id=request.operation_task_id,
+            graph_build_id=request.graph_build_id,
+            graph_sha256=request.graph_sha256,
+            roots=request.roots,
+            direction=request.direction,
+            edge_kinds=request.edge_kinds,
+            max_depth=request.max_depth,
+            max_nodes=request.max_nodes,
+            max_edges=request.max_edges,
+            visited_nodes=visited_nodes,
+            traversed_edges=traversed_edges,
+            omissions=omissions,
+            candidate_count=count,
+        )
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ImpactResult:
+    operation_task_id: str
+    graph_build_id: str
+    graph_sha256: str
+    roots: tuple[NodeRef, ...]
+    direction: str
+    edge_kinds: tuple[str, ...]
+    max_depth: int
+    max_nodes: int
+    max_edges: int
+    visited_nodes: tuple[ImpactCandidate, ...]
+    traversed_edges: tuple[ImpactEdgeVisit, ...]
+    omissions: tuple[ImpactOmission, ...]
+    candidate_count: int
+    result_sha256: str
+
+    def __post_init__(self) -> None:
+        request = ImpactAnalysisRequest(
+            self.operation_task_id,
+            self.graph_build_id,
+            self.graph_sha256,
+            self.roots,
+            self.direction,
+            self.edge_kinds,
+            self.max_depth,
+            self.max_nodes,
+            self.max_edges,
+        )
+        for field_name in (
+            "operation_task_id", "graph_build_id", "graph_sha256", "roots",
+            "direction", "edge_kinds", "max_depth", "max_nodes", "max_edges",
+        ):
+            object.__setattr__(self, field_name, getattr(request, field_name))
+        if not isinstance(self.visited_nodes, tuple) or not all(isinstance(item, ImpactCandidate) for item in self.visited_nodes):
+            raise ValidationError("visited_nodes", "must be a tuple of ImpactCandidate")
+        if any(item.candidate_kind != ImpactCandidateKind.NODE.value or item.depth == 0 for item in self.visited_nodes):
+            raise ValidationError("visited_nodes", "must contain only non-root node candidates")
+        if tuple(sorted(self.visited_nodes, key=lambda item: (item.depth, *_impact_node_sort_key(cast(NodeRef, item.candidate_id))))) != self.visited_nodes:
+            raise ValidationError("visited_nodes", "must use canonical impact order")
+        visited_ids = tuple(_impact_node_sort_key(cast(NodeRef, item.candidate_id)) for item in self.visited_nodes)
+        if len(set(visited_ids)) != len(visited_ids) or any(NodeRef(*identity) in self.roots for identity in visited_ids):
+            raise ValidationError("visited_nodes", "must be unique and exclude roots")
+        if any(item.depth > self.max_depth for item in self.visited_nodes):
+            raise ValidationError("visited_nodes", "must fit the requested depth")
+        if not isinstance(self.traversed_edges, tuple) or not all(isinstance(item, ImpactEdgeVisit) for item in self.traversed_edges):
+            raise ValidationError("traversed_edges", "must be a tuple of ImpactEdgeVisit")
+        if len({item.edge_id for item in self.traversed_edges}) != len(self.traversed_edges):
+            raise ValidationError("traversed_edges", "must not repeat edges")
+        if any(item.source_depth + 1 > self.max_depth for item in self.traversed_edges):
+            raise ValidationError("traversed_edges", "must fit the requested depth")
+        if len(self.roots) + len(self.visited_nodes) > self.max_nodes or len(self.traversed_edges) > self.max_edges:
+            raise ValidationError("impact", "admitted facts exceed request limits")
+        if not isinstance(self.omissions, tuple) or not all(isinstance(item, ImpactOmission) for item in self.omissions):
+            raise ValidationError("omissions", "must be a tuple of ImpactOmission")
+        omission_order = tuple(_IMPACT_OMISSION_REASON_ORDER[item.reason] for item in self.omissions)
+        if tuple(sorted(omission_order)) != omission_order or len(set(omission_order)) != len(omission_order):
+            raise ValidationError("omissions", "must use the fixed unique reason order")
+        object.__setattr__(
+            self,
+            "candidate_count",
+            _code_int(self.candidate_count, "candidate_count", 0, _MAX_IMPACT_CANDIDATES),
+        )
+        examined_count = (
+            len(self.visited_nodes)
+            + len(self.traversed_edges)
+            + sum(item.omitted_count for item in self.omissions)
+        )
+        if self.candidate_count != examined_count:
+            raise ValidationError("candidate_count", "must equal all admitted and rejected candidates")
+        for omission in self.omissions:
+            if (
+                omission.reason == ImpactOmissionReason.DEPTH_LIMIT.value
+                and omission.first_candidate.depth <= self.max_depth
+            ) or (
+                omission.reason != ImpactOmissionReason.DEPTH_LIMIT.value
+                and omission.first_candidate.depth > self.max_depth
+            ):
+                raise ValidationError("omissions", "does not match the requested depth")
+        object.__setattr__(self, "result_sha256", _code_sha(self.result_sha256, "result_sha256"))
+        expected = impact_result_sha256(
+            operation_task_id=self.operation_task_id,
+            graph_build_id=self.graph_build_id,
+            graph_sha256=self.graph_sha256,
+            roots=self.roots,
+            direction=self.direction,
+            edge_kinds=self.edge_kinds,
+            max_depth=self.max_depth,
+            max_nodes=self.max_nodes,
+            max_edges=self.max_edges,
+            visited_nodes=self.visited_nodes,
+            traversed_edges=self.traversed_edges,
+            omissions=self.omissions,
+            candidate_count=self.candidate_count,
+        )
+        if self.result_sha256 != expected:
+            raise ValidationError("result_sha256", "does not match the impact result")
 
 
 @dataclass(frozen=True, slots=True)
