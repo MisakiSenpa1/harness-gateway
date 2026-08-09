@@ -1826,3 +1826,84 @@ prior_candidate_commit: 3d55b5d1d76451e99abfd18701daf469163aff50
 candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
 next_action: push only task/v3-impact-analysis and submit its exact candidate SHA for ChatGPT review; do not start V3.3/V4, deploy, experiment, or move permanent refs
 ```
+
+## 2026-08-10 V3.2 hard-bound and result-closure correction candidate
+
+- Consumed the complete matching Web response for
+  `implementation-v3.2-fix1-98fa14518123-2`. The exact reviewed candidate was
+  `98fa145181232648a218c97a17164abc1cc86730`, with direct parent
+  `3d55b5d1d76451e99abfd18701daf469163aff50` and permanent-ref base
+  `bfe277e28c94d1c94854c3be65811d0f8b0dd045`. The review found no P0 or P2,
+  but returned `changes-requested` for one P1 tuple-subclass hard-bound bypass.
+- The review reproduced 257 actual roots behind an overridden `len()` value of
+  one. The Web-required correction uses base tuple cardinality and iteration
+  for request roots and edge kinds, so the frozen ceilings cannot be falsified
+  and overflow still fails before any hostile iterator is invoked with the
+  established finite result code.
+- A separate Desktop follow-on audit applied the same count-first boundary to
+  `ImpactResult` and `impact_result_sha256` visited-node, traversed-edge, and
+  omission tuples. It also strengthened the public result invariants so every
+  non-root traversal destination of an admitted edge must be visited at its
+  minimum admitted depth or be represented by an exact canonical `node_limit`
+  omission.
+- Added two focused contract tests covering lying `len()` plus exploding
+  iteration across request/result tuples, and impossible destination closure,
+  depth, omission-count, and first-candidate values. The combined focused suite
+  increased from `45` to `47` tests and the complete suite from `318` to `320`.
+- The reviewed `98fa145...` archive passed trusted Linux CPython 3.11.15
+  focused `45/45`, complete `318/318` with zero skips, and `compileall`. Review
+  performed no repository write or ref movement; the task ref remained
+  `98fa145...`, permanent refs remained `bfe277e...`, and `experiment/v1`
+  remained `76ce55a...`.
+- Exact local CPython 3.11.15 passed focused `47/47`, complete `320` with one existing
+  Windows directory-link privilege skip, and `compileall`. CPython 3.14.6
+  passed focused `47` with `29` exact-runtime skips, complete `320` with `30`
+  skips including the privilege fixture, and `compileall`.
+- The correction remains V3.2-only. It adds no migration, dependency, schema
+  object, storage mutation, event type, model, Agent loop, MCP/system behavior,
+  delegation, deployment, experiment, V3.3, or V4 behavior. Full edge-kind-
+  aware supplied-result verification remains a mandatory V3.3 exact-graph
+  replay gate.
+
+```text
+change_origin: codex-bootstrap
+required_base: 98fa145181232648a218c97a17164abc1cc86730
+implementation_base: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+correction_required_parent: 98fa145181232648a218c97a17164abc1cc86730
+branch: task/v3-impact-analysis
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+implementation_scope: v3.2-only
+experiment_eligible: false
+deployed: false
+runtime_impact: deterministic read-only exact-build bounded impact traversal with non-overridable public bounds
+storage_impact: none; schema-6 facts are read and verified without new rows or objects
+security_impact: hostile tuple subclasses cannot bypass root, edge-kind, or supplied-result count ceilings
+migration_impact: none; 0001-0006 immutable
+dependency_impact: none
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
+known_untested_path: trusted Linux review of the new correction SHA and maximum legal graph traversal timing remain pending
+known_consumer_requirement: future V3.3 must recompute and compare supplied ImpactResult against the exact persisted graph
+prior_reviewed_candidate: 98fa145181232648a218c97a17164abc1cc86730
+prior_implementation_review_request: implementation-v3.2-fix1-98fa14518123-2
+prior_implementation_review_status: changes-requested
+prior_accepted_implementation_commit: none
+prior_review_findings: P0=0; P1=1; P2=0
+prior_review_finding_id: P1-impact-root-hard-bound-bypass
+prior_review_trusted_linux: CPython 3.11.15 focused 45/45; complete 318/318; zero skips; compileall passed
+prior_review_repository_write_performed: false
+prior_review_ref_movement_performed: false
+prior_review_task_ref_sha: 98fa145181232648a218c97a17164abc1cc86730
+prior_review_permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+prior_review_experiment_v1_sha: 76ce55a65522a8adf75304de76404394ae784bca
+candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
+next_action: finish rollback evidence, commit and push only task/v3-impact-analysis, and submit the new exact SHA for read-only review
+```

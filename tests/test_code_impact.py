@@ -205,6 +205,9 @@ class CodeImpactContractTests(unittest.TestCase):
 
     def test_request_bounds_precede_item_iteration(self) -> None:
         class ExplodingTuple(tuple):
+            def __len__(self):
+                return 1
+
             def __iter__(self):
                 raise AssertionError("oversized tuple must not be iterated")
 
@@ -237,6 +240,174 @@ class CodeImpactContractTests(unittest.TestCase):
                 1,
             )
         self.assertEqual(CodeFailureCode.INVALID_SNAPSHOT, edge_kind_overflow.exception.code)
+
+        sanitized = ImpactAnalysisRequest(
+            task_id,
+            graph_id,
+            "c" * 64,
+            ExplodingTuple((NodeRef("file", "a" * 64),)),
+            "forward",
+            ExplodingTuple(("contains",)),
+            1,
+            1,
+            1,
+        )
+        self.assertIs(type(sanitized.roots), tuple)
+        self.assertIs(type(sanitized.edge_kinds), tuple)
+
+    def test_result_bounds_precede_tuple_subclass_iteration(self) -> None:
+        class ExplodingTuple(tuple):
+            def __len__(self):
+                return 0
+
+            def __iter__(self):
+                raise AssertionError("oversized result tuple must not be iterated")
+
+        root = NodeRef("file", "a" * 64)
+        child = NodeRef("symbol", "b" * 64)
+        visited = ExplodingTuple((ImpactCandidate("node", child, 1),))
+        with self.assertRaises(CodeSnapshotError) as hash_overflow:
+            impact_result_sha256(
+                operation_task_id=str(uuid4()),
+                graph_build_id=str(uuid4()),
+                graph_sha256="c" * 64,
+                roots=(root,),
+                direction="forward",
+                edge_kinds=("contains",),
+                max_depth=1,
+                max_nodes=1,
+                max_edges=1,
+                visited_nodes=visited,
+                traversed_edges=(),
+                omissions=(),
+                candidate_count=1,
+            )
+        self.assertEqual(CodeFailureCode.INVALID_SNAPSHOT, hash_overflow.exception.code)
+
+        with self.assertRaises(ValidationError):
+            ImpactResult(
+                str(uuid4()),
+                str(uuid4()),
+                "c" * 64,
+                (root,),
+                "forward",
+                ("contains",),
+                1,
+                1,
+                1,
+                visited,
+                (),
+                (),
+                1,
+                "d" * 64,
+            )
+
+        traversed = ExplodingTuple((
+            ImpactEdgeVisit("d" * 64, root, child, 0),
+            ImpactEdgeVisit("e" * 64, root, child, 0),
+        ))
+        with self.assertRaises(CodeSnapshotError) as traversed_hash_overflow:
+            impact_result_sha256(
+                operation_task_id=str(uuid4()), graph_build_id=str(uuid4()),
+                graph_sha256="c" * 64, roots=(root,), direction="forward",
+                edge_kinds=("contains",), max_depth=1, max_nodes=1,
+                max_edges=1, visited_nodes=(), traversed_edges=traversed,
+                omissions=(), candidate_count=2,
+            )
+        self.assertEqual(
+            CodeFailureCode.INVALID_SNAPSHOT,
+            traversed_hash_overflow.exception.code,
+        )
+        with self.assertRaises(ValidationError):
+            ImpactResult(
+                str(uuid4()), str(uuid4()), "c" * 64, (root,), "forward",
+                ("contains",), 1, 1, 1, (), traversed, (), 2, "f" * 64,
+            )
+
+        omissions = ExplodingTuple((None, None, None, None))
+        with self.assertRaises(CodeSnapshotError) as omission_hash_overflow:
+            impact_result_sha256(
+                operation_task_id=str(uuid4()), graph_build_id=str(uuid4()),
+                graph_sha256="c" * 64, roots=(root,), direction="forward",
+                edge_kinds=("contains",), max_depth=1, max_nodes=1,
+                max_edges=1, visited_nodes=(), traversed_edges=(),
+                omissions=omissions, candidate_count=4,
+            )
+        self.assertEqual(
+            CodeFailureCode.INVALID_SNAPSHOT,
+            omission_hash_overflow.exception.code,
+        )
+        with self.assertRaises(ValidationError):
+            ImpactResult(
+                str(uuid4()), str(uuid4()), "c" * 64, (root,), "forward",
+                ("contains",), 1, 1, 1, (), (), omissions, 4, "f" * 64,
+            )
+
+    def test_result_requires_destination_closure_and_minimum_depth(self) -> None:
+        root = NodeRef("file", "a" * 64)
+        child_b = NodeRef("symbol", "b" * 64)
+        child_c = NodeRef("symbol", "c" * 64)
+
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root,),
+                traversed_edges=(ImpactEdgeVisit("d" * 64, root, child_b, 0),),
+                max_depth=1,
+                max_nodes=2,
+                max_edges=1,
+            )
+
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root,),
+                visited_nodes=(
+                    ImpactCandidate("node", child_c, 1),
+                    ImpactCandidate("node", child_b, 2),
+                ),
+                traversed_edges=(
+                    ImpactEdgeVisit("d" * 64, root, child_b, 0),
+                    ImpactEdgeVisit("e" * 64, root, child_c, 0),
+                    ImpactEdgeVisit("f" * 64, child_c, child_b, 1),
+                ),
+                max_depth=2,
+                max_nodes=3,
+                max_edges=3,
+            )
+
+        missing_b = ImpactCandidate("node", child_b, 1)
+        missing_c = ImpactCandidate("node", child_c, 1)
+        traversed = (
+            ImpactEdgeVisit("d" * 64, root, child_b, 0),
+            ImpactEdgeVisit("e" * 64, root, child_c, 0),
+        )
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root,),
+                traversed_edges=traversed,
+                omissions=(self._omission("node_limit", missing_b, 1),),
+                max_depth=1,
+                max_nodes=1,
+                max_edges=2,
+            )
+        with self.assertRaises(ValidationError):
+            self._result(
+                roots=(root,),
+                traversed_edges=traversed,
+                omissions=(self._omission("node_limit", missing_c, 2),),
+                max_depth=1,
+                max_nodes=1,
+                max_edges=2,
+            )
+
+        accepted = self._result(
+            roots=(root,),
+            traversed_edges=traversed,
+            omissions=(self._omission("node_limit", missing_b, 2),),
+            max_depth=1,
+            max_nodes=1,
+            max_edges=2,
+        )
+        self.assertEqual(4, accepted.candidate_count)
 
     def test_result_rejects_noncanonical_sources_and_unconnected_nodes(self) -> None:
         root_a = NodeRef("file", "a" * 64)

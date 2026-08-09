@@ -1,11 +1,11 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-09
+Last updated: 2026-08-10
 
 State-source rule: all versioned sections before the final **Current V3.2
-implementation candidate pending ChatGPT review** section are
-historical checkpoints.
-Only that final section is authoritative for the repository's present state.
+correction candidate pending ChatGPT review** section are historical
+checkpoints. Only that final section is authoritative for the repository's
+present state.
 
 ## Mission
 
@@ -1006,4 +1006,94 @@ prior_candidate_commit: 3d55b5d1d76451e99abfd18701daf469163aff50
 candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
 remaining_work: task-branch push and exact-SHA ChatGPT implementation review
 next_action: push only task/v3-impact-analysis and submit the exact V3.2 candidate; do not begin V3.3/V4, move permanent refs, deploy, or experiment
+```
+
+## Current V3.2 correction candidate pending ChatGPT review
+
+ChatGPT Web completed read-only review of exact candidate
+`98fa145181232648a218c97a17164abc1cc86730` under request
+`implementation-v3.2-fix1-98fa14518123-2`. It verified the exact linear
+ancestry from permanent-ref base `bfe277e28c94d1c94854c3be65811d0f8b0dd045`
+through `3d55b5d1d76451e99abfd18701daf469163aff50`, reviewed the complete
+V3.2 diff, and ran trusted Linux CPython 3.11.15 focused `45/45`, complete
+`318/318` with zero skips, and `compileall`. The response returned no P0 or P2
+finding, but requested one blocking P1 correction: `ImpactAnalysisRequest`
+used overridable `len()` and iteration on tuple subclasses, so a hostile
+subclass could report a legal count while carrying more than the frozen root
+or edge-kind ceiling.
+
+The Web-required V3.2-only correction reads request-root and edge-kind tuple
+cardinality and contents through base `tuple.__len__` and `tuple.__iter__`
+operations. Oversized inputs therefore fail before hostile subclass iteration
+while preserving their established finite failure codes.
+
+A separate Desktop follow-on audit applied the same count-first base-tuple
+boundary to supplied `ImpactResult` visited-node, traversed-edge, and omission
+tuples and the public result digest helper. It also found graph-independent
+result invariants that could be strengthened without changing the frozen
+contracts. The correction now requires every non-root traversal destination of
+an admitted edge to be either a visited node at its minimum admitted depth or
+an exactly counted, canonically anchored `node_limit` omission. This rejects
+impossible manually constructed results while preserving the known V3.3
+consumer requirement:
+edge-kind-aware visit ordering, persisted direction, endpoints, and referenced
+facts still require full recomputation against the exact verified graph.
+
+Local exact CPython 3.11.15 verification now passes the combined V3.1/V3.2
+focused suite `47/47`, the complete deterministic suite `320` tests with the
+one existing Windows directory-link privilege skip, and `compileall`. CPython
+3.14.6 passes the focused `47` tests with `29` exact-runtime skips, the complete
+`320` tests with `30` skips including the existing privilege fixture, and
+`compileall`. No migration, schema object, dependency, storage write, event,
+MCP/system behavior, model, Agent loop, delegation, deployment, experiment,
+V3.3, or V4 behavior was added. Migrations `0001_core.sql` through
+`0006_code_graph.sql` and `pyproject.toml` remain byte-identical to the accepted
+base. The Web review was read-only: the task ref remained at
+`98fa145181232648a218c97a17164abc1cc86730`, permanent refs remained at
+`bfe277e28c94d1c94854c3be65811d0f8b0dd045`, `experiment/v1` remained at
+`76ce55a65522a8adf75304de76404394ae784bca`, and no repository write or ref
+movement occurred.
+
+```text
+change_origin: codex-bootstrap
+required_base: 98fa145181232648a218c97a17164abc1cc86730
+implementation_base: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+correction_required_parent: 98fa145181232648a218c97a17164abc1cc86730
+branch: task/v3-impact-analysis
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.2-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+implementation_scope: v3.2-only
+experiment_eligible: false
+deployed: false
+runtime_impact: deterministic read-only exact-build bounded forward/reverse impact traversal
+storage_impact: none; accepted schema-6 facts remain read-only and no persisted result is added
+security_impact: non-overridable count-first tuple bounds, exact task/build/digest/root binding, finite failures, no latest/source/execution/recommendation
+migration_impact: none; 0001-0006 immutable
+dependency_impact: none
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
+known_untested_path: trusted Linux review of the new correction SHA and maximum legal graph traversal timing remain pending
+known_consumer_requirement: V3.3 must recompute and verify any supplied ImpactResult against the exact persisted graph; digest parity alone is insufficient
+prior_reviewed_candidate: 98fa145181232648a218c97a17164abc1cc86730
+prior_implementation_review_request: implementation-v3.2-fix1-98fa14518123-2
+prior_implementation_review_status: changes-requested
+prior_accepted_implementation_commit: none
+prior_review_findings: P0=0; P1=1; P2=0
+prior_review_finding_id: P1-impact-root-hard-bound-bypass
+prior_review_trusted_linux: CPython 3.11.15 focused 45/45; complete 318/318; zero skips; compileall passed
+prior_review_repository_write_performed: false
+prior_review_ref_movement_performed: false
+prior_review_task_ref_sha: 98fa145181232648a218c97a17164abc1cc86730
+prior_review_permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045
+prior_review_experiment_v1_sha: 76ce55a65522a8adf75304de76404394ae784bca
+candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
+remaining_work: finish transaction artifacts, commit and push only the task branch, then obtain exact-SHA ChatGPT implementation review
+next_action: submit the new linear V3.2-only correction SHA; do not begin tracked V3.3/V4, move permanent refs, deploy, or experiment
 ```
