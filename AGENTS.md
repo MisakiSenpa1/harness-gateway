@@ -29,8 +29,8 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
   accepted V2.0 Context Foundation, accepted V2.1 Memory Service, accepted
   V2.2 Skill Registry, the accepted V2.3 closeout history through the
   post-closeout state synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`,
-  and the accepted V3.1 documentation closeout through
-  `bfe277e28c94d1c94854c3be65811d0f8b0dd045`.
+  and the accepted V3.2 documentation closeout through
+  `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`.
   The accepted V2.3 implementation commit is
   `b4166d30e9190f98c9210266c007f0f0e37e045b`; the original documentation
   closeout remains `aa78b7104adc117a4e2852aab3509093daa0c07f`.
@@ -166,7 +166,7 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `implementation_scope: v2.3-only`,
   `experiment_eligible: false`, and `deployed: false`.
 
-## Accepted V3.0, V3.1, and V3.2 Code Intelligence state
+## Accepted V3.0, V3.1, V3.2, and V3.3 Code Intelligence state
 
 - The accepted V3 plan is
   `docs/exec-plans/active/v3-capability-layer.md`, with substantive plan
@@ -186,33 +186,44 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `closeout-v3.1-fix1-bfe277e28c94-2`. The permanent refs `main`, `stable`,
   and `bootstrap/codex` were then atomically synchronized to that SHA under
   `permanent-ref-v3.1-normalize-bfe277e-3`; `experiment/v1` remained frozen.
-- The user subsequently authorized `V3.2-only`. Desktop Codex created
-  `task/v3-impact-analysis` from exact permanent-ref base
-  `bfe277e28c94d1c94854c3be65811d0f8b0dd045`. After the linear candidates
-  `3d55b5d1d76451e99abfd18701daf469163aff50` and
-  `98fa145181232648a218c97a17164abc1cc86730`, ChatGPT Web accepted exact
-  implementation `06e7329764dbdcb7616bda311bc411bb8c03d7a7`, the direct child
-  of `98fa145181232648a218c97a17164abc1cc86730`, under request
-  `implementation-v3.2-fix2-06e7329764db-3` with no P0, P1, or P2 findings.
-- Accepted V3.2 adds only deterministic bounded forward/reverse impact
-  traversal over one caller-selected exact schema-6 graph build. It uses
-  non-overridable public bounds, canonical candidates and omissions, exact
-  digests, and read-only storage verification; it adds no migration, schema
-  object, persisted impact result, task mutation, source read, latest fallback,
-  execution, or recommendation.
-- Trusted Linux CPython 3.11.15 passed the accepted V3.2 focused suite `47/47`,
-  the complete suite `320/320` with zero skips, and `compileall`. The review
-  performed no repository write or ref movement.
-- Current V3.2 state is `implementation_authorized: v3.2-only`,
+- The separately authorized V3.2 implementation `06e7329764dbdcb7616bda311bc411bb8c03d7a7` adds only
+  deterministic bounded forward/reverse impact traversal over one exact
+  schema-6 graph. ChatGPT Web accepted it under
+  `implementation-v3.2-fix2-06e7329764db-3` with no P0, P1, or P2 findings;
+  trusted Linux passed focused `47/47`, full `320/320` with zero skips, and
+  `compileall`.
+- ChatGPT Web accepted the V3.2 documentation-only closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1` under
+  request `closeout-v3.2-8a25c83c6104-1`. The permanent refs `main`, `stable`, and
+  `bootstrap/codex` were atomically normalized to that exact SHA under
+  `permanent-ref-v3.2-normalize-8a25c83-1`; `experiment/v1` remained frozen.
+- Continued staged development activated only V3.3. Desktop Codex created
+  `task/v3-code-context` directly from exact permanent-ref base `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`.
+  ChatGPT Web accepted exact implementation `fd9489e6c689bea04e3c143680ff01f53a583d94`, whose exact parent is
+  `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`, under request
+  `implementation-v3.3-fd9489e6c689-1` with no P0, P1, or P2 findings.
+- Accepted V3.3 adds the independent schema-1 `CodeContextPacket`, frozen
+  request/candidate/tagged-item/omission contracts, exact fact and packet
+  digests, complete-wrapper `byte_count`, mandatory caller-ranked roots,
+  closed node/relationship/file-span candidates, exact V3.2 replay, and
+  deterministic item-before-byte prefix selection. The SQLite entry point reads
+  one exact graph in one transaction and persists no packet or result.
+- Trusted Linux CPython 3.11.15 passed focused `62/62`; bounded full partitions
+  totalled `404/404` with zero skips, and `compileall` passed. The Web
+  environment explicitly could not reproduce the local handoff's single
+  `335`-test full-suite shape. Local CPython 3.11.15 passed focused `62/62`,
+  complete `335` with the one existing Windows directory-link privilege skip,
+  and `compileall`.
+- Current V3.3 state is
+  `implementation_authorized: v3.3-only-under-accepted-staged-development`,
   `implementation_present: true`, `implementation_review_status: accepted`,
-  `accepted_implementation_commit: 06e7329764dbdcb7616bda311bc411bb8c03d7a7`,
-  `implementation_review_request: implementation-v3.2-fix2-06e7329764db-3`,
+  `accepted_implementation_commit: fd9489e6c689bea04e3c143680ff01f53a583d94`,
+  `implementation_review_request: implementation-v3.3-fd9489e6c689-1`,
   `closeout_review_status: pending-chatgpt-review`, `merge_status: unmerged`,
-  `permanent_ref_state_sha: bfe277e28c94d1c94854c3be65811d0f8b0dd045`,
-  `experiment_eligible: false`, and `deployed: false`.
-- V3.3 context compression, post-V3 MCP transport and Tool Broker work, V4
-  delegation, models, production deployment, and experiments are not part of
-  this V3.2 closeout and remain separately staged and reviewed.
+  `permanent_ref_state_sha: 8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`, `experiment_eligible: false`, and
+  `deployed: false`.
+- The V3.3 documentation-only closeout does not implement post-V3 MCP transport
+  or Tool Broker work, V4 delegation, models, production deployment, or
+  experiments. Those remain separately planned, reviewed, and gated.
 
 ## Non-negotiable boundaries
 

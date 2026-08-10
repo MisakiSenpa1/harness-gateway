@@ -29,23 +29,22 @@ Workspace and operating-system execution
 This diagram represents the planned complete Harness architecture. It does not
 represent the current accepted runtime: V1.0 has no MCP server or client, and
 accepted V2.0 adds deterministic task/event context assembly. The accepted
-V2.1 Memory Service and V2.2 Skill Registry are now part of the accepted runtime
+V2.1 Memory Service and V2.2 Skill Registry are part of the accepted runtime
 through `79c832388e0cc13bf71db0828d980eaf8a529993`. The accepted V2.3
 exact-reference recovery implementation is
-`b4166d30e9190f98c9210266c007f0f0e37e045b` and is described in `V2_RECOVERY.md`;
-its documentation closeout is
-`aa78b7104adc117a4e2852aab3509093daa0c07f`. The accepted V3.0 snapshot
-implementation is `fe72aee0823d773f2af3110e9f8b816187f97e9d`, with documentation
-closeout `87592cad2c68288ff546972d4850a31542a9c583`. ChatGPT Web accepted V3.1
-implementation `7047fd5d583da528d393f0f8398d67b874454303` and the corrected
-V3.1 documentation closeout
-`bfe277e28c94d1c94854c3be65811d0f8b0dd045`; `main`, `stable`, and
-`bootstrap/codex` are synchronized at that closeout. ChatGPT Web separately
-accepted V3.2 implementation `06e7329764dbdcb7616bda311bc411bb8c03d7a7`
-on `task/v3-impact-analysis`; its documentation-only closeout remains pending,
-so permanent refs remain at `bfe277e28c94d1c94854c3be65811d0f8b0dd045`.
-These slices add no MCP transport, Tool Broker, model, delegation, or deployment
-behavior.
+`b4166d30e9190f98c9210266c007f0f0e37e045b`, with documentation closeout
+`aa78b7104adc117a4e2852aab3509093daa0c07f`. Accepted V3.0 implementation
+`fe72aee0823d773f2af3110e9f8b816187f97e9d` has documentation closeout
+`87592cad2c68288ff546972d4850a31542a9c583`. Accepted V3.1 implementation
+`7047fd5d583da528d393f0f8398d67b874454303` has corrected closeout
+`bfe277e28c94d1c94854c3be65811d0f8b0dd045`. Accepted V3.2 implementation
+`06e7329764dbdcb7616bda311bc411bb8c03d7a7` has accepted closeout
+`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`, and `main`, `stable`, and
+`bootstrap/codex` are synchronized at that SHA. ChatGPT Web separately accepted
+V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` on
+`task/v3-code-context`; its documentation-only
+closeout remains pending, so permanent refs remain at `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. These slices
+add no MCP transport, Tool Broker, model, delegation, or deployment behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, and final decisions. Harness Gateway will own
@@ -104,26 +103,29 @@ dedicated plan acceptance. The V2.3 documentation closeout is accepted at
 `aa78b7104adc117a4e2852aab3509093daa0c07f`; ChatGPT Web accepted the exact
 implementation at `b4166d30e9190f98c9210266c007f0f0e37e045b` after the linear
 review fixes, and its historical post-closeout state sync is
-`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The later V3.0 closeout was
-accepted at `87592cad2c68288ff546972d4850a31542a9c583`; its subsequent
-historical documentation state synchronization was
-`b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. ChatGPT Web accepted the corrected
-V3.1 documentation closeout at
-`bfe277e28c94d1c94854c3be65811d0f8b0dd045`, and all three permanent refs are
-synchronized at that SHA. The accepted V3.2 implementation
-`06e7329764dbdcb7616bda311bc411bb8c03d7a7` remains on its retained task branch
-pending documentation-only closeout; it is not merged, deployed, or experiment-
-eligible. The accepted runtime remains undeployed without an experiment
-reference.
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The later V3.0 closeout was accepted at
+`87592cad2c68288ff546972d4850a31542a9c583`; its historical documentation state
+synchronization was `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. ChatGPT Web
+accepted the corrected V3.1 documentation closeout at
+`bfe277e28c94d1c94854c3be65811d0f8b0dd045`. It then accepted exact V3.2
+implementation `06e7329764dbdcb7616bda311bc411bb8c03d7a7` and documentation
+closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`; all three
+permanent refs are synchronized at
+`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web later accepted exact
+V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` on its retained
+task branch. V3.3 closeout remains
+pending; it is not merged, deployed, or experiment-eligible. The accepted
+runtime remains undeployed without an experiment reference.
 
 The V2 slices themselves do not add an MCP transport, Coding Tools MCP client,
 Tool Broker, code index, symbol graph, embeddings, vector search, automatic
 context compression, delegation, additional model call, Agent loop, or
 production deployment. V3.0 adds bounded schema-5 code snapshots and immutable
 file/build facts; V3.1 adds bounded schema-6 AST graph facts and exact reads;
-V3.2 adds only deterministic read-only bounded impact traversal over one exact
-graph build. V3.3 context compression, post-V3 execution-plane work, and V4
-remain separately staged and reviewed.
+V3.2 adds deterministic read-only bounded impact traversal over one exact graph;
+V3.3 adds deterministic read-only mechanical bounded code-context packets over
+those exact facts. Post-V3 execution-plane work and V4 remain separately staged
+and reviewed.
 
 ## Narrow waist
 
@@ -172,8 +174,15 @@ Accepted V3.2 additively defines `ImpactAnalysisRequest`, `ImpactCandidate`,
 `ImpactEdgeVisit`, `ImpactOmission`, and `ImpactResult`, plus finite direction,
 candidate, omission, and failure values with exact depth/node/edge/root bounds.
 The contracts carry canonical digests and immutable tuples; the operation reads
-and verifies one exact schema-6 graph and persists no result. V3.3 code-context
-contracts remain a separate staged slice.
+and verifies one exact schema-6 graph and persists no result.
+
+Accepted V3.3 additively defines `CodeContextRequest`,
+`CodeContextCandidate`, the exact tagged node/relationship/file-span item
+variants, `CodeContextOmission`, and the independent schema-1
+`CodeContextPacket`. It also freezes exact fact payloads, complete-wrapper byte
+counting, canonical digests, mandatory-root behavior, closed candidate
+construction, and item-before-byte prefix omissions. This packet is not a new
+V2 `ContextPacket` schema, contains no raw source, and is not persisted.
 
 Future target contracts may still include:
 
@@ -242,6 +251,16 @@ an exact verified graph fact set. It applies canonical root/frontier/adjacency
 ordering, edge-before-node candidate admission, deduplication, fixed omission
 precedence, and exact result digests. It performs no SQLite write, source read,
 task change, recommendation, execution, or latest-build selection.
+
+### `core/code_context.py`
+
+Accepted V3.3 owns pure deterministic construction of the closed
+root/node/relationship/file-span candidate surface and the longest canonical
+prefix that fits frozen item and complete-wrapper byte limits. It recomputes and
+fully compares supplied `ImpactResult` values against the same exact graph,
+preserves persisted relationship orientation, and emits canonical fact and
+packet digests. It performs no source read, latest selection, persistence,
+prompt construction, model call, recommendation, or execution.
 
 ### `core/extensions.py`
 
@@ -352,9 +371,13 @@ tables, eleven indexes, and twelve triggers.
 Accepted V3.2 adds no migration, table, index, trigger, event type, or persisted
 impact result. `SQLiteStorage.analyze_code_impact(...)` verifies and reads one
 exact schema-6 graph in a read transaction, then returns the bounded result.
-The database schema remains version `6`, and migrations `0001_core.sql` through
-`0006_code_graph.sql` remain byte-identical. V3.3 storage remains separately
-staged.
+
+Accepted V3.3 also adds no migration, schema object, event, or persisted packet.
+`SQLiteStorage.build_code_context(...)` verifies and reads one caller-selected
+exact schema-6 graph in a single consistent read transaction, recomputes any
+supplied impact input, and returns an in-memory packet. The database schema
+remains version `6`, and migrations `0001_core.sql` through
+`0006_code_graph.sql` remain byte-identical.
 
 The accepted V2.1 plan's create transaction is identity-first: insert the memory
 identity under `BEGIN IMMEDIATE`, rely on a deferred composite current-revision
@@ -412,39 +435,36 @@ and has no experiment reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 
-### V3.0 and V3.1 accepted; V3.2 implementation accepted with closeout pending
+### V3.0, V3.1, and V3.2 closeouts accepted; V3.3 implementation accepted with closeout pending
 
 The V3 code-intelligence plan is accepted at
-`81f50823c29e98c388e52d007897f5f09dc17b55`, with the V3.0
-capture-provenance amendment accepted at
+`81f50823c29e98c388e52d007897f5f09dc17b55`, with the V3.0 capture-provenance amendment accepted at
 `36e50ec0aa6c045af1aece5c9e84948ae904ef83` (`128` UTF-8 bytes). ChatGPT Web
 accepted V3.0 implementation `fe72aee0823d773f2af3110e9f8b816187f97e9d`
 and documentation closeout `87592cad2c68288ff546972d4850a31542a9c583`.
+It accepted V3.1 implementation `7047fd5d583da528d393f0f8398d67b874454303`
+and corrected closeout `bfe277e28c94d1c94854c3be65811d0f8b0dd045`.
 
-The separately authorized V3.1 implementation
-`7047fd5d583da528d393f0f8398d67b874454303` adds exact CPython 3.11.15 AST
-symbols, closed syntactic edges, finite omissions, immutable schema-6 graph
-facts, bounded reads, and the accepted minimal twelfth omission guard. Trusted
-Linux passed focused `31/31`, full `304/304` with zero skips, and `compileall`.
-ChatGPT Web accepted the corrected documentation-only closeout
-`bfe277e28c94d1c94854c3be65811d0f8b0dd045`; the three permanent refs are
-synchronized at that SHA.
+ChatGPT Web accepted V3.2 implementation `06e7329764dbdcb7616bda311bc411bb8c03d7a7` and documentation-only
+closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1` under request
+`closeout-v3.2-8a25c83c6104-1`. The three permanent refs were
+atomically normalized to `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1` under
+`permanent-ref-v3.2-normalize-8a25c83-1`.
 
-The separately authorized V3.2 implementation
-`06e7329764dbdcb7616bda311bc411bb8c03d7a7` is the direct child of
-`98fa145181232648a218c97a17164abc1cc86730` on `task/v3-impact-analysis`.
-ChatGPT Web accepted it under request
-`implementation-v3.2-fix2-06e7329764db-3` with no P0, P1, or P2 findings.
-Trusted Linux CPython 3.11.15 passed focused `47/47`, full `320/320` with zero
-skips, and `compileall`; review performed no repository write or ref movement.
-The slice adds deterministic bounded forward/reverse impact traversal only,
-keeps schema version `6`, and persists no impact result.
+The V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` is the direct
+child of `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1` on
+`task/v3-code-context`. ChatGPT Web accepted it under request `implementation-v3.3-fd9489e6c689-1` with no
+P0, P1, or P2 findings. Trusted Linux CPython 3.11.15 passed focused `62/62`;
+bounded full partitions totalled `404/404` with zero skips, and `compileall`
+passed. The Web environment explicitly could not reproduce the local handoff's
+single `335`-test full-suite shape. The slice adds only deterministic read-only
+mechanical code-context construction and keeps schema version `6`.
 
-The V3.2 documentation-only closeout remains pending and permanent refs remain
-at `bfe277e28c94d1c94854c3be65811d0f8b0dd045`. The runtime remains undeployed
-and no experiment ref was created. V3.3 context compression, post-V3 MCP
-transport and Tool Broker work, V4 delegation, models, deployment, and
-experiments are not part of this closeout and remain separately staged and
+The V3.3 documentation-only closeout remains pending, and permanent refs remain
+at `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. The runtime remains undeployed
+and no experiment ref was created.
+Post-V3 MCP transport and Tool Broker work, V4 delegation, models, deployment,
+and experiments are not part of this closeout and remain separately planned and
 reviewed.
 
 ### V4 (planned)

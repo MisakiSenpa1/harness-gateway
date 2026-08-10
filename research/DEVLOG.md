@@ -2060,3 +2060,83 @@ candidate_commit: exact scoped commit SHA supplied in the implementation-review 
 remaining_work: transaction artifacts, exact commit/push, and ChatGPT Web review
 next_action: push only task/v3-code-context and submit the exact candidate through Coding Tools MCP VPS; do not begin post-V3 MCP/Tool Broker implementation, V4, deployment, or experiments
 ```
+## 2026-08-10 V3.3 implementation accepted; documentation closeout candidate
+
+- Consumed the complete matching Web response for `implementation-v3.3-fd9489e6c689-1`. ChatGPT Web reviewed
+  exact candidate `fd9489e6c689bea04e3c143680ff01f53a583d94`, verified exact
+  parent `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`, and returned
+  `implementation_review_status: accepted` with no P0, P1, or P2 findings.
+- Trusted Linux CPython 3.11.15 passed focused `62/62`; bounded full partitions
+  totalled `404/404` with zero skips, and `compileall` passed. The Web
+  environment explicitly reported that the local handoff's single `335`-test
+  full-suite shape was not reproducible there. Review was read-only and changed
+  no repository, ref, system/MCP, deployment, or experiment state.
+- The accepted implementation provides the independent schema-1
+  `CodeContextPacket`, exact tagged fact/item/omission contracts, canonical
+  digests, complete-wrapper byte counting, mandatory roots, exact V3.2 replay,
+  closed candidate construction, and deterministic item-before-byte prefix
+  selection over one exact verified graph.
+- Local CPython 3.11.15 passed focused `62/62`, complete `335` with the one
+  existing Windows directory-link privilege skip, and `compileall`. CPython
+  3.14.6 passed focused `62` with `39` skips, complete `335` with `40` skips,
+  and `compileall`.
+- The implementation transaction fixture passed baseline `47/47`, modified
+  `62/62`, rollback `47/47`, exact restoration of all `74` original tracked
+  paths, and removal of both new V3.3 files. Exact allowlist, schema/FK,
+  migration/dependency/server identity, negative-capability, independent
+  contract/algorithm audits, and local fsck checks passed.
+- The V3.2 closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1` was accepted
+  under `closeout-v3.2-8a25c83c6104-1`, and the three
+  permanent refs were atomically normalized to it under `permanent-ref-v3.2-normalize-8a25c83-1`. They
+  remain at `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1` while this V3.3 closeout is pending.
+- This linear child prepares documentation-only closeout from exact accepted
+  implementation `fd9489e6c689bea04e3c143680ff01f53a583d94`. It changes only
+  the six state/architecture documents
+  and deliberately omits its own future commit SHA; the exact closeout identity
+  will be supplied externally after commit creation.
+- No runtime, source, test, schema, migration, dependency, storage write,
+  persisted packet/result, event, MCP transport, Tool Broker, model, Agent loop,
+  delegation, deployment, experiment, post-V3 implementation, V4, merge, or
+  permanent-ref movement is part of this closeout.
+
+```text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only
+required_base: fd9489e6c689bea04e3c143680ff01f53a583d94
+implementation_base: 8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1
+exact_implementation_parent: 8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1
+branch: task/v3-code-context
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.3-only-under-accepted-staged-development
+implementation_present: true
+implementation_review_status: accepted
+accepted_implementation_commit: fd9489e6c689bea04e3c143680ff01f53a583d94
+implementation_review_request: implementation-v3.3-fd9489e6c689-1
+implementation_review_findings: P0=0; P1=0; P2=0
+implementation_review_trusted_linux: CPython 3.11.15 focused 62/62; bounded full partitions 404/404; zero skips; compileall passed; local handoff 335-test full-suite shape not reproducible in that environment
+implementation_review_repository_write_performed: false
+implementation_review_ref_movement_performed: false
+implementation_review_system_or_mcp_change_performed: false
+implementation_review_deployment_performed: false
+implementation_review_experiment_performed: false
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: 8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1
+implementation_scope: v3.3-only
+experiment_eligible: false
+deployed: false
+runtime_impact: deterministic read-only exact-graph mechanical bounded code-context packets
+storage_impact: none; schema-6 graph facts are read in one consistent transaction and no context packet/result/event is persisted
+security_impact: exact impact replay, non-overridable count-first tuple bounds, closed candidates, mandatory roots, canonical prefix limits, no source/latest/execution/model behavior
+dependency_impact: none
+migration_impact: none; 0001-0006 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
+known_untested_path: maximum legal 10,000-candidate/262,144-byte timing remains unmeasured
+known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^2) during graph build; V3.3 prefix selection is O(candidate-count)
+remaining_work: exact documentation-only closeout review and a separately authorized permanent-ref operation
+next_action: submit the externally reported exact closeout candidate SHA through Coding Tools MCP VPS; do not move refs or begin post-V3 MCP/Tool Broker implementation, V4, deployment, or experiments before exact closeout acceptance and separate gating
+```
