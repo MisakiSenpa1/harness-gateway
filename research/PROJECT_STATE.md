@@ -1435,6 +1435,23 @@ and leaves the separate modified artifact unchanged. Runtime/source/tests,
 migrations, `pyproject.toml`, and `server.py` remain identical to the accepted
 base; `git fsck --full` exits zero with only four pre-existing dangling blobs.
 
+ChatGPT Web reviewed exact initial E0 candidate
+`3fbf56ea3ad0896d9c246f75c209652a6a039408` under request
+`plan-review-post-v3-e0-3fbf56ea3ad0-1`. Identity, documentation-only scope,
+contract/SQLite/recovery, E4 approval/idempotency, and E5 release gates passed,
+but the response was `changes_requested` with `P0=0`, `P1=1`, and `P2=0`.
+Finding `modern-cache-hints-must-be-required` requires modern
+`2026-07-28` catalog pages to contain nonnegative-integer `ttlMs` and exact
+`public`/`private` `cacheScope`; missing fields are `catalog_malformed`, while
+explicit `ttlMs=0` remains current-gate-only and legacy behavior remains
+unchanged. The linear documentation correction and exact-SHA rereview are now
+pending. Trusted Linux exact CPython 3.11.15 passed four disjoint partitions
+totalling `335/335` with zero skips and passed `compileall`.
+Desktop fix1 transaction verification passed exact CPython 3.11.15 baseline,
+modified, and rollback copies at `335` tests each with the one existing Windows
+privilege skip; all three passed `compileall`, and rollback restored all `77`
+baseline paths byte-for-byte while retaining the modified artifact.
+
 ~~~text
 change_origin: codex-bootstrap
 required_base: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
@@ -1442,6 +1459,10 @@ branch: task/post-v3-execution-plane-plan
 plan_scope: post-v3-execution-plane-e0-through-e5
 implementation_authorized: staged-e1-through-e5-under-exact-review-gates
 plan_review_status: pending-chatgpt-review
+prior_plan_review_request: plan-review-post-v3-e0-3fbf56ea3ad0-1
+prior_plan_review_status: changes_requested
+prior_plan_review_findings: P0=0; P1=1; P2=0
+prior_plan_review_finding_id: modern-cache-hints-must-be-required
 implementation_present: false
 implementation_review_status: not-started
 review_status: pending-chatgpt-review
@@ -1458,7 +1479,7 @@ dependency_impact: none in E0; E2 proposes exact mcp==2.0.0 plus full hash lock 
 migration_impact: none in E0; E1 proposes additive schema 7 and E4 additive schema 8
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
-known_open_gate: exact candidate commit, task-branch push, and ChatGPT Web review
+known_open_gate: corrected candidate commit, task-branch push, and exact-SHA ChatGPT Web rereview
 next_slice_after_acceptance: e1-transport-free-tool-broker
-next_action: create the exact documentation commit, push only this task branch, and request exact-SHA ChatGPT Web plan review
+next_action: commit the narrow modern-cache-hint correction, push only this task branch, and request exact-SHA ChatGPT Web rereview
 ~~~

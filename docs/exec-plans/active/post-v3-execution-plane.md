@@ -983,17 +983,17 @@ security scheme, and annotation comes from the reviewed local policy.
 An observed catalog cache key contains exact endpoint, selected profile,
 protocol version, resource audience, credential generation, outbound principal
 HMAC, granted scope set, server identity, and MCP 'cacheScope'. In modern mode,
-each 'cacheScope' is absent, 'public', or 'private'; every other value is
-'catalog_malformed', and every page must carry the same exact value including
-absence. A present 'ttlMs' must be a nonnegative integer and a missing value is
-exactly zero. The modern effective cache lifetime in milliseconds is exactly
-the minimum of every page TTL, the bounded local configured TTL, and
-'MAX_CATALOG_TTL_SECONDS * 1000', measured from the start of the catalog
-observation. An absent scope also forces zero lifetime. Legacy mode does not
-interpret modern cache fields and uses 'LEGACY_CATALOG_TTL_SECONDS=0', so every
-new dispatch performs a fresh complete list; it does not depend on an unproved
-list-changed channel. Zero means the observation may serve only the current
-gate and is not cached. Token rotation, 401/403, profile change,
+every accepted 'tools/list' page must contain 'cacheScope' exactly 'public' or
+'private' and 'ttlMs' as a nonnegative integer. Missing either field, any other
+scope value, or any other TTL type/value is 'catalog_malformed'. Every page
+must carry the same exact 'cacheScope'. The modern effective cache lifetime in
+milliseconds is exactly the minimum of every page TTL, the bounded local
+configured TTL, and 'MAX_CATALOG_TTL_SECONDS * 1000', measured from the start
+of the catalog observation. Explicit 'ttlMs=0' is valid and means the
+observation may serve only the current gate and is not cached. Legacy mode does
+not interpret modern cache fields and uses 'LEGACY_CATALOG_TTL_SECONDS=0', so
+every new dispatch performs a fresh complete list; it does not depend on an
+unproved list-changed channel. Token rotation, 401/403, profile change,
 audience/scope change, connection-pool replacement, or profile-specific
 'listChanged' invalidates the observation. A catalog learned under one
 authentication context is never reused under another.
@@ -1945,9 +1945,11 @@ E2 must cover:
 - catalog pagination, cursor loops, duplicate JSON keys, legal noncanonical
   whitespace/key order, schema bombs, '$ref', TTL/cacheScope, credential/token
   rotation, 401/403, listChanged, lock drift, annotations, x-mcp-header
-  rejection, modern missing-TTL zero, public/private/unknown/mixed cacheScope,
-  legacy per-dispatch relisting, per-page exact TTL minimum, inert icon/title/
-  description handling, and output-schema validation;
+  rejection, modern missing-'ttlMs', missing-'cacheScope', and missing-both
+  rejection, explicit modern 'ttlMs=0' current-gate-only behavior,
+  public/private/unknown/mixed cacheScope, legacy per-dispatch relisting,
+  per-page exact TTL minimum, inert icon/title/description handling, and
+  output-schema validation;
 - response ID/type/content/status, 'isError', every JSON-valued
   'structuredContent', malformed/truncated/oversize, 'input_required',
   timeout/cancel/session loss, and zero POST retry;

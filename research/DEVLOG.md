@@ -2197,6 +2197,24 @@ next_action: submit the externally reported exact closeout candidate SHA through
   separate modified artifact. Runtime/source/tests, migrations,
   `pyproject.toml`, and `server.py` remained identical to the accepted base;
   `git fsck --full` exited zero with only four pre-existing dangling blobs.
+- ChatGPT Web reviewed exact candidate
+  `3fbf56ea3ad0896d9c246f75c209652a6a039408` under
+  `plan-review-post-v3-e0-3fbf56ea3ad0-1`. It verified the exact branch,
+  parent, tree, plan/diff digests, seven-file documentation-only scope, and all
+  contract/SQLite/recovery/E4/E5 gates. Trusted Linux exact CPython 3.11.15
+  passed four disjoint partitions totalling `335/335` with zero skips and
+  passed `compileall`.
+- The response was `changes_requested` with `P0=0`, `P1=1`, and `P2=0`.
+  Finding `modern-cache-hints-must-be-required` identified that the modern
+  profile accepted absent `ttlMs`/`cacheScope` as zero-cache. The linear
+  correction now requires nonnegative-integer `ttlMs` plus exact
+  `public`/`private` `cacheScope`, maps missing fields to `catalog_malformed`,
+  preserves explicit `ttlMs=0`, leaves legacy behavior unchanged, and adds all
+  three missing-field rejection cases to the E2 verification matrix.
+- The fix1 transaction then passed exact CPython 3.11.15 baseline, modified,
+  and rollback copies at `335` tests each with the one existing Windows
+  privilege skip; all three passed `compileall`. The hardened rollback restored
+  `77/77` baseline paths byte-for-byte and left the modified artifact changed.
 - E0 changes documentation only. No runtime, test, migration, dependency,
   network tool call, deployment, experiment, model, Agent loop, delegation, or
   Coding Tools MCP service change was made.
@@ -2222,6 +2240,10 @@ storage_impact: none; schema remains 6 and migrations 0001-0006 are immutable
 dependency_impact: none in E0
 migration_impact: none in E0
 known_environment_skip: one existing Windows directory-link privilege fixture
-remaining_work: create the exact candidate commit, push only this task branch, and request exact-SHA ChatGPT Web review
-next_action: create and push the scoped documentation commit
+prior_plan_review_request: plan-review-post-v3-e0-3fbf56ea3ad0-1
+prior_plan_review_status: changes_requested
+prior_plan_review_findings: P0=0; P1=1; P2=0
+prior_plan_review_finding_id: modern-cache-hints-must-be-required
+remaining_work: verify and commit the narrow protocol correction, push only this task branch, and request exact-SHA ChatGPT Web rereview
+next_action: complete the correction transaction and exact-SHA rereview
 ~~~
