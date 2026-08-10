@@ -30,6 +30,8 @@ from harness_gateway.core.contracts import (
     MAX_PAGE_SIZE,
     MAX_SYMBOLS_PER_BUILD,
     MAX_SYMBOLS_PER_FILE,
+    CodeContextPacket,
+    CodeContextRequest,
     CodeEdge,
     CodeEdgeListRequest,
     CodeEdgeListResult,
@@ -195,6 +197,7 @@ from harness_gateway.core.code_graph import (
     validate_code_graph_runtime,
 )
 from harness_gateway.core.code_impact import prepare_code_impact
+from harness_gateway.core.code_context import prepare_code_context
 from harness_gateway.core.context_sources import (
     event_context_item,
     memory_context_item,
@@ -10408,6 +10411,100 @@ class SQLiteStorage:
             raise
         except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
             raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "impact analysis failed") from exc
+
+    def build_code_context(self, request: CodeContextRequest) -> CodeContextPacket:
+        """Build the V3.3 packet from one exact verified graph without writes."""
+
+        self._require_code_graph_ready()
+        if not isinstance(request, CodeContextRequest):
+            raise CodeSnapshotError(CodeFailureCode.INVALID_SCOPE, "context request is invalid")
+        try:
+            with self._read_transaction() as transaction:
+                self._code_load_operation_task(
+                    transaction,
+                    request.operation_task_id,
+                )
+                scope_row = transaction.execute(
+                    """
+                    SELECT operation_task_id, snapshot_build_id
+                    FROM code_graph_builds
+                    WHERE graph_build_id = ?
+                    """,
+                    (request.graph_build_id,),
+                ).fetchone()
+                if scope_row is None:
+                    validate_code_graph_runtime()
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_BUILD_NOT_FOUND,
+                        "graph build is absent",
+                    )
+                if scope_row["operation_task_id"] != request.operation_task_id:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.INVALID_SCOPE,
+                        "graph build scope differs",
+                    )
+                validate_code_graph_runtime()
+                if type(scope_row["snapshot_build_id"]) is not str:
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "graph snapshot identity is invalid",
+                    )
+                graph, symbols, edges, _ = self._code_graph_load_exact_verified(
+                    transaction,
+                    operation_task_id=request.operation_task_id,
+                    snapshot_build_id=scope_row["snapshot_build_id"],
+                    graph_build_id=request.graph_build_id,
+                    expected_graph_sha256=request.graph_sha256,
+                )
+                file_rows = transaction.execute(
+                    """
+                    SELECT * FROM code_snapshot_files
+                    WHERE build_id = ?
+                    ORDER BY file_ordinal ASC, file_id ASC
+                    """,
+                    (graph.snapshot_build_id,),
+                ).fetchall()
+                files = tuple(self._code_file_from_row(row) for row in file_rows)
+                if any(item.snapshot_build_id != graph.snapshot_build_id for item in files):
+                    raise CodeSnapshotError(
+                        CodeFailureCode.GRAPH_CORRUPTION,
+                        "context file scope differs",
+                    )
+
+                if request.impact_result is not None:
+                    supplied = request.impact_result
+                    replay_request = ImpactAnalysisRequest(
+                        supplied.operation_task_id,
+                        supplied.graph_build_id,
+                        supplied.graph_sha256,
+                        supplied.roots,
+                        supplied.direction,
+                        supplied.edge_kinds,
+                        supplied.max_depth,
+                        supplied.max_nodes,
+                        supplied.max_edges,
+                    )
+                    replayed = prepare_code_impact(
+                        replay_request,
+                        file_ids=tuple(item.file_id for item in files),
+                        symbols=symbols,
+                        edges=edges,
+                    )
+                    if replayed != supplied:
+                        raise CodeSnapshotError(
+                            CodeFailureCode.IMPACT_RESULT_MISMATCH,
+                            "impact result differs from exact graph replay",
+                        )
+                return prepare_code_context(
+                    request,
+                    files=files,
+                    symbols=symbols,
+                    edges=edges,
+                )
+        except CodeSnapshotError:
+            raise
+        except (sqlite3.Error, StorageError, ValidationError, TypeError, ValueError) as exc:
+            raise CodeSnapshotError(CodeFailureCode.GRAPH_CORRUPTION, "context build failed") from exc
 
     def _code_graph_symbol_cursor(
         self,

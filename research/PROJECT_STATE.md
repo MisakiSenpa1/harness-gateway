@@ -1196,3 +1196,83 @@ known_consumer_requirement: V3.3 must recompute and compare any supplied ImpactR
 remaining_work: exact documentation-only closeout review and a separately authorized permanent-ref operation
 next_action: submit the externally reported exact closeout candidate SHA for ChatGPT Web review; do not move refs or begin V3.3/V4, MCP or Tool Broker work, deployment, or experiments
 ```
+
+## Current V3.3 implementation candidate pending ChatGPT review
+
+The user authorized continued staged development under the accepted V3 plan,
+which activated only the next V3.3 mechanical bounded code-context slice after
+the separately accepted V3.2 closeout and permanent-ref synchronization. The
+exact implementation base is
+`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`, directly verified as the current
+`origin/main`, `origin/stable`, and `origin/bootstrap/codex` state before the
+task branch was created. The tracked V3.2 closeout text remains its historical
+candidate-time snapshot; the exact accepted Web response and verified remote
+refs are the live source of truth for this base transition.
+
+V3.3 adds the separate schema-1 `CodeContextPacket` and its frozen request,
+candidate, exact tagged item variants, omission, fact payload, digest, and
+bound contracts. `SQLiteStorage.build_code_context(...)` reads one exact
+verified schema-6 graph in a single consistent transaction. It accepts either
+one fully replayed V3.2 `ImpactResult` or one sorted explicit-symbol set,
+constructs only the closed root/node/relationship/file-span candidate surface,
+deduplicates with the frozen node/edge/span keys, and emits the longest
+canonical prefix that fits item and complete-wrapper byte bounds. Mandatory
+roots never degrade into an empty packet; optional item limits precede byte
+limits; packet bytes use exact compact sorted-key UTF-8 JSON and a stable
+`byte_count` fixed point.
+
+Supplied impact results are rebuilt from their exact direction, edge kinds,
+limits, roots, task, graph ID, and graph digest over the same verified graph.
+The complete `ImpactResult` must compare equal; digest equality alone is not
+accepted. Relationship items always retain persisted edge orientation outside
+the fact JSON, including reverse traversal. Explicit-symbol relationship facts
+use `direction:"none"`, and caller-ranked roots do not implicitly expand the
+explicit edge set.
+
+The focused V3.1/V3.2/V3.3 suite passes `62/62` on exact CPython 3.11.15. The
+complete deterministic suite executes `335` tests with the one existing
+Windows directory-link privilege skip, and `compileall` passes. CPython 3.14.6
+passes the same `62` focused tests with exact-runtime/storage skips and the
+complete `335`-test suite with those skips plus the existing privilege fixture.
+Independent contract and algorithm audits found one pre-candidate factory
+tuple-bound issue and one tag-to-`NodeRef` invariant gap; both were corrected
+with regression coverage, and the final audits report P0/P1/P2 all zero.
+
+V3.3 adds no migration, table, index, trigger, dependency, persisted context
+packet, event type, source read, filesystem scan, latest-build fallback,
+execution, recommendation, MCP transport, Tool Broker, model, Agent loop,
+delegation, deployment, experiment, V4, or post-V3 behavior. Schema version
+remains `6`; migrations `0001_core.sql` through `0006_code_graph.sql`,
+`pyproject.toml`, and `server.py` remain byte-identical to the exact base.
+Maximum legal V3.3 candidate and packet timing remains unmeasured; the accepted
+V3.1 graph-build child-count triggers remain the known quadratic write path.
+
+```text
+change_origin: codex-bootstrap
+required_base: 8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1
+branch: task/v3-code-context
+plan_scope: v3-code-intelligence-only
+plan_review_status: accepted
+accepted_plan_candidate: 81f50823c29e98c388e52d007897f5f09dc17b55
+implementation_authorized: v3.3-only-under-accepted-staged-development
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: 8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1
+implementation_scope: v3.3-only
+experiment_eligible: false
+deployed: false
+runtime_impact: deterministic read-only exact-graph mechanical bounded code-context packets
+storage_impact: none; schema-6 snapshot/graph facts are read in one consistent transaction and no context result is persisted
+security_impact: count-first public bounds, exact impact replay, closed candidate construction, canonical prefix limits, no source/latest/execution/model behavior
+dependency_impact: none
+migration_impact: none; 0001-0006 immutable
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture; exact graph positive paths skip outside CPython 3.11.15
+known_untested_path: trusted Linux review and maximum legal 10,000-candidate/262,144-byte timing remain pending
+known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^2) during graph build; V3.3 prefix selection is O(candidate-count)
+candidate_commit: exact scoped commit SHA supplied in the implementation-review handoff
+remaining_work: finalize transaction evidence, commit and push only task/v3-code-context, then obtain exact-SHA ChatGPT Web review
+next_action: submit the exact V3.3 candidate through Coding Tools MCP VPS; do not begin post-V3 MCP/Tool Broker implementation, V4, deployment, or experiments before V3.3 acceptance and a separate accepted plan
+```

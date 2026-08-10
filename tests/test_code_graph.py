@@ -201,7 +201,7 @@ class CodeGraphStorageTests(unittest.TestCase):
         ):
             self.assertTrue(hasattr(public_core, name), name)
         self.assertTrue(hasattr(public_core, "ImpactResult"))
-        self.assertFalse(hasattr(public_core, "CodeContextPacket"))
+        self.assertTrue(hasattr(public_core, "CodeContextPacket"))
 
     def test_language_and_profile_precedence(self) -> None:
         unsupported = self._snapshot(

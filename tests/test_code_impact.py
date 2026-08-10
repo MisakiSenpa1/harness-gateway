@@ -136,7 +136,7 @@ class CodeImpactContractTests(unittest.TestCase):
             "impact_result_sha256",
         ):
             self.assertTrue(hasattr(public_core, name), name)
-        self.assertFalse(hasattr(public_core, "CodeContextPacket"))
+        self.assertTrue(hasattr(public_core, "CodeContextPacket"))
         self.assertEqual((256, 10_000, 20_000, 256), (
             MAX_IMPACT_DEPTH,
             MAX_IMPACT_NODES,

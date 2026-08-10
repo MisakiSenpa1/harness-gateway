@@ -3862,6 +3862,8 @@ CODE_SOURCE_SNAPSHOT_SCHEMA_VERSION = 1
 CODE_FILE_SCHEMA_VERSION = 1
 CODE_BUILD_SCHEMA_VERSION = 5
 CODE_RESULT_SCHEMA_VERSION = 1
+CODE_CONTEXT_PACKET_SCHEMA_VERSION = 1
+CODE_CONTEXT_FACT_SCHEMA_VERSION = 1
 CODE_PARSER_STATUS_SNAPSHOT_ONLY = "snapshot_only"
 
 MAX_CODE_FILES = 10_000
@@ -3881,10 +3883,12 @@ MAX_PAGE_SIZE = 256
 MAX_LOOKUP_ITEMS = 256
 MAX_LOOKUP_BYTES = 262_144
 MAX_CODE_CURSOR_BYTES = 4_096
+MAX_CONTEXT_CANDIDATES = 10_000
+MAX_CONTEXT_BYTES = 262_144
 
 
 class CodeFailureCode(str, Enum):
-    """Finite public V3.0/V3.1/V3.2 code-capability failure codes."""
+    """Finite public V3.0-V3.3 code-capability failure codes."""
 
     INVALID_SCOPE = "invalid_scope"
     INVALID_PATH = "invalid_path"
@@ -3901,7 +3905,10 @@ class CodeFailureCode(str, Enum):
     GRAPH_CORRUPTION = "graph_corruption"
     CURSOR_SCOPE_MISMATCH = "cursor_scope_mismatch"
     CURSOR_ANCHOR_MISMATCH = "cursor_anchor_mismatch"
+    IMPACT_RESULT_MISMATCH = "impact_result_mismatch"
     IMPACT_LIMIT = "impact_limit"
+    CONTEXT_LIMIT = "context_limit"
+    MANDATORY_ROOT_LIMIT = "mandatory_root_limit"
 
 
 class CodeSnapshotError(HarnessGatewayError, ValueError):
@@ -6763,6 +6770,1198 @@ class ImpactResult:
         )
         if self.result_sha256 != expected:
             raise ValidationError("result_sha256", "does not match the impact result")
+
+
+# ---------------------------------------------------------------------------
+# V3.3 deterministic mechanical code context
+# ---------------------------------------------------------------------------
+
+
+class CodeContextKind(str, Enum):
+    ROOT = "root"
+    FILE_NODE = "file_node"
+    SYMBOL = "symbol"
+    RELATIONSHIP = "relationship"
+    FILE_SPAN = "file_span"
+
+
+class CodeContextOmissionReason(str, Enum):
+    ITEM_LIMIT = "item_limit"
+    BYTE_LIMIT = "byte_limit"
+
+
+_CODE_CONTEXT_KIND_VALUES = frozenset(item.value for item in CodeContextKind)
+_CODE_CONTEXT_NODE_KIND_VALUES = frozenset(
+    {
+        CodeContextKind.ROOT.value,
+        CodeContextKind.FILE_NODE.value,
+        CodeContextKind.SYMBOL.value,
+    }
+)
+_CODE_CONTEXT_OMISSION_REASON_VALUES = frozenset(
+    item.value for item in CodeContextOmissionReason
+)
+
+
+def _code_context_span(
+    start_line: object,
+    start_col_utf8: object,
+    end_line: object,
+    end_col_utf8: object,
+    field: str = "span",
+) -> tuple[int, int, int, int] | None:
+    values = (start_line, start_col_utf8, end_line, end_col_utf8)
+    if all(value is None for value in values):
+        return None
+    if any(value is None for value in values):
+        raise ValidationError(field, "must be either a complete span or all null")
+    return _code_graph_span(*values, field)
+
+
+def _code_context_span_value(
+    span: tuple[int, int, int, int] | None,
+) -> list[int] | None:
+    return None if span is None else list(span)
+
+
+def _code_context_span_from_value(
+    value: object,
+    field: str = "span",
+) -> tuple[int, int, int, int] | None:
+    if value is None:
+        return None
+    if type(value) is not list or len(value) != 4:
+        raise ValidationError(field, "must be a four-coordinate JSON span or null")
+    return _code_graph_span(*value, field)
+
+
+def _code_context_candidate_id_value(
+    candidate_kind: str,
+    candidate_id: NodeRef | str,
+) -> object:
+    if candidate_kind in _CODE_CONTEXT_NODE_KIND_VALUES:
+        if not isinstance(candidate_id, NodeRef):
+            raise ValidationError("candidate_id", "must be a NodeRef for a node fact")
+        if (
+            candidate_kind == CodeContextKind.FILE_NODE.value
+            and candidate_id.node_kind != CodeNodeKind.FILE.value
+        ) or (
+            candidate_kind == CodeContextKind.SYMBOL.value
+            and candidate_id.node_kind != CodeNodeKind.SYMBOL.value
+        ):
+            raise ValidationError("candidate_id", "node kind does not match the context tag")
+        return _code_graph_node_value(candidate_id)
+    return _code_sha(candidate_id, "candidate_id")
+
+
+@_code_function_guard
+def code_context_span_id(
+    *,
+    file_id: str,
+    start_line: int,
+    start_col_utf8: int,
+    end_line: int,
+    end_col_utf8: int,
+) -> str:
+    span = _code_graph_span(
+        start_line,
+        start_col_utf8,
+        end_line,
+        end_col_utf8,
+    )
+    return _code_digest(
+        {
+            "end_col_utf8": span[3],
+            "end_line": span[2],
+            "file_id": _code_sha(file_id, "file_id"),
+            "start_col_utf8": span[1],
+            "start_line": span[0],
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeContextRequest:
+    operation_task_id: str
+    graph_build_id: str
+    graph_sha256: str
+    roots: tuple[NodeRef, ...]
+    impact_result: ImpactResult | None
+    explicit_symbol_ids: tuple[str, ...] | None
+    max_items: int
+    max_bytes: int
+
+    @_code_input_guard
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "operation_task_id",
+            _code_uuid(self.operation_task_id, "operation_task_id"),
+        )
+        object.__setattr__(
+            self,
+            "graph_build_id",
+            _code_uuid(self.graph_build_id, "graph_build_id"),
+        )
+        object.__setattr__(
+            self,
+            "graph_sha256",
+            _code_sha(self.graph_sha256, "graph_sha256"),
+        )
+        if not isinstance(self.roots, tuple):
+            raise ValidationError("roots", "must be a nonempty tuple of NodeRef")
+        root_count = tuple.__len__(self.roots)
+        if root_count > MAX_CONTEXT_CANDIDATES:
+            raise CodeSnapshotError(
+                CodeFailureCode.CONTEXT_LIMIT,
+                "code context roots exceed the candidate bound",
+            )
+        if root_count < 1:
+            raise ValidationError("roots", "must be a nonempty tuple of NodeRef")
+        roots = tuple(tuple.__iter__(self.roots))
+        if not all(isinstance(root, NodeRef) for root in roots):
+            raise ValidationError("roots", "must be a tuple of NodeRef")
+        identities = tuple(_impact_node_sort_key(root) for root in roots)
+        if len(set(identities)) != len(identities):
+            raise ValidationError("roots", "must not contain duplicate nodes")
+        object.__setattr__(self, "roots", roots)
+
+        has_impact = self.impact_result is not None
+        has_explicit = self.explicit_symbol_ids is not None
+        if has_impact == has_explicit:
+            raise ValidationError(
+                "selection",
+                "exactly one of impact_result and explicit_symbol_ids is required",
+            )
+        if has_impact:
+            if type(self.impact_result) is not ImpactResult:
+                raise ValidationError("impact_result", "must be an exact ImpactResult")
+            assert self.impact_result is not None
+            if (
+                self.impact_result.operation_task_id != self.operation_task_id
+                or self.impact_result.graph_build_id != self.graph_build_id
+                or self.impact_result.graph_sha256 != self.graph_sha256
+                or self.impact_result.roots != self.roots
+            ):
+                raise CodeSnapshotError(
+                    CodeFailureCode.IMPACT_RESULT_MISMATCH,
+                    "impact result binding differs from the context request",
+                )
+        else:
+            assert self.explicit_symbol_ids is not None
+            if not isinstance(self.explicit_symbol_ids, tuple):
+                raise ValidationError("explicit_symbol_ids", "must be a sorted tuple")
+            explicit_count = tuple.__len__(self.explicit_symbol_ids)
+            if explicit_count > MAX_CONTEXT_CANDIDATES:
+                raise CodeSnapshotError(
+                    CodeFailureCode.CONTEXT_LIMIT,
+                    "explicit symbols exceed the candidate bound",
+                )
+            explicit_symbol_ids = tuple(tuple.__iter__(self.explicit_symbol_ids))
+            normalized = tuple(
+                _code_sha(symbol_id, "explicit_symbol_ids")
+                for symbol_id in explicit_symbol_ids
+            )
+            if normalized != tuple(sorted(normalized)) or len(set(normalized)) != len(normalized):
+                raise ValidationError(
+                    "explicit_symbol_ids",
+                    "must be a sorted tuple without duplicates",
+                )
+            object.__setattr__(self, "explicit_symbol_ids", normalized)
+
+        for field_name, value, maximum in (
+            ("max_items", self.max_items, MAX_CONTEXT_ITEMS),
+            ("max_bytes", self.max_bytes, MAX_CONTEXT_BYTES),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise CodeSnapshotError(
+                    CodeFailureCode.CONTEXT_LIMIT,
+                    "code context request limit is invalid",
+                )
+            object.__setattr__(self, field_name, value)
+
+
+@dataclass(frozen=True, slots=True)
+class CodeContextCandidate:
+    candidate_kind: str
+    candidate_id: NodeRef | str
+    ordinal: int
+    fact_type: str
+    node_kind: str | None
+    file_path: str
+    start_line: int | None
+    start_col_utf8: int | None
+    end_line: int | None
+    end_col_utf8: int | None
+    fact_sha256: str
+
+    def __post_init__(self) -> None:
+        candidate_kind = _code_graph_choice(
+            self.candidate_kind,
+            "candidate_kind",
+            _CODE_CONTEXT_KIND_VALUES,
+        )
+        fact_type = _code_graph_choice(
+            self.fact_type,
+            "fact_type",
+            _CODE_CONTEXT_KIND_VALUES,
+        )
+        if candidate_kind != fact_type:
+            raise ValidationError("fact_type", "must match candidate_kind")
+        object.__setattr__(self, "candidate_kind", candidate_kind)
+        object.__setattr__(self, "fact_type", fact_type)
+        if candidate_kind in _CODE_CONTEXT_NODE_KIND_VALUES:
+            if not isinstance(self.candidate_id, NodeRef):
+                raise ValidationError("candidate_id", "must be a NodeRef for a node fact")
+            node_kind = _code_graph_choice(
+                self.node_kind,
+                "node_kind",
+                _CODE_NODE_KIND_VALUES,
+            )
+            if node_kind != self.candidate_id.node_kind:
+                raise ValidationError("node_kind", "must match the candidate node")
+            object.__setattr__(self, "node_kind", node_kind)
+        else:
+            object.__setattr__(
+                self,
+                "candidate_id",
+                _code_sha(self.candidate_id, "candidate_id"),
+            )
+            if self.node_kind is not None:
+                raise ValidationError("node_kind", "must be null for a non-node fact")
+        object.__setattr__(
+            self,
+            "ordinal",
+            _code_int(self.ordinal, "ordinal", 0, MAX_CONTEXT_CANDIDATES - 1),
+        )
+        object.__setattr__(self, "file_path", _code_path(self.file_path, "file_path"))
+        span = _code_context_span(
+            self.start_line,
+            self.start_col_utf8,
+            self.end_line,
+            self.end_col_utf8,
+        )
+        if candidate_kind == CodeContextKind.FILE_NODE.value:
+            if self.node_kind != CodeNodeKind.FILE.value or span is not None:
+                raise ValidationError("span", "file-node facts require a file node and null span")
+        elif candidate_kind == CodeContextKind.ROOT.value:
+            if (self.node_kind == CodeNodeKind.FILE.value) != (span is None):
+                raise ValidationError("span", "root span must match the root node kind")
+        elif candidate_kind == CodeContextKind.SYMBOL.value:
+            if self.node_kind != CodeNodeKind.SYMBOL.value or span is None:
+                raise ValidationError("span", "symbol facts require a symbol node and span")
+        elif candidate_kind in {
+            CodeContextKind.RELATIONSHIP.value,
+            CodeContextKind.FILE_SPAN.value,
+        } and span is None:
+            raise ValidationError("span", "the context fact requires a non-null span")
+        if span is not None:
+            object.__setattr__(self, "start_line", span[0])
+            object.__setattr__(self, "start_col_utf8", span[1])
+            object.__setattr__(self, "end_line", span[2])
+            object.__setattr__(self, "end_col_utf8", span[3])
+        object.__setattr__(
+            self,
+            "fact_sha256",
+            _code_sha(self.fact_sha256, "fact_sha256"),
+        )
+
+
+def _code_context_fact_payload(
+    *,
+    item_kind: str,
+    fact_json: object,
+    fact_sha256: object,
+) -> dict[str, object]:
+    fact_text = _code_text(fact_json, "fact_json", MAX_LOOKUP_BYTES)
+    try:
+        payload = json.loads(fact_text)
+    except (json.JSONDecodeError, RecursionError, OverflowError):
+        raise ValidationError("fact_json", "must be canonical JSON") from None
+    if type(payload) is not dict or _code_canonical_json(payload) != fact_text:
+        raise ValidationError("fact_json", "must be a canonical JSON object")
+    digest = _code_sha(fact_sha256, "fact_sha256")
+    if hashlib.sha256(fact_text.encode("utf-8")).hexdigest() != digest:
+        raise ValidationError("fact_sha256", "must match fact_json")
+    if (
+        type(payload.get("fact_schema_version")) is not int
+        or payload.get("fact_schema_version") != CODE_CONTEXT_FACT_SCHEMA_VERSION
+        or payload.get("fact_type") != item_kind
+    ):
+        raise ValidationError("fact_json", "has the wrong fact schema or tag")
+    return cast(dict[str, object], payload)
+
+
+def _code_context_node_from_value(value: object, field: str) -> NodeRef:
+    if type(value) is not dict or set(value) != {"node_id", "node_kind"}:
+        raise ValidationError(field, "must be an exact NodeRef object")
+    return NodeRef(value["node_kind"], value["node_id"])
+
+
+def _code_context_validate_symbol_fact(payload: dict[str, object]) -> tuple[
+    str,
+    str,
+    str,
+    str | None,
+    tuple[int, int, int, int],
+    str,
+]:
+    expected_keys = {
+        "fact_schema_version",
+        "fact_type",
+        "symbol_id",
+        "file_id",
+        "kind",
+        "qualified_name",
+        "parent_symbol_id",
+        "span",
+        "symbol_sha256",
+    }
+    if set(payload) != expected_keys:
+        raise ValidationError("fact_json", "has the wrong symbol fact fields")
+    symbol_id = _code_sha(payload["symbol_id"], "fact.symbol_id")
+    file_id = _code_sha(payload["file_id"], "fact.file_id")
+    kind = _code_graph_choice(payload["kind"], "fact.kind", _CODE_SYMBOL_KIND_VALUES)
+    qualified_name = _code_graph_qualified_name(
+        payload["qualified_name"],
+        "fact.qualified_name",
+    )
+    parent_symbol_id = _code_graph_optional_sha(
+        payload["parent_symbol_id"],
+        "fact.parent_symbol_id",
+    )
+    _code_graph_validate_symbol_shape(
+        kind=kind,
+        qualified_name=qualified_name,
+        parent_symbol_id=parent_symbol_id,
+    )
+    span = _code_context_span_from_value(payload["span"], "fact.span")
+    if span is None:
+        raise ValidationError("fact.span", "symbol facts require a span")
+    symbol_sha256 = _code_sha(payload["symbol_sha256"], "fact.symbol_sha256")
+    expected_sha256 = _code_digest(
+        {
+            "file_id": file_id,
+            "kind": kind,
+            "parent_symbol_id": parent_symbol_id,
+            "qualified_name": qualified_name,
+            "span": list(span),
+            "symbol_id": symbol_id,
+            "symbol_row_schema_version": CODE_GRAPH_ROW_SCHEMA_VERSION,
+        }
+    )
+    if symbol_sha256 != expected_sha256:
+        raise ValidationError("fact.symbol_sha256", "does not match the symbol fact")
+    return symbol_id, file_id, kind, parent_symbol_id, span, symbol_sha256
+
+
+def _code_context_validate_edge_fact(payload: dict[str, object]) -> tuple[
+    str,
+    NodeRef,
+    NodeRef,
+    NodeRef,
+    NodeRef,
+    str,
+    tuple[int, int, int, int],
+    str,
+]:
+    expected_keys = {
+        "fact_schema_version",
+        "fact_type",
+        "edge_id",
+        "kind",
+        "persisted_source_node",
+        "persisted_destination_node",
+        "traversal_from",
+        "traversal_to",
+        "direction",
+        "source_file_id",
+        "span",
+        "certainty",
+        "edge_sha256",
+    }
+    if set(payload) != expected_keys:
+        raise ValidationError("fact_json", "has the wrong relationship fact fields")
+    edge_id = _code_sha(payload["edge_id"], "fact.edge_id")
+    kind = _code_graph_choice(payload["kind"], "fact.kind", _CODE_EDGE_KIND_VALUES)
+    source_node = _code_context_node_from_value(
+        payload["persisted_source_node"],
+        "fact.persisted_source_node",
+    )
+    destination_node = _code_context_node_from_value(
+        payload["persisted_destination_node"],
+        "fact.persisted_destination_node",
+    )
+    traversal_from = _code_context_node_from_value(
+        payload["traversal_from"],
+        "fact.traversal_from",
+    )
+    traversal_to = _code_context_node_from_value(
+        payload["traversal_to"],
+        "fact.traversal_to",
+    )
+    direction = payload["direction"]
+    if direction not in {
+        ImpactDirection.FORWARD.value,
+        ImpactDirection.REVERSE.value,
+        "none",
+    }:
+        raise ValidationError("fact.direction", "must be a finite traversal direction")
+    if direction in {ImpactDirection.FORWARD.value, "none"}:
+        expected_traversal = (source_node, destination_node)
+    else:
+        expected_traversal = (destination_node, source_node)
+    if (traversal_from, traversal_to) != expected_traversal:
+        raise ValidationError("fact.traversal", "does not match the declared direction")
+    source_file_id = _code_sha(payload["source_file_id"], "fact.source_file_id")
+    span = _code_context_span_from_value(payload["span"], "fact.span")
+    if span is None:
+        raise ValidationError("fact.span", "relationship facts require a span")
+    if payload["certainty"] != "syntactic":
+        raise ValidationError("fact.certainty", "must be syntactic")
+    _code_graph_validate_edge_endpoints(
+        kind=kind,
+        source_node=source_node,
+        destination_node=destination_node,
+        source_file_id=source_file_id,
+    )
+    edge_sha256 = _code_sha(payload["edge_sha256"], "fact.edge_sha256")
+    expected_sha256 = _code_digest(
+        {
+            "certainty": "syntactic",
+            "destination_node": _code_graph_node_value(destination_node),
+            "edge_id": edge_id,
+            "edge_row_schema_version": CODE_GRAPH_ROW_SCHEMA_VERSION,
+            "kind": kind,
+            "source_file_id": source_file_id,
+            "source_node": _code_graph_node_value(source_node),
+            "span": list(span),
+        }
+    )
+    if edge_sha256 != expected_sha256:
+        raise ValidationError("fact.edge_sha256", "does not match the relationship fact")
+    return (
+        edge_id,
+        source_node,
+        destination_node,
+        traversal_from,
+        traversal_to,
+        source_file_id,
+        span,
+        edge_sha256,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeContextItem:
+    """Base for the exact tagged V3.3 context item wire variants."""
+
+    item_kind: str
+    fact_json: str
+    fact_sha256: str
+
+    def __post_init__(self) -> None:
+        if type(self) is CodeContextItem:
+            raise ValidationError("item_kind", "must use an exact context item variant")
+        item_kind = _code_graph_choice(
+            self.item_kind,
+            "item_kind",
+            _CODE_CONTEXT_KIND_VALUES,
+        )
+        object.__setattr__(self, "item_kind", item_kind)
+        fact_json = _code_text(self.fact_json, "fact_json", MAX_LOOKUP_BYTES)
+        fact_sha256 = _code_sha(self.fact_sha256, "fact_sha256")
+        _code_context_fact_payload(
+            item_kind=item_kind,
+            fact_json=fact_json,
+            fact_sha256=fact_sha256,
+        )
+        object.__setattr__(self, "fact_json", fact_json)
+        object.__setattr__(self, "fact_sha256", fact_sha256)
+
+
+@dataclass(frozen=True, slots=True)
+class _CodeContextNodeItem(CodeContextItem):
+    node_kind: str
+    node_id: str
+    file_path: str
+    start_line: int | None
+    start_col_utf8: int | None
+    end_line: int | None
+    end_col_utf8: int | None
+
+    def __post_init__(self) -> None:
+        CodeContextItem.__post_init__(self)
+        if self.item_kind not in _CODE_CONTEXT_NODE_KIND_VALUES:
+            raise ValidationError("item_kind", "must be a node context tag")
+        node_kind = _code_graph_choice(
+            self.node_kind,
+            "node_kind",
+            _CODE_NODE_KIND_VALUES,
+        )
+        node_id = _code_sha(self.node_id, "node_id")
+        file_path = _code_path(self.file_path, "file_path")
+        span = _code_context_span(
+            self.start_line,
+            self.start_col_utf8,
+            self.end_line,
+            self.end_col_utf8,
+        )
+        object.__setattr__(self, "node_kind", node_kind)
+        object.__setattr__(self, "node_id", node_id)
+        object.__setattr__(self, "file_path", file_path)
+        if span is not None:
+            object.__setattr__(self, "start_line", span[0])
+            object.__setattr__(self, "start_col_utf8", span[1])
+            object.__setattr__(self, "end_line", span[2])
+            object.__setattr__(self, "end_col_utf8", span[3])
+
+        payload = _code_context_fact_payload(
+            item_kind=self.item_kind,
+            fact_json=self.fact_json,
+            fact_sha256=self.fact_sha256,
+        )
+        if self.item_kind in {
+            CodeContextKind.ROOT.value,
+            CodeContextKind.FILE_NODE.value,
+        }:
+            expected_keys = {
+                "fact_schema_version",
+                "fact_type",
+                "node_kind",
+                "node_id",
+                "file_id",
+                "file_path",
+                "span",
+            }
+            if set(payload) != expected_keys:
+                raise ValidationError("fact_json", "has the wrong node fact fields")
+            fact_node_kind = _code_graph_choice(
+                payload["node_kind"],
+                "fact.node_kind",
+                _CODE_NODE_KIND_VALUES,
+            )
+            fact_node_id = _code_sha(payload["node_id"], "fact.node_id")
+            fact_file_id = _code_sha(payload["file_id"], "fact.file_id")
+            fact_file_path = _code_path(payload["file_path"], "fact.file_path")
+            fact_span = _code_context_span_from_value(payload["span"], "fact.span")
+            if (
+                fact_node_kind != node_kind
+                or fact_node_id != node_id
+                or fact_file_path != file_path
+                or fact_span != span
+            ):
+                raise ValidationError("fact_json", "does not match the outer node item")
+            if fact_node_kind == CodeNodeKind.FILE.value:
+                if fact_node_id != fact_file_id or fact_span is not None:
+                    raise ValidationError("fact_json", "file node identity or span differs")
+            elif fact_span is None:
+                raise ValidationError("fact_json", "symbol roots require a span")
+            if self.item_kind == CodeContextKind.FILE_NODE.value and fact_node_kind != CodeNodeKind.FILE.value:
+                raise ValidationError("item_kind", "file_node requires a file NodeRef")
+        else:
+            if node_kind != CodeNodeKind.SYMBOL.value or span is None:
+                raise ValidationError("item_kind", "symbol items require a symbol node and span")
+            symbol_id, _, _, _, fact_span, _ = _code_context_validate_symbol_fact(payload)
+            if symbol_id != node_id or fact_span != span:
+                raise ValidationError("fact_json", "does not match the outer symbol item")
+
+
+@dataclass(frozen=True, slots=True)
+class _CodeContextRelationshipItem(CodeContextItem):
+    edge_id: str
+    source_node: NodeRef
+    destination_node: NodeRef
+    file_path: str
+    start_line: int
+    start_col_utf8: int
+    end_line: int
+    end_col_utf8: int
+
+    def __post_init__(self) -> None:
+        CodeContextItem.__post_init__(self)
+        if self.item_kind != CodeContextKind.RELATIONSHIP.value:
+            raise ValidationError("item_kind", "must be relationship")
+        edge_id = _code_sha(self.edge_id, "edge_id")
+        if not isinstance(self.source_node, NodeRef) or not isinstance(self.destination_node, NodeRef):
+            raise ValidationError("node", "relationship endpoints must be NodeRef values")
+        file_path = _code_path(self.file_path, "file_path")
+        span = _code_graph_span(
+            self.start_line,
+            self.start_col_utf8,
+            self.end_line,
+            self.end_col_utf8,
+        )
+        object.__setattr__(self, "edge_id", edge_id)
+        object.__setattr__(self, "file_path", file_path)
+        object.__setattr__(self, "start_line", span[0])
+        object.__setattr__(self, "start_col_utf8", span[1])
+        object.__setattr__(self, "end_line", span[2])
+        object.__setattr__(self, "end_col_utf8", span[3])
+        payload = _code_context_fact_payload(
+            item_kind=self.item_kind,
+            fact_json=self.fact_json,
+            fact_sha256=self.fact_sha256,
+        )
+        (
+            fact_edge_id,
+            fact_source,
+            fact_destination,
+            _,
+            _,
+            _,
+            fact_span,
+            _,
+        ) = _code_context_validate_edge_fact(payload)
+        if (
+            fact_edge_id != edge_id
+            or fact_source != self.source_node
+            or fact_destination != self.destination_node
+            or fact_span != span
+        ):
+            raise ValidationError("fact_json", "does not match the outer relationship item")
+
+
+@dataclass(frozen=True, slots=True)
+class _CodeContextFileSpanItem(CodeContextItem):
+    file_id: str
+    file_path: str
+    start_line: int
+    start_col_utf8: int
+    end_line: int
+    end_col_utf8: int
+
+    def __post_init__(self) -> None:
+        CodeContextItem.__post_init__(self)
+        if self.item_kind != CodeContextKind.FILE_SPAN.value:
+            raise ValidationError("item_kind", "must be file_span")
+        file_id = _code_sha(self.file_id, "file_id")
+        file_path = _code_path(self.file_path, "file_path")
+        span = _code_graph_span(
+            self.start_line,
+            self.start_col_utf8,
+            self.end_line,
+            self.end_col_utf8,
+        )
+        object.__setattr__(self, "file_id", file_id)
+        object.__setattr__(self, "file_path", file_path)
+        object.__setattr__(self, "start_line", span[0])
+        object.__setattr__(self, "start_col_utf8", span[1])
+        object.__setattr__(self, "end_line", span[2])
+        object.__setattr__(self, "end_col_utf8", span[3])
+        payload = _code_context_fact_payload(
+            item_kind=self.item_kind,
+            fact_json=self.fact_json,
+            fact_sha256=self.fact_sha256,
+        )
+        expected_keys = {
+            "fact_schema_version",
+            "fact_type",
+            "file_id",
+            "file_path",
+            "span",
+        }
+        if set(payload) != expected_keys:
+            raise ValidationError("fact_json", "has the wrong file-span fact fields")
+        fact_file_id = _code_sha(payload["file_id"], "fact.file_id")
+        fact_file_path = _code_path(payload["file_path"], "fact.file_path")
+        fact_span = _code_context_span_from_value(payload["span"], "fact.span")
+        if fact_file_id != file_id or fact_file_path != file_path or fact_span != span:
+            raise ValidationError("fact_json", "does not match the outer file-span item")
+
+
+def _code_context_item_value(item: CodeContextItem) -> dict[str, object]:
+    if isinstance(item, _CodeContextNodeItem):
+        return {
+            "end_col_utf8": item.end_col_utf8,
+            "end_line": item.end_line,
+            "fact_json": item.fact_json,
+            "fact_sha256": item.fact_sha256,
+            "file_path": item.file_path,
+            "item_kind": item.item_kind,
+            "node_id": item.node_id,
+            "node_kind": item.node_kind,
+            "start_col_utf8": item.start_col_utf8,
+            "start_line": item.start_line,
+        }
+    if isinstance(item, _CodeContextRelationshipItem):
+        return {
+            "destination_node": _code_graph_node_value(item.destination_node),
+            "edge_id": item.edge_id,
+            "end_col_utf8": item.end_col_utf8,
+            "end_line": item.end_line,
+            "fact_json": item.fact_json,
+            "fact_sha256": item.fact_sha256,
+            "file_path": item.file_path,
+            "item_kind": item.item_kind,
+            "source_node": _code_graph_node_value(item.source_node),
+            "start_col_utf8": item.start_col_utf8,
+            "start_line": item.start_line,
+        }
+    if isinstance(item, _CodeContextFileSpanItem):
+        return {
+            "end_col_utf8": item.end_col_utf8,
+            "end_line": item.end_line,
+            "fact_json": item.fact_json,
+            "fact_sha256": item.fact_sha256,
+            "file_id": item.file_id,
+            "file_path": item.file_path,
+            "item_kind": item.item_kind,
+            "start_col_utf8": item.start_col_utf8,
+            "start_line": item.start_line,
+        }
+    raise ValidationError("items", "contains an unknown context item variant")
+
+
+def _code_context_omission_unsigned_value(
+    *,
+    reason: str,
+    first_candidate_kind: str,
+    first_candidate_id: NodeRef | str,
+    first_candidate_ordinal: int,
+    omitted_count: int,
+) -> dict[str, object]:
+    return {
+        "first_candidate_id": _code_context_candidate_id_value(
+            first_candidate_kind,
+            first_candidate_id,
+        ),
+        "first_candidate_kind": first_candidate_kind,
+        "first_candidate_ordinal": first_candidate_ordinal,
+        "omitted_count": omitted_count,
+        "reason": reason,
+    }
+
+
+@_code_function_guard
+def code_context_omission_sha256(
+    *,
+    reason: str,
+    first_candidate_kind: str,
+    first_candidate_id: NodeRef | str,
+    first_candidate_ordinal: int,
+    omitted_count: int,
+) -> str:
+    reason_value = _code_graph_choice(
+        reason,
+        "reason",
+        _CODE_CONTEXT_OMISSION_REASON_VALUES,
+    )
+    candidate_kind = _code_graph_choice(
+        first_candidate_kind,
+        "first_candidate_kind",
+        _CODE_CONTEXT_KIND_VALUES,
+    )
+    ordinal = _code_int(
+        first_candidate_ordinal,
+        "first_candidate_ordinal",
+        0,
+        MAX_CONTEXT_CANDIDATES - 1,
+    )
+    count = _code_int(
+        omitted_count,
+        "omitted_count",
+        1,
+        MAX_CONTEXT_CANDIDATES,
+    )
+    return _code_digest(
+        _code_context_omission_unsigned_value(
+            reason=reason_value,
+            first_candidate_kind=candidate_kind,
+            first_candidate_id=first_candidate_id,
+            first_candidate_ordinal=ordinal,
+            omitted_count=count,
+        )
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CodeContextOmission:
+    reason: str
+    first_candidate_kind: str
+    first_candidate_id: NodeRef | str
+    first_candidate_ordinal: int
+    omitted_count: int
+    omission_sha256: str
+
+    def __post_init__(self) -> None:
+        reason = _code_graph_choice(
+            self.reason,
+            "reason",
+            _CODE_CONTEXT_OMISSION_REASON_VALUES,
+        )
+        candidate_kind = _code_graph_choice(
+            self.first_candidate_kind,
+            "first_candidate_kind",
+            _CODE_CONTEXT_KIND_VALUES,
+        )
+        if candidate_kind in _CODE_CONTEXT_NODE_KIND_VALUES:
+            if not isinstance(self.first_candidate_id, NodeRef):
+                raise ValidationError("first_candidate_id", "must be a NodeRef")
+            _code_context_candidate_id_value(candidate_kind, self.first_candidate_id)
+        else:
+            object.__setattr__(
+                self,
+                "first_candidate_id",
+                _code_sha(self.first_candidate_id, "first_candidate_id"),
+            )
+        ordinal = _code_int(
+            self.first_candidate_ordinal,
+            "first_candidate_ordinal",
+            0,
+            MAX_CONTEXT_CANDIDATES - 1,
+        )
+        count = _code_int(
+            self.omitted_count,
+            "omitted_count",
+            1,
+            MAX_CONTEXT_CANDIDATES,
+        )
+        digest = _code_sha(self.omission_sha256, "omission_sha256")
+        object.__setattr__(self, "reason", reason)
+        object.__setattr__(self, "first_candidate_kind", candidate_kind)
+        object.__setattr__(self, "first_candidate_ordinal", ordinal)
+        object.__setattr__(self, "omitted_count", count)
+        object.__setattr__(self, "omission_sha256", digest)
+        expected = code_context_omission_sha256(
+            reason=reason,
+            first_candidate_kind=candidate_kind,
+            first_candidate_id=self.first_candidate_id,
+            first_candidate_ordinal=ordinal,
+            omitted_count=count,
+        )
+        if digest != expected:
+            raise ValidationError("omission_sha256", "does not match the context omission")
+
+
+def _code_context_omission_value(omission: CodeContextOmission) -> dict[str, object]:
+    value = _code_context_omission_unsigned_value(
+        reason=omission.reason,
+        first_candidate_kind=omission.first_candidate_kind,
+        first_candidate_id=omission.first_candidate_id,
+        first_candidate_ordinal=omission.first_candidate_ordinal,
+        omitted_count=omission.omitted_count,
+    )
+    value["omission_sha256"] = omission.omission_sha256
+    return value
+
+
+def _code_context_packet_value(
+    *,
+    packet_schema_version: int,
+    graph_build_id: str,
+    operation_task_id: str,
+    graph_sha256: str,
+    roots: tuple[NodeRef, ...],
+    items: tuple[CodeContextItem, ...],
+    item_count: int,
+    byte_count: int,
+    candidate_count: int,
+    omissions: tuple[CodeContextOmission, ...],
+    packet_sha256: str | None,
+) -> dict[str, object]:
+    value: dict[str, object] = {
+        "byte_count": byte_count,
+        "candidate_count": candidate_count,
+        "graph_build_id": graph_build_id,
+        "graph_sha256": graph_sha256,
+        "item_count": item_count,
+        "items": [_code_context_item_value(item) for item in items],
+        "omissions": [_code_context_omission_value(item) for item in omissions],
+        "operation_task_id": operation_task_id,
+        "packet_schema_version": packet_schema_version,
+        "roots": [_code_graph_node_value(root) for root in roots],
+    }
+    if packet_sha256 is not None:
+        value["packet_sha256"] = packet_sha256
+    return value
+
+
+def _code_context_fixed_byte_count(
+    *,
+    graph_build_id: str,
+    operation_task_id: str,
+    graph_sha256: str,
+    roots: tuple[NodeRef, ...],
+    items: tuple[CodeContextItem, ...],
+    candidate_count: int,
+    omissions: tuple[CodeContextOmission, ...],
+) -> int:
+    item_count = len(items)
+    byte_count = 0
+    for _ in range(16):
+        value = _code_context_packet_value(
+            packet_schema_version=CODE_CONTEXT_PACKET_SCHEMA_VERSION,
+            graph_build_id=graph_build_id,
+            operation_task_id=operation_task_id,
+            graph_sha256=graph_sha256,
+            roots=roots,
+            items=items,
+            item_count=item_count,
+            byte_count=byte_count,
+            candidate_count=candidate_count,
+            omissions=omissions,
+            packet_sha256="0" * 64,
+        )
+        next_count = len(_code_canonical_json(value).encode("utf-8"))
+        if next_count == byte_count:
+            return byte_count
+        byte_count = next_count
+    raise ValidationError("byte_count", "did not reach a stable packet size")
+
+
+@dataclass(frozen=True, slots=True)
+class CodeContextPacket:
+    packet_schema_version: int
+    graph_build_id: str
+    operation_task_id: str
+    graph_sha256: str
+    roots: tuple[NodeRef, ...]
+    items: tuple[CodeContextItem, ...]
+    item_count: int
+    byte_count: int
+    candidate_count: int
+    omissions: tuple[CodeContextOmission, ...]
+    packet_sha256: str
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.packet_schema_version, bool)
+            or type(self.packet_schema_version) is not int
+            or self.packet_schema_version != CODE_CONTEXT_PACKET_SCHEMA_VERSION
+        ):
+            raise ValidationError("packet_schema_version", "must be the V3.3 schema")
+        object.__setattr__(
+            self,
+            "graph_build_id",
+            _code_uuid(self.graph_build_id, "graph_build_id"),
+        )
+        object.__setattr__(
+            self,
+            "operation_task_id",
+            _code_uuid(self.operation_task_id, "operation_task_id"),
+        )
+        object.__setattr__(
+            self,
+            "graph_sha256",
+            _code_sha(self.graph_sha256, "graph_sha256"),
+        )
+        if not isinstance(self.roots, tuple):
+            raise ValidationError("roots", "must be a nonempty tuple of NodeRef")
+        root_count = tuple.__len__(self.roots)
+        if not 1 <= root_count <= MAX_CONTEXT_CANDIDATES:
+            raise ValidationError("roots", "must fit the context candidate bound")
+        roots = tuple(tuple.__iter__(self.roots))
+        if not all(isinstance(root, NodeRef) for root in roots):
+            raise ValidationError("roots", "must be a tuple of NodeRef")
+        root_ids = tuple(_impact_node_sort_key(root) for root in roots)
+        if len(set(root_ids)) != len(root_ids):
+            raise ValidationError("roots", "must not contain duplicate nodes")
+        object.__setattr__(self, "roots", roots)
+
+        if not isinstance(self.items, tuple):
+            raise ValidationError("items", "must be a tuple of CodeContextItem")
+        if tuple.__len__(self.items) > MAX_CONTEXT_ITEMS:
+            raise ValidationError("items", "exceeds the context item bound")
+        items = tuple(tuple.__iter__(self.items))
+        if not items or not all(isinstance(item, CodeContextItem) for item in items):
+            raise ValidationError("items", "must be a nonempty tuple of CodeContextItem")
+        object.__setattr__(self, "items", items)
+        if root_count > len(items):
+            raise ValidationError("items", "must contain the mandatory root prefix")
+        for ordinal, root in enumerate(roots):
+            item = items[ordinal]
+            if (
+                not isinstance(item, _CodeContextNodeItem)
+                or item.item_kind != CodeContextKind.ROOT.value
+                or item.node_kind != root.node_kind
+                or item.node_id != root.node_id
+            ):
+                raise ValidationError("items", "mandatory roots must be the exact item prefix")
+        if any(item.item_kind == CodeContextKind.ROOT.value for item in items[root_count:]):
+            raise ValidationError("items", "must not contain a root after the mandatory prefix")
+        phase = {
+            CodeContextKind.ROOT.value: 0,
+            CodeContextKind.FILE_NODE.value: 1,
+            CodeContextKind.SYMBOL.value: 1,
+            CodeContextKind.RELATIONSHIP.value: 2,
+            CodeContextKind.FILE_SPAN.value: 3,
+        }
+        phases = tuple(phase[item.item_kind] for item in items)
+        if phases != tuple(sorted(phases)):
+            raise ValidationError("items", "must use the canonical context category order")
+        identities: list[tuple[object, ...]] = []
+        for item in items:
+            if isinstance(item, _CodeContextNodeItem):
+                identity = ("node", item.node_kind, item.node_id)
+            elif isinstance(item, _CodeContextRelationshipItem):
+                identity = ("edge", item.edge_id)
+            elif isinstance(item, _CodeContextFileSpanItem):
+                identity = (
+                    "span",
+                    item.file_id,
+                    item.start_line,
+                    item.start_col_utf8,
+                    item.end_line,
+                    item.end_col_utf8,
+                )
+            else:
+                raise ValidationError("items", "contains an unknown context item variant")
+            identities.append(identity)
+        if len(set(identities)) != len(identities):
+            raise ValidationError("items", "must not contain duplicate context facts")
+
+        item_count = _code_int(self.item_count, "item_count", 1, MAX_CONTEXT_ITEMS)
+        if item_count != len(items):
+            raise ValidationError("item_count", "must equal item tuple length")
+        candidate_count = _code_int(
+            self.candidate_count,
+            "candidate_count",
+            item_count,
+            MAX_CONTEXT_CANDIDATES,
+        )
+        object.__setattr__(self, "item_count", item_count)
+        object.__setattr__(self, "candidate_count", candidate_count)
+
+        if not isinstance(self.omissions, tuple):
+            raise ValidationError("omissions", "must be a tuple of CodeContextOmission")
+        if tuple.__len__(self.omissions) > 1:
+            raise ValidationError("omissions", "canonical prefix selection has at most one omission")
+        omissions = tuple(tuple.__iter__(self.omissions))
+        if not all(isinstance(item, CodeContextOmission) for item in omissions):
+            raise ValidationError("omissions", "must be a tuple of CodeContextOmission")
+        object.__setattr__(self, "omissions", omissions)
+        omitted_count = candidate_count - item_count
+        if omitted_count == 0:
+            if omissions:
+                raise ValidationError("omissions", "must be empty for a complete prefix")
+        elif (
+            len(omissions) != 1
+            or omissions[0].first_candidate_ordinal != item_count
+            or omissions[0].omitted_count != omitted_count
+        ):
+            raise ValidationError("omissions", "must close the exact omitted suffix")
+
+        byte_count = _code_int(self.byte_count, "byte_count", 1, MAX_CONTEXT_BYTES)
+        packet_sha256 = _code_sha(self.packet_sha256, "packet_sha256")
+        object.__setattr__(self, "byte_count", byte_count)
+        object.__setattr__(self, "packet_sha256", packet_sha256)
+        unsigned_value = _code_context_packet_value(
+            packet_schema_version=self.packet_schema_version,
+            graph_build_id=self.graph_build_id,
+            operation_task_id=self.operation_task_id,
+            graph_sha256=self.graph_sha256,
+            roots=self.roots,
+            items=self.items,
+            item_count=self.item_count,
+            byte_count=self.byte_count,
+            candidate_count=self.candidate_count,
+            omissions=self.omissions,
+            packet_sha256=None,
+        )
+        expected_sha256 = _code_digest(unsigned_value)
+        if packet_sha256 != expected_sha256:
+            raise ValidationError("packet_sha256", "does not match the code context packet")
+        if len(self.canonical_json.encode("utf-8")) != byte_count:
+            raise ValidationError("byte_count", "does not match the complete packet wrapper")
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        graph_build_id: str,
+        operation_task_id: str,
+        graph_sha256: str,
+        roots: tuple[NodeRef, ...],
+        items: tuple[CodeContextItem, ...],
+        candidate_count: int,
+        omissions: tuple[CodeContextOmission, ...],
+    ) -> "CodeContextPacket":
+        graph_build_id = _code_uuid(graph_build_id, "graph_build_id")
+        operation_task_id = _code_uuid(operation_task_id, "operation_task_id")
+        graph_sha256 = _code_sha(graph_sha256, "graph_sha256")
+        if not isinstance(roots, tuple):
+            raise ValidationError("roots", "must be a nonempty tuple of NodeRef")
+        root_count = tuple.__len__(roots)
+        if not 1 <= root_count <= MAX_CONTEXT_CANDIDATES:
+            raise ValidationError("roots", "must fit the context candidate bound")
+        roots = tuple(tuple.__iter__(roots))
+        if not all(isinstance(root, NodeRef) for root in roots):
+            raise ValidationError("roots", "must be a tuple of NodeRef")
+        if not isinstance(items, tuple):
+            raise ValidationError("items", "must be a tuple of CodeContextItem")
+        item_count = tuple.__len__(items)
+        if not 1 <= item_count <= MAX_CONTEXT_ITEMS:
+            raise ValidationError("items", "must fit the context item bound")
+        items = tuple(tuple.__iter__(items))
+        if not all(isinstance(item, CodeContextItem) for item in items):
+            raise ValidationError("items", "must be a tuple of CodeContextItem")
+        if not isinstance(omissions, tuple):
+            raise ValidationError("omissions", "must be a tuple of CodeContextOmission")
+        if tuple.__len__(omissions) > 1:
+            raise ValidationError("omissions", "canonical prefix selection has at most one omission")
+        omissions = tuple(tuple.__iter__(omissions))
+        if not all(isinstance(item, CodeContextOmission) for item in omissions):
+            raise ValidationError("omissions", "must be a tuple of CodeContextOmission")
+        candidate_count = _code_int(
+            candidate_count,
+            "candidate_count",
+            item_count,
+            MAX_CONTEXT_CANDIDATES,
+        )
+        byte_count = _code_context_fixed_byte_count(
+            graph_build_id=graph_build_id,
+            operation_task_id=operation_task_id,
+            graph_sha256=graph_sha256,
+            roots=roots,
+            items=items,
+            candidate_count=candidate_count,
+            omissions=omissions,
+        )
+        unsigned_value = _code_context_packet_value(
+            packet_schema_version=CODE_CONTEXT_PACKET_SCHEMA_VERSION,
+            graph_build_id=graph_build_id,
+            operation_task_id=operation_task_id,
+            graph_sha256=graph_sha256,
+            roots=roots,
+            items=items,
+            item_count=item_count,
+            byte_count=byte_count,
+            candidate_count=candidate_count,
+            omissions=omissions,
+            packet_sha256=None,
+        )
+        return cls(
+            CODE_CONTEXT_PACKET_SCHEMA_VERSION,
+            graph_build_id,
+            operation_task_id,
+            graph_sha256,
+            roots,
+            items,
+            item_count,
+            byte_count,
+            candidate_count,
+            omissions,
+            _code_digest(unsigned_value),
+        )
+
+    @property
+    def canonical_json(self) -> str:
+        return _code_canonical_json(
+            _code_context_packet_value(
+                packet_schema_version=self.packet_schema_version,
+                graph_build_id=self.graph_build_id,
+                operation_task_id=self.operation_task_id,
+                graph_sha256=self.graph_sha256,
+                roots=self.roots,
+                items=self.items,
+                item_count=self.item_count,
+                byte_count=self.byte_count,
+                candidate_count=self.candidate_count,
+                omissions=self.omissions,
+                packet_sha256=self.packet_sha256,
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
