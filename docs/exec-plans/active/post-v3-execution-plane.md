@@ -1,6 +1,6 @@
 # Codex Plan: Post-V3 MCP and Tool Execution Plane
 
-Status: documentation-only plan candidate; pending ChatGPT Web review
+Status: substantive E0 plan accepted; documentation-only closeout candidate
 
 Change origin: 'codex-bootstrap'
 
@@ -16,7 +16,19 @@ Permanent-ref operation authorization: 'not-yet-granted'
 
 Live canary/deployment authorization: 'not-yet-granted'
 
-Plan review status: 'pending-chatgpt-review'
+Plan review status: 'accepted'
+
+Accepted plan candidate: '3e7c03438962ff6299b7a4f2f3d978619e0a74a8'
+
+Accepted plan SHA-256: '57d871b59e4de189587a457b062210d041402a315e0bdf9f184eb7dbf68ed969'
+
+Accepted plan Git blob: '87f25a81a0ce557f84c2aed670d64fc40ed6dd72'
+
+Plan review request: 'plan-review-post-v3-e0-fix1-3e7c03438962-1'
+
+Plan review findings: 'P0=0; P1=0; P2=0'
+
+Closeout review status: 'pending-chatgpt-review'
 
 Implementation present: 'false'
 
@@ -2050,30 +2062,61 @@ the Coding Tools MCP VPS service itself.
 
 ## Review and activation handoff
 
-The E0 candidate changes only the approved documentation allowlist. It reports:
+ChatGPT Web accepted exact E0 plan candidate
+'3e7c03438962ff6299b7a4f2f3d978619e0a74a8' under matching request
+'plan-review-post-v3-e0-fix1-3e7c03438962-1'. The prior
+'modern-cache-hints-must-be-required' finding is closed, and the final review
+reports no P0, P1, or P2 findings. This linear documentation-only closeout
+records that acceptance. Its own not-yet-created commit identity is omitted
+and will be supplied externally for exact-SHA review.
 
 ~~~text
 change_origin: codex-bootstrap
-required_base: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+closeout_scope: documentation-only
+required_planning_base: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+closeout_required_parent: 3e7c03438962ff6299b7a4f2f3d978619e0a74a8
 branch: task/post-v3-execution-plane-plan
 plan_scope: post-v3-execution-plane-e0-through-e5
-plan_review_status: pending-chatgpt-review
+plan_review_status: accepted
+accepted_plan_candidate: 3e7c03438962ff6299b7a4f2f3d978619e0a74a8
+accepted_plan_sha256: 57d871b59e4de189587a457b062210d041402a315e0bdf9f184eb7dbf68ed969
+plan_review_request: plan-review-post-v3-e0-fix1-3e7c03438962-1
+plan_review_findings: P0=0; P1=0; P2=0
+plan_review_permanent_ref_move_authorized: false
+plan_review_e1_implementation_authorized: false
+plan_review_canary_or_deployment_authorized: false
+plan_review_experiment_authorized: false
+plan_review_v4_authorized: false
+prior_plan_review_request: plan-review-post-v3-e0-3fbf56ea3ad0-1
+prior_plan_review_status: changes_requested
+prior_plan_review_findings: P0=0; P1=1; P2=0
+prior_plan_review_finding_id: modern-cache-hints-must-be-required
+prior_finding_status: closed
+implementation_authorized: staged-e1-through-e5-under-exact-review-gates
 implementation_present: false
 implementation_review_status: not-started
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
 merge_status: unmerged
 permanent_ref_state_sha: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
 permanent_ref_operation_authorized: false
 live_canary_deployment_authorized: false
 experiment_eligible: false
 deployed: false
-next_slice_after_acceptance: e1-transport-free-tool-broker
+runtime_impact: none; documentation-only closeout candidate
+storage_impact: none; schema remains 6 and migrations 0001-0006 are immutable
+dependency_impact: none
+migration_impact: none
+production_impact: none
+remaining_work: exact closeout review and a separately authorized permanent-ref operation
+next_slice_after_closeout: e1-transport-free-tool-broker
+next_action: submit the externally reported exact closeout SHA for ChatGPT Web review; do not move refs or begin E1 before closeout acceptance and permanent-ref normalization
 ~~~
 
-After exact plan acceptance, Desktop Codex prepares the documentation closeout.
-Only a matching explicit user authorization may then activate the separate
-atomic permanent-ref fast-forward that completes E0. The delegated staged
-development authorization activates E1 preparation only after that accepted
-base is remotely verified. The same exact-review/closeout and separately
-authorized permanent-ref rule repeats for E2, E3, E4, and the E5 release
-candidate. Actual E5 canary/deployment is a separately authorized non-coding
-operation. V4 remains unactivated.
+Only after exact closeout acceptance may a matching explicit user authorization
+activate the separate atomic permanent-ref fast-forward that completes E0. The
+delegated staged development authorization activates E1 preparation only after
+that accepted base is remotely verified. The same exact-review/closeout and
+separately authorized permanent-ref rule repeats for E2, E3, E4, and the E5
+release candidate. Actual E5 canary/deployment is a separately authorized
+non-coding operation. V4 remains unactivated.

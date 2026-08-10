@@ -2247,3 +2247,81 @@ prior_plan_review_finding_id: modern-cache-hints-must-be-required
 remaining_work: verify and commit the narrow protocol correction, push only this task branch, and request exact-SHA ChatGPT Web rereview
 next_action: complete the correction transaction and exact-SHA rereview
 ~~~
+
+## 2026-08-10 E0 execution-plane plan accepted; documentation closeout candidate
+
+- Consumed the complete matching ChatGPT Web response for
+  `plan-review-post-v3-e0-fix1-3e7c03438962-1`. Web reviewed exact linear
+  correction `3e7c03438962ff6299b7a4f2f3d978619e0a74a8`, verified its parent,
+  tree `51d227a02bbfb95134c765c97fafc86188e5d314`, three-file correction,
+  full-index diff SHA-256
+  `b36f6d9c79a3a5cf21c35a50d36da12e7fdd33448311c40441647c768e392d8b`,
+  corrected plan SHA-256
+  `57d871b59e4de189587a457b062210d041402a315e0bdf9f184eb7dbf68ed969`,
+  and plan blob `87f25a81a0ce557f84c2aed670d64fc40ed6dd72`. It returned
+  `plan_review_status: accepted` with `P0=0`, `P1=0`, and `P2=0`.
+- The prior `modern-cache-hints-must-be-required` finding is closed. The
+  accepted plan now requires every modern `2026-07-28` `tools/list` page to
+  contain nonnegative-integer `ttlMs` and exact `public` or `private`
+  `cacheScope`; explicit `ttlMs=0` remains valid, while legacy
+  `2025-11-25` continues to relist for every dispatch.
+- Web did not rerun the suite because its temporary archive command was blocked
+  before execution. It requested no elevated permission and independently
+  verified Git-object identity for runtime source, tests, migrations,
+  dependency metadata, and the server entry point. The initial review's exact
+  trusted Linux CPython 3.11.15 evidence remains `335/335` with zero skips and
+  passing `compileall`; Desktop fix1 baseline, modified, and rollback copies
+  each passed `335` tests with the one existing Windows privilege skip and
+  passing `compileall`.
+- The accepted Web review was read-only. It performed no repository write, ref
+  movement, system/MCP change, deployment, experiment, or E1 implementation.
+- This linear closeout candidate changes only the active plan and factual
+  `DEVLOG`/`PROJECT_STATE` records. It deliberately omits its own future commit
+  SHA; that exact identity will be supplied externally after commit creation.
+  No runtime, source, test, migration, dependency, network, deployment,
+  experiment, model, Agent loop, delegation, V4, or production Coding Tools
+  MCP change is included.
+
+~~~text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only
+required_planning_base: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+closeout_required_parent: 3e7c03438962ff6299b7a4f2f3d978619e0a74a8
+branch: task/post-v3-execution-plane-plan
+plan_scope: post-v3-execution-plane-e0-through-e5
+implementation_authorized: staged-e1-through-e5-under-exact-review-gates
+plan_review_status: accepted
+accepted_plan_candidate: 3e7c03438962ff6299b7a4f2f3d978619e0a74a8
+accepted_plan_sha256: 57d871b59e4de189587a457b062210d041402a315e0bdf9f184eb7dbf68ed969
+plan_review_request: plan-review-post-v3-e0-fix1-3e7c03438962-1
+plan_review_findings: P0=0; P1=0; P2=0
+plan_review_permanent_ref_move_authorized: false
+plan_review_e1_implementation_authorized: false
+plan_review_canary_or_deployment_authorized: false
+plan_review_experiment_authorized: false
+plan_review_v4_authorized: false
+prior_plan_review_request: plan-review-post-v3-e0-3fbf56ea3ad0-1
+prior_plan_review_status: changes_requested
+prior_plan_review_findings: P0=0; P1=1; P2=0
+prior_plan_review_finding_id: modern-cache-hints-must-be-required
+prior_finding_status: closed
+implementation_present: false
+implementation_review_status: not-started
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+permanent_ref_operation_authorized: false
+live_canary_deployment_authorized: false
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only closeout candidate
+storage_impact: none; schema remains 6 and migrations 0001-0006 are immutable
+dependency_impact: none
+migration_impact: none
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+remaining_work: exact closeout review and a separately authorized permanent-ref operation
+next_slice_after_closeout: e1-transport-free-tool-broker
+next_action: verify, commit, and push the closeout candidate, then submit its external exact SHA for ChatGPT Web review; do not move refs or begin E1 before accepted closeout normalization
+~~~
