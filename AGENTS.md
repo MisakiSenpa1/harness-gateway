@@ -29,8 +29,8 @@ commit `76ce55a65522a8adf75304de76404394ae784bca` on 2026-08-01.
   accepted V2.0 Context Foundation, accepted V2.1 Memory Service, accepted
   V2.2 Skill Registry, the accepted V2.3 closeout history through the
   post-closeout state synchronization `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`,
-  and the accepted V3.2 documentation closeout through
-  `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`.
+  and the accepted V3.3 documentation closeout through
+  `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`.
   The accepted V2.3 implementation commit is
   `b4166d30e9190f98c9210266c007f0f0e37e045b`; the original documentation
   closeout remains `aa78b7104adc117a4e2852aab3509093daa0c07f`.
@@ -218,12 +218,23 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `implementation_present: true`, `implementation_review_status: accepted`,
   `accepted_implementation_commit: fd9489e6c689bea04e3c143680ff01f53a583d94`,
   `implementation_review_request: implementation-v3.3-fd9489e6c689-1`,
-  `closeout_review_status: pending-chatgpt-review`, `merge_status: unmerged`,
-  `permanent_ref_state_sha: 8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`, `experiment_eligible: false`, and
-  `deployed: false`.
-- The V3.3 documentation-only closeout does not implement post-V3 MCP transport
-  or Tool Broker work, V4 delegation, models, production deployment, or
-  experiments. Those remain separately planned, reviewed, and gated.
+  `closeout_review_status: accepted`,
+  `accepted_closeout_commit: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`,
+  `merge_status: merged`,
+  `permanent_ref_state_sha: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`,
+  `experiment_eligible: false`, and `deployed: false`.
+- ChatGPT Web accepted the V3.3 closeout under
+  `closeout-v3.3-3a5cb39c2d7c-1`; the permanent refs were atomically
+  normalized under `permanent-ref-v3.3-normalize-3a5cb39-1`.
+- The user has now delegated staged post-V3 development through the first
+  usable release, subject to exact-SHA ChatGPT Web review, closeout, migration,
+  authorization, canary, and rollback gates. The active documentation-only plan
+  is `docs/exec-plans/active/post-v3-execution-plane.md` on
+  `task/post-v3-execution-plane-plan`.
+- The frozen sequence is E0 plan -> E1 transport-free Tool Broker -> E2 fixed
+  Coding Tools MCP VPS outbound adapter -> E3 inbound read-only Gateway MCP ->
+  E4 durable task-write receipts and separately approved mutating alpha -> E5
+  canary/release. V4 remains separate and unactivated.
 
 ## Non-negotiable boundaries
 
@@ -272,8 +283,11 @@ future APIs speculatively.
 - `task/*`: short-lived candidate implementation branches.
 - `experiment/*`: frozen measured versions created only after review.
 
-Desktop Codex must create a `task/*` branch from `bootstrap/codex`, push only
-that task branch, and never merge or force-push.
+Desktop Codex must create a `task/*` branch from the complete SHA returned by a
+fresh `git ls-remote origin refs/heads/bootstrap/codex` verification, push only
+that task branch, and never merge or force-push. A local `bootstrap/codex` or
+`origin/bootstrap/codex` name is not a trusted base unless its full SHA was
+explicitly synchronized to that same remotely verified value.
 
 A permanent-ref fast-forward is a separate closeout operation, not part of the
 task implementation workflow. It requires explicit user authorization and

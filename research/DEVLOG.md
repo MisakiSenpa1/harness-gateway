@@ -2140,3 +2140,88 @@ known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^
 remaining_work: exact documentation-only closeout review and a separately authorized permanent-ref operation
 next_action: submit the externally reported exact closeout candidate SHA through Coding Tools MCP VPS; do not move refs or begin post-V3 MCP/Tool Broker implementation, V4, deployment, or experiments before exact closeout acceptance and separate gating
 ```
+
+## 2026-08-10 V3.3 closeout accepted and post-V3 execution-plane planning
+
+- Consumed the matching ChatGPT Web closeout response for
+  'closeout-v3.3-3a5cb39c2d7c-1'. Exact closeout
+  '3a5cb39c2d7cd72272a10ce06079eb3d65146eb6' was accepted with no P0, P1, or
+  P2 findings. Trusted Linux CPython 3.11.15 passed focused 62/62, exact unique
+  full 335/335 with zero skips, and compilation of 50 Python files.
+- Coding Tools MCP VPS atomically fast-forwarded 'main', 'stable', and
+  'bootstrap/codex' to that exact closeout under
+  'permanent-ref-v3.3-normalize-3a5cb39-1'. The V3.3 task ref is retained at
+  the closeout; earlier task and experiment refs remain frozen. Desktop
+  'git ls-remote' independently verified the remote state.
+- Consumed the user's delegated staged-development authorization toward the
+  first usable release. Created 'task/post-v3-execution-plane-plan' directly
+  from the accepted V3.3 closeout and began E0 documentation-only planning.
+- Verified the current schema-6 repository has no Tool Broker, outbound MCP
+  client, inbound MCP transport, runtime dependency, or deployment path.
+- Verified official MCP '2026-07-28' and Python SDK 'mcp==2.0.0' primary-source
+  behavior. The live Coding Tools MCP VPS reports protocol '2025-11-25', so the
+  plan uses explicit legacy/modern profiles with no opportunistic fallback.
+- Connector discovery exposed 20 Coding Tools MCP VPS names/descriptions and
+  projection digest
+  '419d0ea2096c8f2650ce76ea5694c9f841f8d9ba3de6b189b9d86a3e1ebb8f25'.
+  The candidate explicitly rejects that projection as a raw catalog authority.
+- Independent execution-security review froze credential separation, exact
+  fixed endpoint, no redirect/proxy/caller URL, raw payload non-persistence,
+  durable dispatch fencing, no automatic retry/replay, catalog drift fail-close,
+  explicit wrapper allowlists, one-use mutation approval, and compatible
+  no-down-migration rollback.
+- Added 'docs/exec-plans/active/post-v3-execution-plane.md'. It stages E1
+  transport-free Tool Broker/schema 7, E2 fixed VPS adapter/catalog lock, E3
+  inbound read-only Gateway MCP, E4 schema-8 durable local-write receipts and
+  approved mutation alpha, and E5 isolated canary/first restricted release. V4
+  remains separate.
+- Baseline CPython 3.11.15 complete suite passed 335 tests with the one existing
+  Windows directory-link privilege skip; 'compileall' passed.
+- The first independent contract/storage audit found no P0 and seven P1/four
+  P2 plan-closure issues. The candidate was amended to close the state/proof
+  matrix, trusted tool binding, repository Protocol, canonical idempotency
+  identity, digest/event ordering, atomic dispatch quota checks, stale-lease
+  reason, exact result variants, result-version metadata, repeat-result
+  availability, and E1/E4 fence terminology.
+- Subsequent independent contract/SQLite/recovery, MCP/OAuth/protocol/release,
+  and repository/state audits converged on execution-plan SHA-256
+  `50290899b89273ccd23eb0cc2ba8d892277e805261786887e5c7e4331a428e54`.
+  Each final audit reported `P0=0`, `P1=0`, and `P2=0`; the exact
+  seven-document allowlist, strict UTF-8/fence checks, and
+  `git diff --check` also passed.
+- Built baseline, modified, and rollback copies from exact Git archives. Each
+  exact CPython 3.11.15 copy passed the complete `335`-test suite with the one
+  existing Windows directory-link privilege skip and passed `compileall`.
+  The executable rollback restored all `76` baseline tracked paths
+  byte-for-byte, removed the newly added execution-plane plan, and retained the
+  separate modified artifact. Runtime/source/tests, migrations,
+  `pyproject.toml`, and `server.py` remained identical to the accepted base;
+  `git fsck --full` exited zero with only four pre-existing dangling blobs.
+- E0 changes documentation only. No runtime, test, migration, dependency,
+  network tool call, deployment, experiment, model, Agent loop, delegation, or
+  Coding Tools MCP service change was made.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+branch: task/post-v3-execution-plane-plan
+plan_scope: post-v3-execution-plane-e0-through-e5
+implementation_authorized: staged-e1-through-e5-under-exact-review-gates
+plan_review_status: pending-chatgpt-review
+implementation_present: false
+implementation_review_status: not-started
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+permanent_ref_operation_authorized: false
+live_canary_deployment_authorized: false
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only planning candidate
+storage_impact: none; schema remains 6 and migrations 0001-0006 are immutable
+dependency_impact: none in E0
+migration_impact: none in E0
+known_environment_skip: one existing Windows directory-link privilege fixture
+remaining_work: create the exact candidate commit, push only this task branch, and request exact-SHA ChatGPT Web review
+next_action: create and push the scoped documentation commit
+~~~

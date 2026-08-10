@@ -3,7 +3,7 @@
 Last updated: 2026-08-10
 
 State-source rule: all versioned sections before the final **Current V3.3
-implementation accepted; documentation closeout pending** section are
+closeout accepted; post-V3 execution-plane plan pending review** section are
 historical checkpoints. Only that final section is authoritative for the
 repository's present state.
 
@@ -1383,3 +1383,82 @@ known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^
 remaining_work: exact documentation-only closeout review and a separately authorized permanent-ref operation
 next_action: submit the externally reported exact closeout candidate SHA through Coding Tools MCP VPS; do not move refs or begin post-V3 MCP/Tool Broker implementation, V4, deployment, or experiments before exact closeout acceptance and separate gating
 ```
+
+## Current V3.3 closeout accepted; post-V3 execution-plane plan pending review
+
+The preceding V3.3 section is the exact candidate-time snapshot embedded in the
+accepted closeout. ChatGPT Web accepted closeout
+'3a5cb39c2d7cd72272a10ce06079eb3d65146eb6' under
+'closeout-v3.3-3a5cb39c2d7c-1' with no P0, P1, or P2 findings. Trusted Linux
+CPython 3.11.15 passed focused 62/62, exact unique full 335/335 with zero
+skips, and compilation of 50 Python files.
+
+Coding Tools MCP VPS atomically normalized 'main', 'stable', and
+'bootstrap/codex' from '8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1' to the accepted
+closeout under 'permanent-ref-v3.3-normalize-3a5cb39-1'.
+'task/v3-code-context' is retained at the same closeout;
+'task/v3-impact-analysis', 'task/v3-code-graph', and 'experiment/v1' remain at
+their accepted frozen identities. No deployment or experiment occurred.
+
+The user subsequently delegated staged development through the first usable
+release. Desktop Codex created 'task/post-v3-execution-plane-plan' directly
+from exact accepted base '3a5cb39c2d7cd72272a10ce06079eb3d65146eb6'.
+The active documentation-only candidate is
+'docs/exec-plans/active/post-v3-execution-plane.md'.
+
+The candidate freezes E1 transport-free Tool Broker state/schema, E2 fixed
+Coding Tools MCP VPS adaptation and authoritative catalog drift gate, E3
+authenticated inbound read-only Gateway MCP, E4 durable local task-write
+receipts plus one-use human-approved mutation with unknown-outcome fences, and
+E5 isolated canary/compatible rollback/first restricted release. It stores no
+raw tool arguments/results or credentials,
+performs no automatic retry/replay, and does not combine V4 delegation.
+
+This planning task changes documentation only. It adds no runtime source, test,
+migration, dependency, listener, network execution, model, Agent loop,
+delegation, deployment, experiment, or production Coding Tools MCP change.
+
+Three independent final read-only audits converged on the exact execution-plan
+snapshot with SHA-256
+`50290899b89273ccd23eb0cc2ba8d892277e805261786887e5c7e4331a428e54` and
+reported `P0=0`, `P1=0`, and `P2=0`. Contract/SQLite/recovery,
+MCP/OAuth/protocol/release, and repository/state consistency are closed for
+the E0 candidate. The exact seven-document allowlist, strict UTF-8 and
+Markdown-fence checks, and `git diff --check` also pass.
+
+The final documentation transaction uses three independent archive copies.
+Exact CPython 3.11.15 baseline, modified, and rollback copies each pass the
+complete `335`-test suite with the one existing Windows directory-link
+privilege skip and pass `compileall`. The executable rollback restores all
+`76` baseline tracked paths byte-for-byte, removes the newly added plan file,
+and leaves the separate modified artifact unchanged. Runtime/source/tests,
+migrations, `pyproject.toml`, and `server.py` remain identical to the accepted
+base; `git fsck --full` exits zero with only four pre-existing dangling blobs.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+branch: task/post-v3-execution-plane-plan
+plan_scope: post-v3-execution-plane-e0-through-e5
+implementation_authorized: staged-e1-through-e5-under-exact-review-gates
+plan_review_status: pending-chatgpt-review
+implementation_present: false
+implementation_review_status: not-started
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+permanent_ref_operation_authorized: false
+live_canary_deployment_authorized: false
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only planning candidate
+storage_impact: none; schema remains 6 and migrations 0001-0006 are immutable
+security_impact: freezes digest-only audit, at-most-once dispatch fencing, outcome_unknown recovery, credential separation, fixed endpoint, catalog drift, one-use mutation approval, and no replay
+dependency_impact: none in E0; E2 proposes exact mcp==2.0.0 plus full hash lock subject to plan acceptance
+migration_impact: none in E0; E1 proposes additive schema 7 and E4 additive schema 8
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+known_open_gate: exact candidate commit, task-branch push, and ChatGPT Web review
+next_slice_after_acceptance: e1-transport-free-tool-broker
+next_action: create the exact documentation commit, push only this task branch, and request exact-SHA ChatGPT Web plan review
+~~~

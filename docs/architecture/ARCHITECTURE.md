@@ -39,11 +39,12 @@ exact-reference recovery implementation is
 `7047fd5d583da528d393f0f8398d67b874454303` has corrected closeout
 `bfe277e28c94d1c94854c3be65811d0f8b0dd045`. Accepted V3.2 implementation
 `06e7329764dbdcb7616bda311bc411bb8c03d7a7` has accepted closeout
-`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`, and `main`, `stable`, and
-`bootstrap/codex` are synchronized at that SHA. ChatGPT Web separately accepted
+`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web separately accepted
 V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` on
-`task/v3-code-context`; its documentation-only
-closeout remains pending, so permanent refs remain at `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. These slices
+`task/v3-code-context` and documentation-only closeout
+`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. The permanent refs
+`main`, `stable`, and `bootstrap/codex` are synchronized at that exact
+closeout. These slices
 add no MCP transport, Tool Broker, model, delegation, or deployment behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
@@ -109,13 +110,12 @@ synchronization was `b07a1e023c6f39167fb691a8adafbc73d4cbf48d`. ChatGPT Web
 accepted the corrected V3.1 documentation closeout at
 `bfe277e28c94d1c94854c3be65811d0f8b0dd045`. It then accepted exact V3.2
 implementation `06e7329764dbdcb7616bda311bc411bb8c03d7a7` and documentation
-closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`; all three
-permanent refs are synchronized at
-`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web later accepted exact
-V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` on its retained
-task branch. V3.3 closeout remains
-pending; it is not merged, deployed, or experiment-eligible. The accepted
-runtime remains undeployed without an experiment reference.
+closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web later accepted exact
+V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` and documentation
+closeout `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`; all three permanent refs are
+synchronized at the latter SHA. V3.3 is merged but remains undeployed and
+ineligible for an experiment reference. The accepted runtime remains
+undeployed without a post-V1 experiment reference.
 
 The V2 slices themselves do not add an MCP transport, Coding Tools MCP client,
 Tool Broker, code index, symbol graph, embeddings, vector search, automatic
@@ -327,11 +327,15 @@ used.
 
 ### `tools/`
 
-No Coding Tools MCP client or Tool Broker exists in accepted V1.0. In a future
-implementation, `coding_tools_client.py` may act as the transport adapter and
-`broker.py` may normalize calls, attach task/trace identifiers, record events,
-apply Harness quotas, and return compatible results. Neither may execute a
-shell directly or reimplement Coding Tools MCP tools.
+No Coding Tools MCP client or Tool Broker exists in the accepted schema-6
+runtime. The active post-V3 documentation candidate freezes a transport-free E1
+Tool Broker in `broker.py`, followed by an E2 fixed-endpoint adapter in
+`coding_tools_client.py`. The Broker owns task binding, finite invocation
+state, at-most-once dispatch fencing, quotas, digest-only audit, and
+`outcome_unknown` recovery. The adapter owns exact MCP wire behavior for
+`https://mcp.oceanode.space/mcp`. Neither executes a shell directly,
+reimplements Coding Tools MCP tools, persists raw arguments/results, retries a
+tool call automatically, or selects a follow-up operation.
 
 ### `delegation/`
 
@@ -396,11 +400,14 @@ or repair daemon.
 
 ### `server.py`
 
-Accepted V1.0 exposes only the thin offline health entrypoint. A future MCP
-transport requires a separately reviewed execution plan and must keep
-`server.py` thin: load configuration, initialize storage, construct services,
-register tools, start transport, and shut down cleanly without SQL or business
-rules.
+The accepted runtime exposes only the thin offline health entrypoint. The
+post-V3 E3 candidate may add an inbound Gateway MCP composition root only for
+the exact profile proven by its real ChatGPT Web compatibility gate, but must
+keep `server.py` thin: load bounded configuration, initialize storage,
+construct services, register an exact wrapper allowlist, start transport, and
+shut down cleanly without SQL or business rules. Authentication, Host/Origin,
+task scope, and wrapper policy remain explicit services rather than ad hoc
+transport code.
 
 ## Version path
 
@@ -435,7 +442,7 @@ and has no experiment reference. The accepted V2.3 implementation adds no MCP
 transport, a Coding Tools MCP client, Tool Broker, delegation, model call, or
 production deployment.
 
-### V3.0, V3.1, and V3.2 closeouts accepted; V3.3 implementation accepted with closeout pending
+### V3.0, V3.1, V3.2, and V3.3 closeouts accepted
 
 The V3 code-intelligence plan is accepted at
 `81f50823c29e98c388e52d007897f5f09dc17b55`, with the V3.0 capture-provenance amendment accepted at
@@ -460,12 +467,33 @@ passed. The Web environment explicitly could not reproduce the local handoff's
 single `335`-test full-suite shape. The slice adds only deterministic read-only
 mechanical code-context construction and keeps schema version `6`.
 
-The V3.3 documentation-only closeout remains pending, and permanent refs remain
-at `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. The runtime remains undeployed
-and no experiment ref was created.
-Post-V3 MCP transport and Tool Broker work, V4 delegation, models, deployment,
-and experiments are not part of this closeout and remain separately planned and
-reviewed.
+ChatGPT Web accepted the V3.3 documentation-only closeout
+`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6` under
+`closeout-v3.3-3a5cb39c2d7c-1`. The permanent refs were atomically normalized
+to that exact SHA under `permanent-ref-v3.3-normalize-3a5cb39-1`. The runtime
+remains undeployed and no experiment ref was created.
+
+### Post-V3 execution plane (documentation candidate)
+
+The active plan is
+`docs/exec-plans/active/post-v3-execution-plane.md`. It preserves the same
+model-free narrow waist while staging:
+
+- E1: transport-free Tool Broker contracts, schema-7 invocation/transition/
+  outcome audit, fake adapter, crash fencing, and no network dependency;
+- E2: exact fixed Coding Tools MCP VPS adapter, explicit legacy/modern profiles,
+  independent outbound credential, and authoritative catalog/policy locks;
+- E3: authenticated inbound read-only Gateway MCP with explicit wrappers and no
+  arbitrary tool proxy;
+- E4: durable idempotent task lifecycle receipts plus one-use human-approved
+  mutation/session control with schema-8 authorization/fence records and no
+  replay; and
+- E5: isolated canary, kill switch, observability, compatible binary rollback,
+  and a restricted first release.
+
+The plan stores no raw arguments/results or credentials, makes no exactly-once
+claim, and treats every ambiguous post-dispatch result as
+`outcome_unknown`. V4 remains separate.
 
 ### V4 (planned)
 

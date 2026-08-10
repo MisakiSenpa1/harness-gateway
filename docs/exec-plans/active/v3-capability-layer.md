@@ -1,7 +1,7 @@
 # Codex Plan: V3 Code Intelligence and Bounded Context
 
-Status: V3.0, V3.1, and V3.2 closeouts accepted; V3.3 implementation
-accepted and documentation-only closeout pending
+Status: V3.0, V3.1, V3.2, and V3.3 implementation/closeout accepted;
+permanent refs synchronized
 
 Change origin: `codex-bootstrap`
 
@@ -26,7 +26,9 @@ Plan review status: `accepted`
 
 Accepted plan candidate: `81f50823c29e98c388e52d007897f5f09dc17b55`
 
-V3.3 closeout review status: `pending-chatgpt-review`
+V3.3 closeout review status: `accepted`
+
+Accepted V3.3 closeout SHA: `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`
 
 Accepted V3.0 closeout SHA: `87592cad2c68288ff546972d4850a31542a9c583`
 
@@ -56,10 +58,10 @@ V3.0 closeout predecessor chain: `1ca0118c9f7817dd51aee331525bf55fb712fbd6` →
 `f595b3c6d017f659b816638cbf87b25ba4cde3b2` → accepted closeout
 `87592cad2c68288ff546972d4850a31542a9c583`
 
-Merge status: `unmerged`
+Merge status: `merged`
 
-Permanent-ref state: `main`, `stable`, and `bootstrap/codex` remain at
-`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`
+Permanent-ref state: `main`, `stable`, and `bootstrap/codex` are at
+`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`
 
 Implementation scope: `v3.3-only`
 
@@ -73,10 +75,9 @@ The accepted V2 capability layer ends at exact-reference cross-session recovery.
 The original architecture roadmap names V3 as the next phase: code index,
 symbols and relationships, impact analysis, and bounded context compression.
 This document freezes that phase as four independently reviewable slices. The
-accepted V3.2 closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1` is present on
-the permanent refs, and the
-separately activated V3.3 implementation is accepted on its dedicated task
-branch and recorded in the closeout state below. This closeout does not
+accepted V3.3 closeout `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6` is present on
+the permanent refs and recorded in the final closeout state below. This
+closeout does not
 authorize or implement post-V3 MCP/Tool Broker work, V4, deployment, or
 experiments. Permanent-ref movement remains a separate atomic operation after
 exact closeout acceptance.
@@ -108,11 +109,10 @@ coding execution backend; delegation remains disabled until V4.
 - ChatGPT Web accepted the corrected V3.1 documentation closeout
   `bfe277e28c94d1c94854c3be65811d0f8b0dd045`, exact V3.2 implementation
   `06e7329764dbdcb7616bda311bc411bb8c03d7a7`, and V3.2 documentation
-  closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. The permanent refs
-  are synchronized at `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. It later
-  accepted exact V3.3 implementation
-  `fd9489e6c689bea04e3c143680ff01f53a583d94`; V3.3 documentation-only
-  closeout remains pending.
+  closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. It later accepted exact V3.3
+  implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` and documentation-only
+  closeout `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. The permanent refs are
+  synchronized at the V3.3 closeout SHA.
 
 ## Frozen boundaries
 
@@ -1453,3 +1453,37 @@ known_performance_path: accepted V3.1 immutable child-count triggers remain O(n^
 remaining_work: exact documentation-only closeout review and a separately authorized permanent-ref operation
 next_action: submit the externally reported exact closeout candidate SHA through Coding Tools MCP VPS; do not move refs or begin post-V3 MCP/Tool Broker implementation, V4, deployment, or experiments before exact closeout acceptance and separate gating
 ```
+
+## V3.3 closeout accepted and permanent refs synchronized
+
+The preceding closeout block is the exact candidate-time snapshot embedded in
+the accepted documentation commit. ChatGPT Web later accepted exact closeout
+'3a5cb39c2d7cd72272a10ce06079eb3d65146eb6' under request
+'closeout-v3.3-3a5cb39c2d7c-1' with no P0, P1, or P2 findings. Trusted Linux
+CPython 3.11.15 passed focused 62/62, exact unique full 335/335 with zero
+skips, and compilation of 50 Python files.
+
+Coding Tools MCP VPS then atomically fast-forwarded 'main', 'stable', and
+'bootstrap/codex' from '8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1' to
+'3a5cb39c2d7cd72272a10ce06079eb3d65146eb6' under
+'permanent-ref-v3.3-normalize-3a5cb39-1'. The retained
+'task/v3-code-context' ref is at the same closeout, while
+'task/v3-impact-analysis', 'task/v3-code-graph', and 'experiment/v1' remain at
+their accepted frozen identities.
+
+V3 is complete. The next active documentation candidate is
+'docs/exec-plans/active/post-v3-execution-plane.md'. It does not alter the V3
+runtime or schema-6 migrations.
+
+~~~text
+closeout_review_status: accepted
+accepted_closeout_commit: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+closeout_review_request: closeout-v3.3-3a5cb39c2d7c-1
+closeout_review_findings: P0=0; P1=0; P2=0
+merge_status: merged
+permanent_ref_state_sha: 3a5cb39c2d7cd72272a10ce06079eb3d65146eb6
+permanent_ref_request: permanent-ref-v3.3-normalize-3a5cb39-1
+experiment_eligible: false
+deployed: false
+next_action: obtain exact-SHA review of the documentation-only post-V3 execution-plane plan
+~~~

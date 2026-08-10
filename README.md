@@ -37,8 +37,8 @@ tests and the authoritative Tokyo VPS verification passed.
 `experiment/v1` is frozen there. `main`, `stable`, and `bootstrap/codex` now
 carry the accepted V1 runtime, accepted V2.0 Context Foundation, accepted V2.1
 Memory Service, accepted V2.2 Skill Registry, V2.3 closeout history through
-`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`, and the accepted V3.2
-documentation closeout through `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. The original V2.3
+`9e55d3ba9503e4e2531c0e3514191632dcb5fc62`, and the accepted V3.3
+documentation closeout through `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. The original V2.3
 documentation closeout is `aa78b7104adc117a4e2852aab3509093daa0c07f`; the
 accepted V2.3 implementation is `b4166d30e9190f98c9210266c007f0f0e37e045b`.
 The V1
@@ -189,8 +189,9 @@ resume, a second Agent loop, or delegation. The documentation-only closeout
 was accepted at `aa78b7104adc117a4e2852aab3509093daa0c07f`; the V2.3
 historical post-closeout synchronization was
 `9e55d3ba9503e4e2531c0e3514191632dcb5fc62`. The current permanent refs are at
-the accepted V3.2 documentation closeout
-`8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. No experiment ref was created.
+the accepted V3.3 documentation closeout
+`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. No post-V1 experiment ref was
+created.
 
 Accepted state is `implementation_review_status: accepted`,
 `accepted_implementation_commit: b4166d30e9190f98c9210266c007f0f0e37e045b`,
@@ -253,10 +254,33 @@ environment explicitly could not reproduce the local handoff's single
 complete `335` with the one existing Windows directory-link privilege skip,
 and `compileall`.
 
-The V3.3 documentation-only closeout remains pending, so permanent refs remain
-at `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. Schema remains `6`; no V3.3
-migration, dependency, deployment, or experiment exists. Post-V3 MCP transport and Tool Broker work, V4 delegation,
-models, deployment, and experiments remain separately planned and reviewed.
+ChatGPT Web accepted the V3.3 documentation-only closeout
+`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6` under
+`closeout-v3.3-3a5cb39c2d7c-1`; `main`, `stable`,
+`bootstrap/codex`, and `task/v3-code-context` were atomically normalized to
+that SHA under `permanent-ref-v3.3-normalize-3a5cb39-1`. Schema remains `6`;
+no V3.3 migration, dependency, deployment, or experiment exists.
+
+## Post-V3 execution-plane planning
+
+The active documentation-only candidate is
+`docs/exec-plans/active/post-v3-execution-plane.md` on
+`task/post-v3-execution-plane-plan`, based directly on the accepted V3.3
+closeout. It freezes this staged sequence:
+
+1. E1 transport-free Tool Broker and schema-7 invocation audit;
+2. E2 fixed Coding Tools MCP VPS outbound adapter and raw catalog drift gate;
+3. E3 inbound Gateway MCP read-only vertical MVP;
+4. E4 durable idempotent task lifecycle writes plus separately authenticated,
+   one-use approved mutating coding alpha; and
+5. E5 isolated canary, compatible rollback, and first restricted release.
+
+The required coding backend is exactly
+`https://mcp.oceanode.space/mcp`. The plan stores no raw tool
+arguments/results or credentials, performs no automatic retry/replay, and maps
+every ambiguous post-dispatch result to `outcome_unknown`. V4 delegation,
+models, autonomous continuation, alternate backends, and Coding Tools MCP
+service modification remain outside this sequence.
 
 ## Planned module boundary
 
