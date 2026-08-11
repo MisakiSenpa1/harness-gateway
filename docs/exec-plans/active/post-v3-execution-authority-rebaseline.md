@@ -1,6 +1,6 @@
 # Codex Plan: E0-R Execution Authority Rebaseline
 
-Status: documentation-only authority rebaseline candidate pending ChatGPT review
+Status: accepted E0-R authority rebaseline; documentation-only closeout candidate pending ChatGPT review
 
 Change origin: `codex-bootstrap`
 
@@ -12,7 +12,19 @@ Plan scope: `e0r-single-policy-authority-documentation-only`
 
 User authorization: `e0r-documentation-only`
 
-Plan review status: `pending-chatgpt-review`
+Plan review status: `accepted`
+
+Accepted plan candidate: `0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f`
+
+Accepted plan SHA-256: `68cfeb7c7fef27c60a75df58d318503f976be0ff8b7a37496656a26f767aef6e`
+
+Accepted plan Git blob: `b3478a9f4ee160ab09b66ec9fd99758d10a87147`
+
+Plan review request: `plan-review-e0r-0d1aa2b62394-1`
+
+Plan review findings: `P0=0; P1=0; P2=0`
+
+Closeout review status: `pending-chatgpt-review`
 
 Implementation present: `false`
 
@@ -1283,36 +1295,56 @@ It must prove:
 - tested rollback on a separate copy while retaining a modified copy; and
 - one documentation-only commit pushed only to this task branch.
 
-ChatGPT Web reviews the external exact commit SHA. Acceptance does not itself
-authorize permanent-ref movement, E1 implementation, deployment, experiment,
-V4, or Coding Tools changes. A documentation closeout and matching permanent-
-ref operation remain separate gates.
+ChatGPT Web accepted exact plan candidate
+`0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f` under
+`plan-review-e0r-0d1aa2b62394-1` with P0/P1/P2 all zero. The accepted response
+confirmed the single-policy-authority model, the KEEP/ADAPT/REMOVE/ADD E1
+salvage sequence, and that the unpublished schema-7 draft may be replaced
+directly. This linear documentation-only child records that acceptance; its
+own future commit identity is intentionally omitted until commit creation.
 
-## Candidate handoff
+Acceptance does not authorize permanent-ref movement, E1 implementation,
+deployment, experiment, V4, or Coding Tools changes. The documentation
+closeout review and matching permanent-ref operation remain separate gates.
+
+## Documentation closeout handoff
 
 ```text
 change_origin: codex-bootstrap
-change_scope: documentation-only-authority-rebaseline
-required_base: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+closeout_scope: documentation-only
+required_planning_base: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+closeout_required_parent: 0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f
 branch: task/post-v3-authority-rebaseline
 authorization_scope: e0r-documentation-only
-plan_review_status: pending-chatgpt-review
+plan_scope: e0r-single-policy-authority-documentation-only
+plan_review_status: accepted
+accepted_plan_candidate: 0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f
+accepted_plan_sha256: 68cfeb7c7fef27c60a75df58d318503f976be0ff8b7a37496656a26f767aef6e
+accepted_plan_git_blob: b3478a9f4ee160ab09b66ec9fd99758d10a87147
+plan_review_request: plan-review-e0r-0d1aa2b62394-1
+plan_review_findings: P0=0; P1=0; P2=0
+plan_review_permanent_ref_move_authorized: false
+plan_review_e1_implementation_authorized: false
+plan_review_deployment_authorized: false
+plan_review_experiment_authorized: false
+plan_review_v4_authorized: false
 implementation_present: false
 implementation_review_status: not-started
+closeout_review_status: pending-chatgpt-review
 review_status: pending-chatgpt-review
 merge_status: unmerged
 permanent_ref_state_sha: 5c347341fdbfd70d731de1e1c2598368f38a16d3
 permanent_ref_operation_authorized: false
-e1_status: paused-pending-e0r-review
+e1_status: paused-pending-e0r-closeout-and-normalization
 salvage_source: task/post-v3-tool-broker-read-only-local-wip
 experiment_eligible: false
 deployed: false
-runtime_impact: none; documentation-only authority rebaseline candidate
+runtime_impact: none; documentation-only closeout candidate
 storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
 security_impact: documentation-only; freezes immutable grant/head evidence, strict active-version domain, atomic conflict/denial facts, result-based containment, disclosure-safe receipt/block paths, and enforcement-only Coding Tools
 dependency_impact: none
 migration_impact: none
 production_impact: none
-remaining_work: exact-SHA plan review, accepted documentation closeout, separately authorized permanent-ref normalization, and separate replacement-E1 authorization
-next_action: submit the exact E0-R candidate SHA; do not modify the old E1 WIP or resume E1 before all named gates
+remaining_work: exact-SHA documentation closeout review, separately authorized permanent-ref normalization, and separate replacement-E1 authorization
+next_action: submit the exact E0-R closeout SHA; do not move refs or modify/resume the old E1 WIP before all named gates
 ```

@@ -1,8 +1,12 @@
 # ADR-0003: Single Policy Authority and Task Capability Leases
 
-Status: proposed
+Status: accepted
 
 Date: 2026-08-11
+
+Accepted plan candidate: `0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f`
+
+Plan review request: `plan-review-e0r-0d1aa2b62394-1`
 
 ## Context
 

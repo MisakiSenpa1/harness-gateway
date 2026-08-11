@@ -1,9 +1,9 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-11
+Last updated: 2026-08-12
 
 State-source rule: all versioned sections before the final **Current post-V3
-E0-R authority rebaseline candidate pending ChatGPT review** section are
+E0-R plan accepted; documentation closeout pending ChatGPT review** section are
 historical checkpoints. Only that final section is authoritative for the
 repository's present state.
 
@@ -1523,7 +1523,7 @@ next_slice_after_closeout: e1-transport-free-tool-broker
 next_action: submit the externally reported exact closeout SHA for ChatGPT Web review; do not move refs or begin E1 before closeout acceptance and permanent-ref normalization
 ~~~
 
-## Current post-V3 E0-R authority rebaseline candidate pending ChatGPT review
+## Current post-V3 E0-R plan accepted; documentation closeout pending ChatGPT review
 
 The preceding post-V3 E0 section is the exact candidate-time snapshot embedded
 in documentation closeout
@@ -1551,7 +1551,7 @@ explicitly authorized only the documentation-only E0-R authority rebaseline.
 Desktop created `task/post-v3-authority-rebaseline` in a separate clean worktree
 directly from the fresh remote `bootstrap/codex` full SHA above.
 
-E0-R adds proposed `ADR-0003` and
+The accepted E0-R plan adds `ADR-0003` and
 `docs/exec-plans/active/post-v3-execution-authority-rebaseline.md`. The candidate
 freezes the user as authority source, Harness as the sole positive runtime
 Policy Authority, and each `TaskCapabilityLease` as one immutable grant/version
@@ -1635,30 +1635,56 @@ removes both candidate-added documents, and leaves the separate modified
 artifact changed. The ignored final artifacts retain exact commands, literal
 results, exit statuses, hashes, complete candidate diff, and rollback evidence.
 
+ChatGPT Web accepted exact plan candidate
+`0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f` under request
+`plan-review-e0r-0d1aa2b62394-1` with `P0=0, P1=0, P2=0`. It independently
+verified the exact parent, tree, task ref, six-file allowlist, diff check, and
+zero runtime/test/migration/dependency/server diff. The accepted response also
+confirmed the KEEP/ADAPT/REMOVE/ADD E1 salvage sequence and that the dirty E1
+worktree remains read-only.
+
+The plan acceptance does not authorize permanent-ref movement, E1 recovery,
+E2+, deployment, experiment, V4, or Coding Tools MCP changes. This final
+section now records the documentation-only closeout candidate; its own future
+commit identity is intentionally absent until commit creation.
+
 ~~~text
 change_origin: codex-bootstrap
-change_scope: documentation-only-authority-rebaseline
-required_base: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+closeout_scope: documentation-only
+required_planning_base: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+closeout_required_parent: 0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f
 branch: task/post-v3-authority-rebaseline
 authorization_scope: e0r-documentation-only
-plan_review_status: pending-chatgpt-review
+plan_scope: e0r-single-policy-authority-documentation-only
+plan_review_status: accepted
+accepted_plan_candidate: 0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f
+accepted_plan_sha256: 68cfeb7c7fef27c60a75df58d318503f976be0ff8b7a37496656a26f767aef6e
+accepted_plan_git_blob: b3478a9f4ee160ab09b66ec9fd99758d10a87147
+plan_review_request: plan-review-e0r-0d1aa2b62394-1
+plan_review_findings: P0=0; P1=0; P2=0
+plan_review_permanent_ref_move_authorized: false
+plan_review_e1_implementation_authorized: false
+plan_review_deployment_authorized: false
+plan_review_experiment_authorized: false
+plan_review_v4_authorized: false
 implementation_present: false
 implementation_review_status: not-started
+closeout_review_status: pending-chatgpt-review
 review_status: pending-chatgpt-review
 merge_status: unmerged
 permanent_ref_state_sha: 5c347341fdbfd70d731de1e1c2598368f38a16d3
 permanent_ref_operation_authorized: false
-e1_status: paused-pending-e0r-review
+e1_status: paused-pending-e0r-closeout-and-normalization
 salvage_source: task/post-v3-tool-broker-read-only-local-wip
 experiment_eligible: false
 deployed: false
-runtime_impact: none; documentation-only authority rebaseline candidate
+runtime_impact: none; documentation-only closeout candidate
 storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
-security_impact: proposes one positive Harness authority, immutable grant/head evidence, monotonic authority time, atomic conflict/denial facts, result-based containment, no automatic escalation, and enforcement-only Coding Tools
+security_impact: freezes one positive Harness authority, immutable grant/head evidence, monotonic authority time, atomic conflict/denial facts, result-based containment, no automatic escalation, and enforcement-only Coding Tools
 dependency_impact: none
 migration_impact: none
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
-remaining_work: one documentation-only commit, push only this task branch, and exact-SHA ChatGPT Web plan review
-next_action: commit and push only the E0-R branch, then submit its exact SHA; do not modify the old E1 WIP or resume E1 before accepted E0-R closeout, separate permanent-ref normalization, and separate replacement-E1 authorization
+remaining_work: exact-SHA documentation closeout review, separately authorized permanent-ref normalization, and separate replacement-E1 authorization
+next_action: verify, commit, and push this closeout candidate, then submit its exact SHA; do not move refs or resume E1
 ~~~

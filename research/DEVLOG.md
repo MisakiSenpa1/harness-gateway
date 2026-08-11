@@ -2465,3 +2465,69 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 remaining_work: one documentation-only commit, push only this task branch, and exact-SHA ChatGPT Web review
 next_action: commit and push only this E0-R branch, then submit its exact SHA; do not modify the old E1 WIP or resume E1 before accepted E0-R closeout, separate permanent-ref normalization, and separate replacement-E1 authorization
 ~~~
+
+## 2026-08-12 E0-R plan accepted; documentation closeout candidate
+
+- ChatGPT Web independently reviewed the exact pushed commit
+  `0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f` under request
+  `plan-review-e0r-0d1aa2b62394-1`. It verified the exact parent
+  `5c347341fdbfd70d731de1e1c2598368f38a16d3`, tree
+  `58b187143a45ccd32c64e42c714cc5050aee9665`, task ref, six-file allowlist,
+  `git diff --check`, and zero runtime/test/migration/dependency/server diff.
+  It accepted the authority model and returned `P0=0`, `P1=0`, and `P2=0`.
+- The accepted response confirms the user as authority source, Harness as sole
+  positive runtime Policy Authority, Coding Tools MCP as enforcement-only,
+  immutable TaskCapabilityLease versions with append-only lifecycle/head CAS,
+  separated request/tool-binding/authorization/admission identities,
+  resumable `capability_required` blocks, post-dispatch historical immutability,
+  and result-based containment. It accepts the KEEP/ADAPT/REMOVE/ADD salvage
+  sequence, keeps the dirty E1 worktree read-only, and requires a clean
+  replacement E1 branch after closeout and separately authorized normalization.
+- The Web acceptance does not authorize permanent-ref movement, E1 recovery,
+  E2+, deployment, experiment, V4, or Coding Tools MCP changes. The next gate is
+  this documentation-only closeout and its exact-SHA closeout review.
+- The closeout candidate records the accepted plan in the active plan and
+  synchronizes the factual AGENTS, architecture, DEVLOG, and PROJECT_STATE
+  status wording. It deliberately contains no runtime, test, migration,
+  dependency, server, network, MCP, production, model, Agent-loop,
+  delegation, deployment, experiment, or permanent-ref change. Its own future
+  commit SHA is intentionally omitted until commit creation.
+
+~~~text
+change_origin: codex-bootstrap
+closeout_scope: documentation-only
+required_planning_base: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+closeout_required_parent: 0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f
+branch: task/post-v3-authority-rebaseline
+plan_scope: e0r-single-policy-authority-documentation-only
+authorization_scope: e0r-documentation-only
+plan_review_status: accepted
+accepted_plan_candidate: 0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f
+accepted_plan_sha256: 68cfeb7c7fef27c60a75df58d318503f976be0ff8b7a37496656a26f767aef6e
+accepted_plan_git_blob: b3478a9f4ee160ab09b66ec9fd99758d10a87147
+plan_review_request: plan-review-e0r-0d1aa2b62394-1
+plan_review_findings: P0=0; P1=0; P2=0
+plan_review_permanent_ref_move_authorized: false
+plan_review_e1_implementation_authorized: false
+plan_review_deployment_authorized: false
+plan_review_experiment_authorized: false
+plan_review_v4_authorized: false
+implementation_present: false
+implementation_review_status: not-started
+closeout_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+permanent_ref_operation_authorized: false
+e1_status: paused-pending-e0r-closeout-and-normalization
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only closeout candidate
+storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+security_impact: freezes one positive Harness authority, immutable grant/head evidence, monotonic authority time, atomic conflict/denial facts, result-based containment, no automatic escalation, and enforcement-only Coding Tools
+dependency_impact: none
+migration_impact: none
+production_impact: none
+remaining_work: exact-SHA documentation closeout review, separately authorized permanent-ref normalization, and separate replacement-E1 authorization
+next_action: verify, commit, and push this closeout candidate, then submit its exact SHA; do not move refs or resume E1
+~~~

@@ -561,7 +561,7 @@ ChatGPT Web accepted the V3.3 documentation-only closeout
 to that exact SHA under `permanent-ref-v3.3-normalize-3a5cb39-1`. The runtime
 remains undeployed and no experiment ref was created.
 
-### Post-V3 E0 accepted; E0-R authority rebaseline pending review
+### Post-V3 E0 accepted; E0-R plan accepted; documentation closeout pending review
 
 The accepted post-V3 execution reliability plan is
 `docs/exec-plans/active/post-v3-execution-plane.md`, with documentation closeout
@@ -571,7 +571,7 @@ session, canary, and rollback sequence. It stores no raw arguments/results or
 credentials, makes no exactly-once claim, and treats every ambiguous
 post-dispatch result as `outcome_unknown`.
 
-The active E0-R candidate is
+The accepted E0-R plan candidate is
 `docs/exec-plans/active/post-v3-execution-authority-rebaseline.md`. It proposes
 to supersede only the prior authority meanings before schema 7 is frozen:
 
@@ -607,11 +607,15 @@ to supersede only the prior authority meanings before schema 7 is frozen:
   and canonical create-request digest under the same Harness authority and
   grants no descendant or tool authority.
 
-E0-R is documentation-only and pending review. It adds no runtime, migration,
-dependency, deployment, or experiment and moves no permanent reference.
+ChatGPT Web accepted the exact E0-R plan candidate
+`0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f` under
+`plan-review-e0r-0d1aa2b62394-1` with P0/P1/P2 all zero. E0-R remains
+documentation-only; its closeout review is pending. It adds no runtime,
+migration, dependency, deployment, or experiment and moves no permanent
+reference.
 
 The current uncommitted E1 worktree is paused and remains a read-only salvage
-source. A clean replacement E1 branch requires E0-R acceptance, closeout,
+source. A clean replacement E1 branch requires E0-R closeout acceptance,
 separately authorized permanent-ref normalization, and separate implementation
 authorization. E2-E5 and V4 remain inactive.
 

@@ -237,7 +237,10 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - The user subsequently authorized only the documentation-only E0-R authority
   rebaseline. Its candidate plan is
   `docs/exec-plans/active/post-v3-execution-authority-rebaseline.md` on
-  `task/post-v3-authority-rebaseline`; review is pending.
+  `task/post-v3-authority-rebaseline`; ChatGPT Web accepted the exact plan
+  candidate `0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f` under
+  `plan-review-e0r-0d1aa2b62394-1` with P0/P1/P2 all zero. Its
+  documentation-only closeout review is pending.
 - E0-R changes documentation only. It adds no runtime, migration, dependency,
   deployment, or experiment and moves no permanent reference.
 - E1 is paused. The uncommitted local `task/post-v3-tool-broker` worktree is a
