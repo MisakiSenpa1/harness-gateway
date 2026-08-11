@@ -11,6 +11,8 @@ Harness Gateway MCP Server
         |
         +-- Core contracts
         +-- Task lifecycle
+        +-- Single Policy Authority
+        +-- Task capability leases
         +-- Append-only events
         +-- Context service
         +-- Memory and skills
@@ -42,16 +44,20 @@ exact-reference recovery implementation is
 `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web separately accepted
 V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` on
 `task/v3-code-context` and documentation-only closeout
-`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. The permanent refs
-`main`, `stable`, and `bootstrap/codex` are synchronized at that exact
-closeout. These slices
-add no MCP transport, Tool Broker, model, delegation, or deployment behavior.
+`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. The later accepted post-V3 E0
+execution-plane closeout is
+`5c347341fdbfd70d731de1e1c2598368f38a16d3`; `main`, `stable`,
+`bootstrap/codex`, and the retained E0 planning ref are remotely synchronized
+there. These accepted slices add no MCP transport, Tool Broker, model,
+delegation, or deployment behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
-planning, tool selection, and final decisions. Harness Gateway will own
-deterministic state, routing, recovery, context assembly, quotas, and
-auditability. Coding Tools MCP will remain responsible for workspace-safe
-coding execution.
+planning, tool selection, intent, and final Agent decisions. Harness Gateway
+will own deterministic state, routing, recovery, context assembly, quotas,
+auditability, and the sole positive runtime authorization decision. Coding
+Tools MCP will remain responsible for workspace-safe enforcement and coding
+execution; it may narrow or reject a Harness-authorized operation but cannot
+grant or expand task authority.
 
 ## Accepted V1.0 runtime boundary
 
@@ -112,9 +118,11 @@ accepted the corrected V3.1 documentation closeout at
 implementation `06e7329764dbdcb7616bda311bc411bb8c03d7a7` and documentation
 closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web later accepted exact
 V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` and documentation
-closeout `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`; all three permanent refs are
-synchronized at the latter SHA. V3.3 is merged but remains undeployed and
-ineligible for an experiment reference. The accepted runtime remains
+closeout `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`; all three permanent refs were
+synchronized at that V3.3 checkpoint and later advanced documentation-only to
+the accepted E0 closeout `5c347341fdbfd70d731de1e1c2598368f38a16d3`.
+V3.3 is merged but remains undeployed and ineligible for an experiment
+reference. The accepted runtime remains
 undeployed without a post-V1 experiment reference.
 
 The V2 slices themselves do not add an MCP transport, Coding Tools MCP client,
@@ -186,6 +194,10 @@ V2 `ContextPacket` schema, contains no raw source, and is not persisted.
 
 Future target contracts may still include:
 
+- `TaskCapabilityLease`
+- `TaskAuthorizationDecision`
+- `DispatchClaim`
+- `ProjectTaskCreateGrant` (future E4 only)
 - `ToolInvocation`
 - `ToolResult`
 - `ArtifactReference`
@@ -194,6 +206,67 @@ Future target contracts may still include:
 Future storage additions, MCP transport, context strategies, and worker
 adapters will depend on the narrow-waist contracts. The contracts must not
 depend on those implementations.
+
+Each `TaskCapabilityLease` is one immutable grant/version in a stable lease
+family, with a unique version identity and monotonic version. Authority is a
+sorted, unique, bounded tuple of
+`(capability, resource_kind, resource_identity_digest)` grants using only
+backend-enforceable coarse identities such as the exact task, execution target,
+and whole workspace root. Lifecycle and effectiveness come from append-only
+authority transitions plus one expected-head-CAS current projection; mutable
+state and head values are not part of the immutable lease digest. The only
+persisted head kinds are active, revoked, and `expired_observed`; a never-issued
+family has zero head rows and `empty` is only the nonpersisted expected-absence
+CAS sentinel. Initial issue, active
+replacement, terminal/time-expired reissue, revocation, and expiry observation
+have a finite legal-successor matrix and all change the head through exact CAS;
+an old revoked/expired version can never be reactivated. Principal-HMAC rotation
+is an authority-neutral observation and does not advance the head.
+
+Every authority decision uses monotonic
+`effective_authority_now = max(source_now, persisted_high_water_mark)` after
+bounded source validation, and persists the resulting mark atomically. A clock
+rollback within skew therefore cannot revive expiry; a rollback beyond skew
+fails closed. Every new version gets exactly that `issued_at` and `not_before`,
+a nonempty complete tuple, and an expiry strictly after that time within the
+maximum lifetime. Invalid proposals are rejected before a total disjoint
+classifier maps the valid remaining tuple/expiry envelope to grant, restrict,
+renew, or replace. `revoke` is a separately typed no-new-version action.
+Completed grant receipts are immutable and distinguish selected historical
+tuples from currently effective tuples. Later duplicate, conflict, or replay
+observations are separately digested append-only facts; conflict/replay
+observations and their linked denial/delta/first-saturation facts commit as one
+post-rollback pair or neither persists.
+
+`TaskAuthorizationDecision` answers only exact lease binding, current-head and
+revocation evidence, trusted half-open time validity, and required-grant subset.
+Operational lifecycle, kill switch, integration readiness, quota, deadline,
+and adapter budget remain separate fail-closed admission decisions. Request,
+tool-binding, and Harness authorization evidence use separate canonical
+digests; no caller, model, token scope, catalog annotation, adapter, or upstream
+response may construct positive authority. `DispatchClaim` is only worker
+fencing for one already authorized dispatch and never grants authority.
+Unaccepted historical dispatch/session lease identifiers are replaced by
+`DispatchClaim`, `SessionOwnerClaim`, and `SessionRootFence` terminology before
+schema 7. Tool-authorization and authority-change denials use distinct bounded
+digest-only audit paths; a failed change leaves no partial authority state.
+
+Read-first receipt access still requires current ingress authentication and
+revocation checks plus exact negative confinement and ownership. It bypasses
+only current lease reevaluation for the recorded operation. After durable
+dispatch, prior authorization covers exactly the already-claimed adapter call
+and terminal persistence; new I/O, child work, heartbeat renewal, or session
+control requires current authority and fresh admission. Containment is a
+closed-trigger deterministic internal stop/narrow action bound to the exact
+task/dispatch/session and fencing evidence; it is not a caller Tool or grant.
+Its authority-loss trigger compares result/current effective grants with the
+active operation's exact required grants after any head change or trusted-time
+expiry, so a grant-removing mixed `replace` cannot bypass it and a later
+restoring reissue cannot cancel an already committed request.
+Future E4 task creation uses a separately typed, one-use
+`ProjectTaskCreateGrant` under the same sole Harness authority. It and its
+atomic receipt bind the canonical create-request digest, preserve project-level
+receipt access checks, and grant no descendant task or tool authority.
 
 ## Module responsibilities (accepted and planned)
 
@@ -328,14 +401,27 @@ used.
 ### `tools/`
 
 No Coding Tools MCP client or Tool Broker exists in the accepted schema-6
-runtime. The active post-V3 documentation candidate freezes a transport-free E1
-Tool Broker in `broker.py`, followed by an E2 fixed-endpoint adapter in
-`coding_tools_client.py`. The Broker owns task binding, finite invocation
-state, at-most-once dispatch fencing, quotas, digest-only audit, and
-`outcome_unknown` recovery. The adapter owns exact MCP wire behavior for
-`https://mcp.oceanode.space/mcp`. Neither executes a shell directly,
-reimplements Coding Tools MCP tools, persists raw arguments/results, retries a
-tool call automatically, or selects a follow-up operation.
+runtime. The accepted post-V3 E0 plan retains a transport-free Tool Broker in
+`broker.py`, followed by a fixed-endpoint adapter in
+`coding_tools_client.py`. E0-R pauses implementation before schema 7 is frozen
+and replaces only the authority model.
+
+The future Broker owns finite invocation state, task and immutable lease-grant
+binding, current lifecycle/head evidence, Harness authorization decisions,
+operational admission, `DispatchClaim` at-most-once worker fencing, quotas,
+digest-only audit, and `outcome_unknown` recovery. Tool binding states the
+bounded enforceable capability-resource grants an operation requires but does
+not grant them. Capability shortage before dispatch is a non-executing block;
+a durable dispatch remains a historical fact even if the lease later changes,
+and its authorization covers no new I/O.
+
+The adapter owns exact MCP wire behavior for
+`https://mcp.oceanode.space/mcp` and maps the allowed operation to Coding Tools
+enforcement. Catalog locks and adapter policy prove integration integrity, not
+task authority. Coding Tools may further confine or reject execution and can
+never enlarge a lease. Neither layer executes a shell directly, reimplements
+Coding Tools MCP tools, persists raw arguments/results, retries a tool call
+automatically, or selects a follow-up operation.
 
 ### `delegation/`
 
@@ -406,8 +492,10 @@ the exact profile proven by its real ChatGPT Web compatibility gate, but must
 keep `server.py` thin: load bounded configuration, initialize storage,
 construct services, register an exact wrapper allowlist, start transport, and
 shut down cleanly without SQL or business rules. Authentication, Host/Origin,
-task scope, and wrapper policy remain explicit services rather than ad hoc
-transport code.
+principal/task confinement, tool binding, and Harness authority remain explicit
+services rather than ad hoc transport code. Authentication and wrapper metadata
+are inputs to the single Harness Policy Authority; neither is a separate
+positive authorization source.
 
 ## Version path
 
@@ -473,27 +561,59 @@ ChatGPT Web accepted the V3.3 documentation-only closeout
 to that exact SHA under `permanent-ref-v3.3-normalize-3a5cb39-1`. The runtime
 remains undeployed and no experiment ref was created.
 
-### Post-V3 execution plane (documentation candidate)
+### Post-V3 E0 accepted; E0-R authority rebaseline pending review
 
-The active plan is
-`docs/exec-plans/active/post-v3-execution-plane.md`. It preserves the same
-model-free narrow waist while staging:
+The accepted post-V3 execution reliability plan is
+`docs/exec-plans/active/post-v3-execution-plane.md`, with documentation closeout
+`5c347341fdbfd70d731de1e1c2598368f38a16d3`. It retains the transport-free
+Broker, exact fixed adapter, inbound wrapper, durable receipt, mutation-fence,
+session, canary, and rollback sequence. It stores no raw arguments/results or
+credentials, makes no exactly-once claim, and treats every ambiguous
+post-dispatch result as `outcome_unknown`.
 
-- E1: transport-free Tool Broker contracts, schema-7 invocation/transition/
-  outcome audit, fake adapter, crash fencing, and no network dependency;
-- E2: exact fixed Coding Tools MCP VPS adapter, explicit legacy/modern profiles,
-  independent outbound credential, and authoritative catalog/policy locks;
-- E3: authenticated inbound read-only Gateway MCP with explicit wrappers and no
-  arbitrary tool proxy;
-- E4: durable idempotent task lifecycle receipts plus one-use human-approved
-  mutation/session control with schema-8 authorization/fence records and no
-  replay; and
-- E5: isolated canary, kill switch, observability, compatible binary rollback,
-  and a restricted first release.
+The active E0-R candidate is
+`docs/exec-plans/active/post-v3-execution-authority-rebaseline.md`. It proposes
+to supersede only the prior authority meanings before schema 7 is frozen:
 
-The plan stores no raw arguments/results or credentials, makes no exactly-once
-claim, and treats every ambiguous post-dispatch result as
-`outcome_unknown`. V4 remains separate.
+- the user is the authority source and Harness is the sole positive runtime
+  Policy Authority;
+- each `TaskCapabilityLease` is an immutable grant/version in a stable family;
+  append-only transitions and one expected-head-CAS projection determine its
+  finite lifecycle and current effectiveness, with monotonic high-water-clamped
+  authority time and no old-version reactivation;
+- authority is a bounded tuple of enforceable capability-resource grants using
+  only coarse task, target, and whole-workspace identities in the first release;
+- authentication identifies and may confine a caller but does not grant tool
+  capability;
+- tool/catalog policy is an integration contract, not an authority source;
+- request, tool-binding, and authorization evidence have separate digests, and
+  operational admission remains independent of authority; completed authority
+  receipts and later replay observations are separate immutable facts;
+- capability shortage before dispatch is a resumable non-executing block;
+- `DispatchClaim` fences only the worker for an already authorized call;
+  post-dispatch authority covers no new I/O or session control, and operational
+  session lifetime/ownership use `SessionRootFence`/`SessionOwnerClaim`;
+- containment is a closed-trigger internal narrowing action bound to exact
+  execution/fencing evidence; any head change or trusted-time expiry that
+  leaves an active operation's required grants uncovered triggers it, including
+  a grant-removing mixed `replace`, and it is never a caller grant path;
+- receipt access always rechecks current authentication, revocation,
+  confinement, and ownership;
+- Coding Tools enforces an allowed action and may only narrow it;
+- ChatGPT Web / Mobile alone owns progress-before-escalation sequencing while
+  Harness evaluates only the submitted operation and returns exact minimal
+  missing enforceable grants, with no automatic grant path; and
+- future E4 task creation uses one typed, one-use `ProjectTaskCreateGrant`
+  and canonical create-request digest under the same Harness authority and
+  grants no descendant or tool authority.
+
+E0-R is documentation-only and pending review. It adds no runtime, migration,
+dependency, deployment, or experiment and moves no permanent reference.
+
+The current uncommitted E1 worktree is paused and remains a read-only salvage
+source. A clean replacement E1 branch requires E0-R acceptance, closeout,
+separately authorized permanent-ref normalization, and separate implementation
+authorization. E2-E5 and V4 remain inactive.
 
 ### V4 (planned)
 

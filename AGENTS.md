@@ -16,6 +16,10 @@ The frozen architecture is:
   patterns.
 - Coding Tools MCP as the only coding execution backend.
 - ChatGPT Web / Mobile as the only primary Agent loop.
+- The user is the runtime authority source; Harness Gateway is the sole
+  positive runtime Policy Authority.
+- Coding Tools MCP enforces and executes an authorized operation and may only
+  narrow or reject it. It does not grant Harness task authority.
 
 ## Accepted V1.0 baseline
 
@@ -226,19 +230,97 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - ChatGPT Web accepted the V3.3 closeout under
   `closeout-v3.3-3a5cb39c2d7c-1`; the permanent refs were atomically
   normalized under `permanent-ref-v3.3-normalize-3a5cb39-1`.
-- The user has now delegated staged post-V3 development through the first
-  usable release, subject to exact-SHA ChatGPT Web review, closeout, migration,
-  authorization, canary, and rollback gates. The active documentation-only plan
-  is `docs/exec-plans/active/post-v3-execution-plane.md` on
-  `task/post-v3-execution-plane-plan`.
-- The frozen sequence is E0 plan -> E1 transport-free Tool Broker -> E2 fixed
-  Coding Tools MCP VPS outbound adapter -> E3 inbound read-only Gateway MCP ->
-  E4 durable task-write receipts and separately approved mutating alpha -> E5
-  canary/release. V4 remains separate and unactivated.
+- The accepted post-V3 E0 execution-plane closeout is
+  `5c347341fdbfd70d731de1e1c2598368f38a16d3`. The permanent refs and retained
+  `task/post-v3-execution-plane-plan` ref were normalized to that exact SHA
+  under `permanent-ref-post-v3-e0-normalize-5c34734-1`.
+- The user subsequently authorized only the documentation-only E0-R authority
+  rebaseline. Its candidate plan is
+  `docs/exec-plans/active/post-v3-execution-authority-rebaseline.md` on
+  `task/post-v3-authority-rebaseline`; review is pending.
+- E0-R changes documentation only. It adds no runtime, migration, dependency,
+  deployment, or experiment and moves no permanent reference.
+- E1 is paused. The uncommitted local `task/post-v3-tool-broker` worktree is a
+  read-only salvage source and must not be modified, committed, or pushed by
+  E0-R.
+- After exact E0-R review, closeout, separately authorized permanent-ref
+  normalization, and separate replacement-E1 authorization, E1 must restart on
+  a clean `task/post-v3-tool-broker-authority` branch and selectively port the
+  execution core under the new authority model. E2-E5 and V4 remain inactive.
 
 ## Non-negotiable boundaries
 
 - The Harness Core is model-free and deterministic.
+- The user is the authority source and Harness Gateway is the sole positive
+  runtime Policy Authority. A `TaskCapabilityLease` is one immutable
+  grant/version; positive authorization additionally requires its exact
+  binding, current append-only lifecycle/head evidence, and trusted half-open
+  time validity. Mutable state is not part of the lease digest.
+- Lease heads use only `active`, `revoked`, and `expired_observed`. A never-
+  issued family has zero head rows; `empty` is only the nonpersisted expected-
+  absence CAS sentinel. Every legal head change, including expiry
+  observation and fresh-evidence reissue after a terminal/time-expired head,
+  uses exact-head CAS; an old revoked/expired version is never reactivated.
+  Principal-HMAC rotation is an authority-neutral observation and cannot move
+  the head or stable family selector.
+- Authority time is monotonic. An accepted within-skew source rollback uses
+  `max(source_now, persisted_high_water_mark)` for every authorization/expiry
+  comparison and persists the result atomically; beyond-skew rollback fails
+  closed. Harness derives each new version's `issued_at` and `not_before` as
+  that exact time. Every version-creating action requires a nonempty tuple and
+  expiry strictly after that time within the maximum lifetime; invalid/empty
+  proposals are rejected before the total disjoint grant/restrict/renew/replace
+  classifier. `revoke` is a separately typed no-new-version action. Clock skew
+  can never revive expired authority.
+- Lease authority is a sorted, unique, bounded tuple of
+  `(capability, resource_kind, resource_identity_digest)` grants. The first
+  release uses only enforceable coarse identities such as the exact task,
+  execution target, and whole normalized workspace root; it does not claim
+  path, destination, process, or session precision the backend cannot enforce.
+- Authentication, OAuth scopes or task claims, caller/model text, MCP
+  annotations, catalog metadata, adapter output, Coding Tools permission mode,
+  and operating-system privilege cannot mint, expand, renew, or reactivate a
+  task capability lease.
+- Coding Tools MCP remains the execution/enforcement mechanism. It may reject
+  or further confine an authorized action but must never expand Harness
+  authority. Harness must not claim a capability the backend cannot enforce.
+- Operational admission is separate from lease authority. A `DispatchClaim`
+  fences worker ownership and never grants authority. After durable dispatch,
+  prior authority covers only the already-claimed adapter call and terminal
+  persistence; every new I/O or session control requires current authority and
+  fresh admission. Historical dispatch/session `lease` names must become
+  `DispatchClaim`, `SessionOwnerClaim`, or `SessionRootFence` before schema 7.
+- Completed authority receipts are immutable; later duplicate, conflict, or
+  replay observations are separate append-only facts. Receipts distinguish
+  prior/result selected immutable grants from prior/result currently effective
+  grants, so late revoke preserves history without treating expired authority
+  as effective. Tool-authorization and
+  authority-change denials use separately typed bounded digest-only audit paths
+  after authentication/confinement and never leave partial authority state.
+  A conflicting reuse or rejected replay atomically appends its evidence
+  observation with the linked denial/delta/first-saturation fact after the
+  failed authority transaction rolls back; neither half may persist alone.
+- Containment is a closed-trigger deterministic internal negative-safety path,
+  not a caller Tool. It binds the exact task/dispatch/session/target and current
+  claim/owner/fence evidence, may only stop/narrow at most once, and cannot
+  grant, cross bindings, guess handles, or replay uncertain execution. Its
+  authority trigger is result-based: any accepted head change or trusted-time
+  expiry that leaves an active operation's exact required grants uncovered,
+  including grant-removing `replace`, triggers containment; a restoring reissue
+  cannot cancel an already committed request.
+- Every receipt read still requires current ingress authentication and
+  revocation checks plus exact negative confinement and ownership. Read-first
+  idempotency bypasses only current capability-lease reevaluation.
+- ChatGPT Web / Mobile alone owns progress-before-escalation sequencing and any
+  minimum incremental escalation choice. Harness evaluates only the submitted
+  operation, returns its exact minimal missing enforceable grants, and never
+  plans, selects, queues, retries, continues work, or initiates a grant.
+- Future E4 task creation requires a separately typed, one-use
+  `ProjectTaskCreateGrant` from the same Harness authority, consumed atomically
+  with the durable create receipt. Both bind a domain-separated canonical
+  create-request digest; same-ID/different-bytes conflicts, and current project-
+  level receipt access checks remain mandatory. It grants no descendant task or
+  tool authority and is unavailable in E1.
 - Do not add an LLM provider, model adapter, prompt loop, autonomous planner, or
   tool-call continuation loop.
 - Do not copy Pi's Agent loop, model layer, unrestricted Bash/file tools, TUI,
@@ -266,6 +348,8 @@ The intended stable concepts include:
 - Task and TaskStatus
 - HarnessEvent
 - ContextPacket
+- TaskCapabilityLease, TaskAuthorizationDecision, and DispatchClaim
+- ProjectTaskCreateGrant (future E4 only)
 - ToolInvocation and ToolResult
 - ArtifactReference
 - CheckpointReference

@@ -1,9 +1,9 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-10
+Last updated: 2026-08-11
 
 State-source rule: all versioned sections before the final **Current post-V3
-execution-plane plan accepted; E0 closeout pending review** section are
+E0-R authority rebaseline candidate pending ChatGPT review** section are
 historical checkpoints. Only that final section is authoritative for the
 repository's present state.
 
@@ -1521,4 +1521,144 @@ known_open_gate: exact documentation-only closeout review followed by a separate
 remaining_work: verify, commit, and push the documentation-only closeout; obtain exact-SHA closeout acceptance; then request the named permanent-ref operation
 next_slice_after_closeout: e1-transport-free-tool-broker
 next_action: submit the externally reported exact closeout SHA for ChatGPT Web review; do not move refs or begin E1 before closeout acceptance and permanent-ref normalization
+~~~
+
+## Current post-V3 E0-R authority rebaseline candidate pending ChatGPT review
+
+The preceding post-V3 E0 section is the exact candidate-time snapshot embedded
+in documentation closeout
+`5c347341fdbfd70d731de1e1c2598368f38a16d3`. ChatGPT Web subsequently accepted
+that closeout. Under the user's separately named authorization, operation
+`permanent-ref-post-v3-e0-normalize-5c34734-1` atomically normalized `main`,
+`stable`, `bootstrap/codex`, and the retained
+`task/post-v3-execution-plane-plan` ref to that exact SHA. Desktop read-only
+remote verification reconfirmed the four identities; `experiment/v1` remains
+frozen at `76ce55a65522a8adf75304de76404394ae784bca`. No deployment or experiment
+occurred.
+
+Desktop Codex began the previously staged E1 transport-free Tool Broker in a
+local worktree on `task/post-v3-tool-broker`, but paused before any commit or
+push when the user requested an authority-model difference review. The local
+work contains useful execution-core contracts, schema-7 draft storage, Broker,
+offline fake, and tests, but it also implements the prior E0 authority meanings
+and retains unresolved independent audit findings. It is not an implementation
+candidate. That dirty worktree is now a read-only salvage source and remains
+untouched by E0-R.
+
+ChatGPT Web's architecture review distinguished the sole reasoning Agent from
+runtime policy authority and concluded that E0-R must precede E1. The user then
+explicitly authorized only the documentation-only E0-R authority rebaseline.
+Desktop created `task/post-v3-authority-rebaseline` in a separate clean worktree
+directly from the fresh remote `bootstrap/codex` full SHA above.
+
+E0-R adds proposed `ADR-0003` and
+`docs/exec-plans/active/post-v3-execution-authority-rebaseline.md`. The candidate
+freezes the user as authority source, Harness as the sole positive runtime
+Policy Authority, and each `TaskCapabilityLease` as one immutable grant/version
+whose current effectiveness comes from a finite append-only lifecycle and one
+exact-head-CAS selector. Authority is a bounded tuple of only enforceable coarse
+task/target/whole-root capability-resource digests. Monotonic high-water-clamped
+authority time prevents clock rollback from reviving expiry. It also supplies
+the exact `issued_at`/`not_before` for every new version. A never-issued family
+has zero head rows; the expected-absence sentinel is not persisted. Nonempty
+tuple and bounded-future-expiry validation precedes the total disjoint grant/
+restrict/renew/replace classifier, while typed revoke creates no version.
+Completed grant receipts distinguish selected immutable history from currently
+effective authority; later replay observations are separate immutable facts,
+and conflict/replay observations commit atomically with their linked denial
+facts after the failed authority transaction rolls back.
+
+Request/tool-binding/authorization/admission evidence remains distinct. Current
+authentication, revocation, negative confinement, and ownership precede receipt
+or missing-grant disclosure. `DispatchClaim`, `SessionOwnerClaim`, and
+`SessionRootFence` fence execution without granting authority; a committed
+dispatch covers no new I/O. Deterministic containment is an exact-bound internal
+stop/narrow path. Any head change or trusted-time expiry that leaves an active
+operation's exact required grants uncovered triggers it, including a grant-
+removing mixed `replace`; restoring reissue cannot cancel a committed request.
+ChatGPT Web/Mobile alone sequences progress-before-escalation.
+Future E4 task creation uses a one-use `ProjectTaskCreateGrant` bound to the
+canonical create request and grants no task/descendant Tool capability. Coding
+Tools may only narrow or reject. OAuth identity, caller/model text, catalog
+metadata, adapter output, backend permission mode, and OS privilege cannot mint
+or expand authority.
+
+The accepted E0 execution reliability design remains the salvage foundation:
+finite invocation state, read-first idempotency, at-most-once dispatch,
+append-only audit, raw-data non-persistence, `outcome_unknown`, `DispatchClaim`
+and session ownership/lifetime fencing, crash recovery, fixed endpoint, wrapper
+allowlists, mutation fences, sessions,
+canary, and rollback. E0-R supersedes only the old positive-authority meanings
+of OAuth scope supersets, local policy, and universal one-use mutation approval.
+
+The retained operational fencing is renamed before schema 7:
+`DispatchClaim` owns one already-authorized worker, `SessionOwnerClaim` owns a
+sticky session worker, and `SessionRootFence` bounds session lifetime. None is a
+task capability lease or authority source.
+
+This candidate changes documentation only. Exact CPython 3.11.15 baseline
+verification passed all `335` discovered tests with the one existing Windows
+directory-link privilege skip, and baseline `compileall` passed. It changes no
+runtime source, tests, migrations, dependency metadata, server, E1 WIP, MCP or
+system configuration, deployment, experiment, model/Agent loop, delegation, or
+production Coding Tools service.
+
+Initial independent audits reported no P0 and drove the integrated authority
+rewrite. Round-two provenance is `P0=0, P1=0, P2=0`; contract/security round-two
+precision findings for clock monotonicity, lifecycle/CAS, receipt observations,
+operational names, HMAC observation, denial audit, containment, and create-
+request binding have been corrected. Security/provenance round three are
+zero-finding; the contract round-three classifier/late-revoke precision findings
+were corrected. The next frozen snapshot passed contract and security with
+`P0=0, P1=0, P2=0`; provenance's only `P2` was the spelling mismatch between
+`observed-expired` and frozen identifier `expired_observed`. The two prose sites
+now use the exact frozen identifier.
+
+The first post-record commit-snapshot audit then reported provenance
+`P0=0, P1=0, P2=0`, contract `P0=0, P1=1, P2=3`, and security
+`P0=0, P1=1, P2=0`. It found the active-version classifier domain, expected-
+absence representation, ADR receipt action list, conflict/replay observation-
+denial atomicity, and mixed-replacement containment trigger incomplete. The
+current snapshot rejects empty or non-time-valid versions before classification,
+keeps `empty` nonpersisted, covers all seven user actions with one receipt
+contract, commits conflict/replay observation-denial pairs atomically, and
+derives containment from result/current authority coverage. The final post-
+correction audit over one exact six-file hash set reports
+`P0=0, P1=0, P2=0` in all three tracks.
+
+The final transaction materializes independent baseline, modified, and rollback
+copies. Exact CPython 3.11.15 passes all `335` tests in each copy with the one
+existing Windows directory-link privilege skip, and all three compilation runs
+exit zero. The executable rollback returns `ROLLBACK_APPLIED`, restores all `77`
+accepted-base tracked paths byte-for-byte with no missing or mismatched path,
+removes both candidate-added documents, and leaves the separate modified
+artifact changed. The ignored final artifacts retain exact commands, literal
+results, exit statuses, hashes, complete candidate diff, and rollback evidence.
+
+~~~text
+change_origin: codex-bootstrap
+change_scope: documentation-only-authority-rebaseline
+required_base: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+branch: task/post-v3-authority-rebaseline
+authorization_scope: e0r-documentation-only
+plan_review_status: pending-chatgpt-review
+implementation_present: false
+implementation_review_status: not-started
+review_status: pending-chatgpt-review
+merge_status: unmerged
+permanent_ref_state_sha: 5c347341fdbfd70d731de1e1c2598368f38a16d3
+permanent_ref_operation_authorized: false
+e1_status: paused-pending-e0r-review
+salvage_source: task/post-v3-tool-broker-read-only-local-wip
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only authority rebaseline candidate
+storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+security_impact: proposes one positive Harness authority, immutable grant/head evidence, monotonic authority time, atomic conflict/denial facts, result-based containment, no automatic escalation, and enforcement-only Coding Tools
+dependency_impact: none
+migration_impact: none
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+remaining_work: one documentation-only commit, push only this task branch, and exact-SHA ChatGPT Web plan review
+next_action: commit and push only the E0-R branch, then submit its exact SHA; do not modify the old E1 WIP or resume E1 before accepted E0-R closeout, separate permanent-ref normalization, and separate replacement-E1 authorization
 ~~~
