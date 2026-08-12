@@ -44,12 +44,11 @@ exact-reference recovery implementation is
 `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web separately accepted
 V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` on
 `task/v3-code-context` and documentation-only closeout
-`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. The later accepted post-V3 E0
-execution-plane closeout is
-`5c347341fdbfd70d731de1e1c2598368f38a16d3`; `main`, `stable`,
-`bootstrap/codex`, and the retained E0 planning ref are remotely synchronized
-there. These accepted slices add no MCP transport, Tool Broker, model,
-delegation, or deployment behavior.
+`3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`. The later accepted post-V3 E0 execution-plane closeout is
+`5c347341fdbfd70d731de1e1c2598368f38a16d3`; the E0-R authority-plan
+closeout then advanced `main`, `stable`, and `bootstrap/codex` to
+`b25cc7c476a76609b4051231a8da7a304d22c341`. These accepted slices add no MCP
+transport, Tool Broker runtime, model, delegation, or deployment behavior.
 
 In the target architecture, ChatGPT will remain responsible for reasoning,
 planning, tool selection, intent, and final Agent decisions. Harness Gateway
@@ -120,7 +119,8 @@ closeout `8a25c83c6104e4238a8a665e7c1bc50c29ebd8b1`. ChatGPT Web later accepted 
 V3.3 implementation `fd9489e6c689bea04e3c143680ff01f53a583d94` and documentation
 closeout `3a5cb39c2d7cd72272a10ce06079eb3d65146eb6`; all three permanent refs were
 synchronized at that V3.3 checkpoint and later advanced documentation-only to
-the accepted E0 closeout `5c347341fdbfd70d731de1e1c2598368f38a16d3`.
+the accepted E0 closeout `5c347341fdbfd70d731de1e1c2598368f38a16d3`, then to the
+accepted E0-R closeout `b25cc7c476a76609b4051231a8da7a304d22c341`.
 V3.3 is merged but remains undeployed and ineligible for an experiment
 reference. The accepted runtime remains
 undeployed without a post-V1 experiment reference.
@@ -561,7 +561,7 @@ ChatGPT Web accepted the V3.3 documentation-only closeout
 to that exact SHA under `permanent-ref-v3.3-normalize-3a5cb39-1`. The runtime
 remains undeployed and no experiment ref was created.
 
-### Post-V3 E0 accepted; E0-R plan accepted; documentation closeout pending review
+### Post-V3 E0 accepted; E0-R plan and documentation closeout accepted
 
 The accepted post-V3 execution reliability plan is
 `docs/exec-plans/active/post-v3-execution-plane.md`, with documentation closeout
@@ -609,15 +609,15 @@ to supersede only the prior authority meanings before schema 7 is frozen:
 
 ChatGPT Web accepted the exact E0-R plan candidate
 `0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f` under
-`plan-review-e0r-0d1aa2b62394-1` with P0/P1/P2 all zero. E0-R remains
-documentation-only; its closeout review is pending. It adds no runtime,
-migration, dependency, deployment, or experiment and moves no permanent
-reference.
+`plan-review-e0r-0d1aa2b62394-1` with P0/P1/P2 all zero. Its documentation-only
+closeout was accepted at `b25cc7c476a76609b4051231a8da7a304d22c341`; the three
+permanent refs were normalized to that exact SHA. E0-R remains documentation-
+only and adds no runtime, migration, dependency, deployment, or experiment.
 
-The current uncommitted E1 worktree is paused and remains a read-only salvage
-source. A clean replacement E1 branch requires E0-R closeout acceptance,
-separately authorized permanent-ref normalization, and separate implementation
-authorization. E2-E5 and V4 remain inactive.
+The old uncommitted E1 worktree remains a read-only salvage source. A clean
+replacement E1 branch exists under separate implementation authorization, but
+its activating plan remains pending exact-SHA review. E2-E5 and V4 remain
+inactive.
 
 ### Replacement E1 activating plan candidate
 
@@ -633,11 +633,17 @@ trusted-time high-water, digest-only denial/replay facts, and transport-free
 dispatch/recovery. It explicitly keeps mutating, session, process, workload
 network, task creation, MCP transport, E2+, deployment, experiment, models,
 Agent loops, delegation, and production Coding Tools changes unavailable.
-The candidate has no runtime or migration implementation yet and remains
-pending exact-SHA ChatGPT Web correction review after the first plan review
-returned P0=0, P1=4, P2=1. The linear correction freezes exact resource
-preimages, independent evidence/nonce collisions, immutable containment
-requests plus append-only attempts, and the complete schema-7 DDL surface.
+The candidate has no runtime or migration implementation yet. The first plan
+review returned P0=0, P1=4, P2=1; its exact correction
+`e5153e5bc0abe64595306634b90d1381efceafd9` was rereviewed under
+`plan-review-replacement-e1-fix1-e5153e5bc0ab-1` and returned P0=0, P1=6, P2=1.
+The current second documentation-only correction freezes an executable initial-
+issue FK order with explicit deferred edges, separates successful lifecycle
+events from denial-only audits, expands receipt/authorization/principal-binding
+restart evidence, makes containment attempts request-digest-parity facts,
+adds the focused test files to the implementation allowlist, and freezes the
+single trusted-clock terminal/recovery algorithm. Runtime and migration work
+remain paused until a third exact-SHA Web review accepts the plan.
 
 ### V4 (planned)
 

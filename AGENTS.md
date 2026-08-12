@@ -239,8 +239,10 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `docs/exec-plans/active/post-v3-execution-authority-rebaseline.md` on
   `task/post-v3-authority-rebaseline`; ChatGPT Web accepted the exact plan
   candidate `0d1aa2b6239485ccc28ffaaba344ee0a2cd9879f` under
-  `plan-review-e0r-0d1aa2b62394-1` with P0/P1/P2 all zero. Its
-  documentation-only closeout review is pending.
+  `plan-review-e0r-0d1aa2b62394-1` with P0/P1/P2 all zero. The
+  documentation-only closeout was accepted at
+  `b25cc7c476a76609b4051231a8da7a304d22c341`; `main`, `stable`, and
+  `bootstrap/codex` now carry that exact state.
 - E0-R changes documentation only. It adds no runtime, migration, dependency,
   deployment, or experiment and moves no permanent reference.
 - E1 is paused. The uncommitted local `task/post-v3-tool-broker` worktree is a
@@ -250,15 +252,18 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   preparation. The clean `task/post-v3-tool-broker-authority` branch is based
   on the remotely verified `b25cc7c476a76609b4051231a8da7a304d22c341` and its
   activating candidate is
-  `docs/exec-plans/active/post-v3-tool-broker-authority.md`. The candidate is
-  documentation-only until exact-SHA ChatGPT Web correction review; the first
-  review returned P0=0, P1=4, P2=1 and no migration 7,
-  runtime source, permanent-ref movement, E2+, deployment, experiment, or V4
-  work has started.
-- After exact E0-R review, closeout, separately authorized permanent-ref
-  normalization, and separate replacement-E1 authorization, E1 must restart on
-  a clean `task/post-v3-tool-broker-authority` branch and selectively port the
-  execution core under the new authority model. E2-E5 and V4 remain inactive.
+  `docs/exec-plans/active/post-v3-tool-broker-authority.md`. The first exact-SHA
+  review returned P0=0, P1=4, P2=1; its correction child
+  `e5153e5bc0abe64595306634b90d1381efceafd9` was then rereviewed under
+  `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` with P0=0, P1=6, P2=1.
+  The current second-correction candidate remains documentation-only and addresses those
+  findings before any migration 7, runtime source, permanent-ref movement,
+  E2+, deployment, experiment, or V4 work starts.
+- E0-R review, closeout, permanent-ref normalization, and separate
+  replacement-E1 authorization are complete. The clean
+  `task/post-v3-tool-broker-authority` branch now carries the documentation-only
+  activating plan and must pass its exact-SHA review before selective runtime
+  porting begins. E2-E5 and V4 remain inactive.
 
 ## Non-negotiable boundaries
 

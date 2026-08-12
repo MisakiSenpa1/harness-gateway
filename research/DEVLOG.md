@@ -2577,3 +2577,60 @@ production_impact: none
 remaining_work: exact-SHA plan review, then replacement-E1 implementation
 next_action: commit/push one linear documentation-only correction and resubmit exact SHA; do not create migration 7 before plan acceptance
 ~~~
+
+
+## 2026-08-12 replacement-E1 plan rereview and second correction
+
+- The first correction `e5153e5bc0abe64595306634b90d1381efceafd9` was pushed to
+  `task/post-v3-tool-broker-authority` and submitted as
+  `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` in the fixed ChatGPT Web
+  control conversation.
+- Web rereview status was `changes_requested`: P0=0, P1=6, P2=1. The six P1
+  findings were: initial-issue FK/transaction ordering; successful lifecycle
+  event versus denial-only audit linkage; incomplete receipt/authorization
+  restart evidence and nullability; incomplete PrincipalBindingObservation
+  snapshot/provider/equality/event surface; containment-attempt/request binding
+  parity; and the missing focused-test files in the implementation allowlist.
+  P2 required one precise trusted-clock/high-water algorithm for terminal and
+  claim-expiry recovery.
+- The second linear documentation correction now freezes: a preallocated,
+  no-placeholder initial-issue order with explicit `FKD` edges; one shared
+  `authority.lifecycle_transitioned` Harness event for successful receipt/expiry
+  facts; typed E0-R receipt, authorization, admission, principal-binding,
+  evidence-comparison, and denial matrices; request-sequence containment with
+  single attempt-ordinal/request digest parity; literal trigger names and
+  index mappings; the three focused test files; one `BEGIN IMMEDIATE` clock/
+  high-water/CAS algorithm for terminal/recovery; an independent
+  selected-head-expiry proof digest (no self-reference); an explicit trigger
+  attachment/child-before-parent map; and a closed evidence original-record
+  kind/domain/XOR matrix.
+- This correction remains documentation-only. The accepted schema is still 6;
+  no E1 test files were added or modified; migration 7, runtime, dependencies,
+  refs, deployment, experiment, E2+, and V4 have not started or moved. The
+  baseline suite remains the only executed test surface, and the old dirty E1
+  WIP remains untouched.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+plan_scope: replacement-e1-activating-implementation-plan
+implementation_authorized: replacement-e1-only-after-plan-acceptance
+implementation_present: false
+predecessor_plan_candidate: e5153e5bc0abe64595306634b90d1381efceafd9
+predecessor_plan_review_request: plan-review-replacement-e1-fix1-e5153e5bc0ab-1
+predecessor_plan_review_status: changes_requested
+predecessor_plan_review_findings: P0=0; P1=6; P2=1
+plan_review_status: second-correction-pending-chatgpt-review
+implementation_review_status: not-started
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only activating plan candidate
+storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+dependency_impact: none
+production_impact: none
+remaining_work: validate, commit/push, and submit the second correction for third exact-SHA Web plan review
+next_action: do not create migration 7 or runtime code before plan acceptance
+~~~

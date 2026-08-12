@@ -2,8 +2,8 @@
 
 Last updated: 2026-08-12
 
-State-source rule: all versioned sections before the final **Current post-V3
-E0-R plan accepted; documentation closeout pending ChatGPT review** section are
+State-source rule: all versioned sections before the final **Current
+replacement-E1 activating plan candidate (2026-08-12)** section are
 historical checkpoints. Only that final section is authoritative for the
 repository's present state.
 
@@ -1697,24 +1697,37 @@ after the accepted E0-R authority rebaseline. Desktop Codex created the clean
 `bootstrap/codex` SHA `b25cc7c476a76609b4051231a8da7a304d22c341`.
 
 The documentation-only activating candidate is
-`docs/exec-plans/active/post-v3-tool-broker-authority.md`. It freezes the exact
-capability/resource vocabulary and wrapper mapping, immutable lease lifecycle,
-trusted authority evidence and high-water time, separate request/binding/
-authorization/admission digests, a seventeen-table schema-7 inventory, bounded
-denial quotas, transport-free Broker transactions, claim recovery, and the
-complete authority/reliability verification matrix.
+`docs/exec-plans/active/post-v3-tool-broker-authority.md`. The first candidate
+was `ca045b97202aea50acd60b33b0baa2f83195f047` and received
+`plan-review-replacement-e1-ca045b97202a-1` with P0=0, P1=4, P2=1. Its first
+linear correction is `e5153e5bc0abe64595306634b90d1381efceafd9`; the fixed Web
+rereview `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` returned
+`changes_requested` with P0=0, P1=6, P2=1.
 
-E1 currently activates only the deterministic offline `offline.echo`
-read-only binding. Mutating, session, process, workload-network, task-create,
-MCP transport, E2+, deployment, experiment, V4, model, Agent-loop, delegation,
-and production Coding Tools changes remain disabled. The old dirty
+The current second-correction candidate addresses those findings by freezing an
+initial-issue transaction with no placeholder head and explicit deferred FK
+edges, linking successful receipts/expiry observations to one lifecycle Harness
+event rather than denial audits, expanding typed receipt/authorization/
+principal-binding restart evidence and nullability matrices, making containment
+requests the complete binding carrier with request-digest-parity attempts,
+adding the three focused test files to the implementation allowlist, and
+freezing terminal/expiry recovery's one-clock high-water/CAS algorithm. It also
+freezes an independent selected-head-expiry proof digest, a literal trigger
+attachment and child-before-parent map, and the evidence original-record
+kind/domain/XOR linkage matrix.
+
+The planned E1 slice activates only the deterministic offline `offline.echo` read-only
+binding. Mutating, session, process, workload-network, task-create, MCP
+transport, E2+, deployment, experiment, V4, model, Agent-loop, delegation, and
+production Coding Tools changes remain disabled. The old dirty
 `task/post-v3-tool-broker` worktree remains untouched read-only salvage.
 
-The candidate itself changes no runtime source, migration, dependency, server,
-production configuration, permanent ref, experiment ref, or deployed service.
-Exact CPython 3.11.15 baseline verification passed `335` tests with the one
-existing Windows directory-link privilege skip; compileall passed. Plan review
-is pending ChatGPT Web exact-SHA response.
+The candidate correction changes no runtime source, migration, dependency,
+server, production configuration, permanent ref, experiment ref, or deployed
+service. The baseline at predecessor `e5153e5bc0abe64595306634b90d1381efceafd9`
+passed CPython 3.11.15's 335-test suite with one existing Windows
+directory-link privilege skip and compileall. A third exact-SHA Web plan review is
+pending; implementation remains unstarted.
 
 ~~~text
 change_origin: codex-bootstrap
@@ -1723,10 +1736,12 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-predecessor_plan_candidate: ca045b97202aea50acd60b33b0baa2f83195f047
-predecessor_plan_review_request: plan-review-replacement-e1-ca045b97202a-1
-predecessor_plan_review_findings: P0=0; P1=4; P2=1
-plan_review_status: changes_requested-correction-pending-chatgpt-review
+predecessor_plan_candidate: e5153e5bc0abe64595306634b90d1381efceafd9
+predecessor_plan_parent: ca045b97202aea50acd60b33b0baa2f83195f047
+predecessor_plan_review_request: plan-review-replacement-e1-fix1-e5153e5bc0ab-1
+predecessor_plan_review_status: changes_requested
+predecessor_plan_review_findings: P0=0; P1=6; P2=1
+plan_review_status: second-correction-pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
 permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
@@ -1737,6 +1752,6 @@ storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain 
 dependency_impact: none
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
-remaining_work: exact-SHA plan review, then implementation and independent review
+remaining_work: validate and submit the second correction for third exact-SHA Web plan review, then implementation only after acceptance
 next_action: commit/push one linear documentation-only correction and submit its exact plan SHA; do not create migration 7 before acceptance
 ~~~
