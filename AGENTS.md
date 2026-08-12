@@ -251,7 +251,8 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   on the remotely verified `b25cc7c476a76609b4051231a8da7a304d22c341` and its
   activating candidate is
   `docs/exec-plans/active/post-v3-tool-broker-authority.md`. The candidate is
-  documentation-only until exact-SHA ChatGPT Web plan review; no migration 7,
+  documentation-only until exact-SHA ChatGPT Web correction review; the first
+  review returned P0=0, P1=4, P2=1 and no migration 7,
   runtime source, permanent-ref movement, E2+, deployment, experiment, or V4
   work has started.
 - After exact E0-R review, closeout, separately authorized permanent-ref

@@ -2543,8 +2543,11 @@ next_action: verify, commit, and push this closeout candidate, then submit its e
   `docs/exec-plans/active/post-v3-tool-broker-authority.md`. It freezes the
   closed capability/resource vocabulary, one offline read-only wrapper,
   immutable lease/head CAS lifecycle, trusted time, separate digest domains,
-  sixteen schema-7 tables, bounded denial audit, claim recovery, readiness, and
-  the full verification matrix.
+  seventeen schema-7 tables, bounded denial audit, claim recovery, readiness, and
+  the full verification matrix. Web then returned `changes_requested` with
+  P0=0, four P1 findings (resource preimages, independent evidence identity and
+  nonce collision domains, containment request/attempt lifecycle, and exact DDL
+  inventory) and one P2 finding (offline.echo minimum grant).
 - Local CPython 3.11.15 baseline passed `335` tests with `OK (skipped=1)` and
   compileall exit `0`. `git diff --check` passed. No runtime, migration,
   dependency, server, MCP, deployment, experiment, permanent-ref, or
@@ -2557,7 +2560,11 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-plan_review_status: pending-chatgpt-review
+predecessor_plan_candidate: ca045b97202aea50acd60b33b0baa2f83195f047
+predecessor_plan_review_request: plan-review-replacement-e1-ca045b97202a-1
+predecessor_plan_review_status: changes_requested
+predecessor_plan_review_findings: P0=0; P1=4; P2=1
+plan_review_status: correction-pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
 permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
@@ -2568,5 +2575,5 @@ storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain 
 dependency_impact: none
 production_impact: none
 remaining_work: exact-SHA plan review, then replacement-E1 implementation
-next_action: commit/push only this task branch; do not create migration 7 before plan acceptance
+next_action: commit/push one linear documentation-only correction and resubmit exact SHA; do not create migration 7 before plan acceptance
 ~~~

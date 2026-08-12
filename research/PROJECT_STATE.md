@@ -1700,7 +1700,7 @@ The documentation-only activating candidate is
 `docs/exec-plans/active/post-v3-tool-broker-authority.md`. It freezes the exact
 capability/resource vocabulary and wrapper mapping, immutable lease lifecycle,
 trusted authority evidence and high-water time, separate request/binding/
-authorization/admission digests, a sixteen-table schema-7 inventory, bounded
+authorization/admission digests, a seventeen-table schema-7 inventory, bounded
 denial quotas, transport-free Broker transactions, claim recovery, and the
 complete authority/reliability verification matrix.
 
@@ -1723,7 +1723,10 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-plan_review_status: pending-chatgpt-review
+predecessor_plan_candidate: ca045b97202aea50acd60b33b0baa2f83195f047
+predecessor_plan_review_request: plan-review-replacement-e1-ca045b97202a-1
+predecessor_plan_review_findings: P0=0; P1=4; P2=1
+plan_review_status: changes_requested-correction-pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
 permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
@@ -1735,5 +1738,5 @@ dependency_impact: none
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
 remaining_work: exact-SHA plan review, then implementation and independent review
-next_action: commit/push only this task branch and submit exact plan SHA; do not create migration 7 before acceptance
+next_action: commit/push one linear documentation-only correction and submit its exact plan SHA; do not create migration 7 before acceptance
 ~~~

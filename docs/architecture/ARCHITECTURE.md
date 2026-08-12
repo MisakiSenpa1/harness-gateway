@@ -634,7 +634,10 @@ dispatch/recovery. It explicitly keeps mutating, session, process, workload
 network, task creation, MCP transport, E2+, deployment, experiment, models,
 Agent loops, delegation, and production Coding Tools changes unavailable.
 The candidate has no runtime or migration implementation yet and remains
-pending exact-SHA ChatGPT Web plan review.
+pending exact-SHA ChatGPT Web correction review after the first plan review
+returned P0=0, P1=4, P2=1. The linear correction freezes exact resource
+preimages, independent evidence/nonce collisions, immutable containment
+requests plus append-only attempts, and the complete schema-7 DDL surface.
 
 ### V4 (planned)
 

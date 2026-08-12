@@ -1,6 +1,6 @@
 # Replacement E1: Transport-free Tool Broker and Single Policy Authority
 
-Status: candidate for ChatGPT Web plan review
+Status: linear correction candidate after ChatGPT Web plan review
 
 Date: 2026-08-12
 
@@ -106,11 +106,42 @@ The only activated E1 binding is:
 
 | Wrapper | Adapter | Effect | Exact required grant tuple |
 | --- | --- | --- | --- |
-| `offline.echo` | `offline_fake` | `read_only` | `harness.task.read` at the exact operation-task digest; `coding.workspace.read` at the whole normalized workspace-root digest |
+| `offline.echo` | `offline_fake` | `read_only` | `harness.task.read` at the exact operation-task digest |
 
 All other wrappers are absent from the binding provider and therefore
 `invalid_tool`; the remaining vocabulary is frozen for storage validation but
 grants no executable E1 operation.
+
+### Normative resource-identity preimages
+
+The three resource digests are not opaque implementation choices. Each is the
+lowercase hexadecimal SHA-256 of exactly the UTF-8 bytes of one compact,
+sorted-key JSON object, with no BOM, trailing newline, or alternate encoding.
+The JSON serializer is the contract in this plan (`ensure_ascii=false`,
+`sort_keys=true`, `separators=(',', ':')`); all values below are strings except
+the literal integer `schema_version: 1`. Construction is exactly
+`sha256(canonical_json_bytes).hexdigest()` with no prefix or suffix bytes;
+domain separation is solely the exact `digest_domain` JSON member.
+
+| Resource kind | Canonical input and normalization | Exact JSON members (before sorted-key serialization) | Domain tag |
+| --- | --- | --- | --- |
+| `operation_task` | `operation_task_id` must be canonical lowercase hyphenated UUID text; parse with the repository UUID validator and re-emit `str(UUID(value))` | `schema_version=1`, `digest_domain`, `operation_task_id` | `harness.gateway.resource.operation_task.v1` |
+| `execution_target` | `execution_target_id` is trusted ToolBinding text, encoded as UTF-8, restricted to ASCII lower-case `[a-z0-9][a-z0-9._:-]{0,255}`; no trimming, case-folding, or path interpretation occurs | `schema_version=1`, `digest_domain`, `execution_target_id` | `harness.gateway.resource.execution_target.v1` |
+| `workspace_root` | Raw input is first passed through the existing `core.tasks.normalize_workspace_root` contract: `os.fspath`, text-only, nonempty/no-NUL, `Path(raw).resolve(strict=False)`, UTF-8 encoding, and the existing byte bound. The resulting exact `tasks.workspace_root` text is the only hash input; callers cannot supply a digest in its place | `schema_version=1`, `digest_domain`, `workspace_root` | `harness.gateway.resource.workspace_root.v1` |
+
+The preimage object uses the exact canonical value named in the second column
+under the exact key named in the third column;
+the domain tag is never inferred from a caller, provider, adapter, path, or
+capability. Implementations must recompute all three digests from the stored
+task/binding values during prepare, dispatch, and readiness and reject any
+parity failure. A conformance vector is fixed as follows: for
+`operation_task_id="00000000-0000-4000-8000-000000000001"`, the literal
+preimage bytes are
+`{"digest_domain":"harness.gateway.resource.operation_task.v1","operation_task_id":"00000000-0000-4000-8000-000000000001","schema_version":1}`;
+its byte count is `140` and its lowercase SHA-256 is exactly
+`d342a915b293b5b7923d3dfde66848a02dd20c939b81f7bc3a71e8390ef01827`.
+Tests freeze this exact vector. Execution-target and workspace-root tests likewise freeze
+literal platform-appropriate canonical preimages and digests.
 
 ## Frozen contract and byte bounds
 
@@ -191,14 +222,22 @@ offline implementation. The provider returns a closed, validated
 `AuthorityEvidence` value containing provider/key IDs, exact action, binding,
 expected-head facts, complete proposed grant tuple where applicable,
 evidence-issued/expiry times, evidence ID digest, nonce digest, and either an
-embedded canonical receipt payload or exact signed-receipt reference. It never
+embedded canonical receipt payload or exact signed-receipt reference. Its
+validated value also carries `presented_evidence_sha256`, the SHA-256 of the
+exact one-use signed/embedded evidence bytes as received before parsing; this is
+the persisted `presented_bytes_sha256` used for duplicate/conflict comparison.
+The provider never
 returns a ready-made authorization decision, action classification, resource
 identity, or merged grants.
 
 Production authentication, signatures, key loading, and external receipt
 retrieval are outside E1. E1 tests use retained verify-only in-memory keys and
-prove provider/key rotation behavior. No raw key, credential, token, grant
-message, path, or resource plaintext is persisted or logged.
+prove provider/key rotation behavior. The provider validates the evidence ID as
+the schema-defined identity from the trusted envelope, validates the nonce as a
+separate one-use 32-byte value whose persisted form is SHA-256, and rejects any
+noncanonical provider/key/action/binding/time/receipt projection before the
+repository identity lookup. No raw key, credential, token, grant message, path,
+or resource plaintext is persisted or logged.
 
 The stable family key is the exact canonical tuple:
 
@@ -305,7 +344,7 @@ final transition digest.
 
 Migration `0007_tool_invocations.sql` is additive and contains only `CREATE`
 statements. Migrations `0001` through `0006` remain byte-immutable. Schema 7 has
-these exact sixteen tables:
+these exact seventeen tables:
 
 ```text
 task_capability_lease_versions
@@ -320,6 +359,7 @@ task_authorization_decisions
 tool_admission_decisions
 authority_block_audits
 containment_requests
+containment_attempts
 tool_invocations
 tool_invocation_transitions
 tool_invocation_outcomes
@@ -354,9 +394,33 @@ and digest.
 including the four complete selected/effective tuple JSON/digest/count triples,
 old/new/result-selected lease digests, evidence/time facts, transition/audit
 identities, `accepted_once`, optional external reference, and receipt digest.
-The primary key is `receipt_id`; evidence ID plus nonce is unique. It is
-immutable and references the exact transition after the mutually preallocated
-rows are inserted with deferred foreign keys.
+The primary key is `receipt_id`; `evidence_id_sha256` is independently unique
+among successful receipts, and `(provider_id, provider_key_id, nonce_sha256)`
+is independently unique among successful receipts. The first authenticated,
+trusted-provider-validated presentation of an evidence identity is its
+immutable original record: either
+the successful receipt or a `rejected_original` evidence observation if no
+receipt committed. Malformed, unauthenticated, wrong-provider/key, or
+untrusted-signature inputs never reserve evidence/nonce identity. Before head
+lookup/validation, the repository resolves by
+`evidence_id_sha256` alone across receipt and rejected-original indexes,
+then compares exact provider/key, nonce, presented-bytes digest, action, and
+binding facts. Equal bytes and facts are an idempotent duplicate; changed bytes,
+nonce, or identity facts become `conflicting_reuse`. Independently, it resolves
+`(provider_id, provider_key_id, nonce_sha256)` across the same two original
+record domains; a nonce already bound to another evidence ID is
+`replay_rejected`. `BEGIN IMMEDIATE` serializes original-record creation, and
+insert triggers reject a receipt when a rejected-original observation exists
+or a rejected-original observation when a receipt/original observation exists.
+A
+composite evidence/nonce uniqueness key cannot substitute for these two
+lookups. The receipt is immutable and references the exact transition after
+mutually preallocated rows are inserted with deferred foreign keys. Every
+successful receipt and every rejected-original/denial pair is linked to the
+storage-owned audit row and reserved Harness event declared in the DDL; the
+event payload contains only canonical digests/counts and finite codes. No
+authority fact is complete until event identity/sequence and payload parity
+pass same-transaction and reopen checks.
 
 `authority_expiry_observations` stores the separately typed system
 `observe_expiry` fact: expected/result head facts, selected/effective grant
@@ -365,11 +429,20 @@ transition/audit identities, previous observation digest, and observation
 digest. It contains no provider, user-evidence, nonce, or proposed-grant field
 and is immutable.
 
-`authority_evidence_observations` stores immutable `idempotent_duplicate`,
-`conflicting_reuse`, or `replay_rejected` facts: receipt/evidence/nonce/
+`authority_evidence_observations` stores immutable `rejected_original`,
+`idempotent_duplicate`, `conflicting_reuse`, or `replay_rejected` facts:
+receipt/evidence/nonce/
 presented-bytes digests, effective time, per-evidence ordinal, previous
 observation digest, optional linked authority-block identity, and observation
-digest. It is unique by observation ID and `(evidence_id_sha256, ordinal)`.
+digest. It is unique by observation ID and
+`(evidence_id_sha256, evidence_ordinal)`. Observation ordinals are contiguous
+from zero independent of whether the original is a receipt; when the first
+authenticated attempt fails after trusted evidence validation, ordinal zero is
+exactly `rejected_original` and is atomically paired with its authority-change
+denial. When a receipt is the original, ordinal zero may instead be the first
+later duplicate/conflict/replay observation. Only `rejected_original` becomes
+an original identity/nonce binding; all other observation kinds are audit facts
+and never authority.
 
 `principal_binding_observations` stores authority-neutral exact old/new HMAC
 key IDs/HMAC digests for one stable binding, effective time, previous
@@ -402,14 +475,39 @@ or authority-change fields, optional paired evidence-observation digest, and
 record digest. CHECK/trigger guards require exactly the correct fields for
 `tool_authorization_denial` versus `authority_change_denial` and for each shape.
 
-`containment_requests` stores an append-only exact-bound negative request with
+`containment_requests` stores one immutable exact-bound negative request with
 closed trigger, operation/claim/binding/required-grant/head/time evidence,
-state (`requested`, `already_terminal`, `confirmed_stopped`, or
-`outcome_unknown`), one backend-attempt claim digest when present, timestamps,
-previous digest, and request digest. E1 creates and validates rows but makes no
-backend stop call; the only E1 terminal result is `already_terminal` or an
-unattempted `requested` fact. `UNIQUE(trigger_digest, operation_digest)` makes
-the request at most once.
+timestamps, previous digest, and request digest. Its unique key is the exact
+live operation/session stop identity, not the trigger; converging triggers
+resolve to the existing request. `containment_attempts` is a separate
+append-only fact family with request ID, backend-attempt claim digest, state
+(`already_terminal`, `confirmed_stopped`, or `outcome_unknown`), attempt
+ordinal, timestamps, and outcome digest. It has a unique
+`(operation_id, session_owner_or_claim_digest)` stop-claim key, so different
+triggers cannot create multiple backend attempts for one live operation. For a
+Tool dispatch, `operation_id` is the exact invocation UUID and
+`session_owner_or_claim_digest` is the live `DispatchClaim.claim_sha256`; for a
+future session it is the root invocation UUID plus the exact owner/fence digest.
+The no-session sentinel is valid only for the kill-switch scan before a live
+claim/session is identified and cannot own an attempt row. A recovered later
+claim is a different live operation instance and therefore a different stop
+identity even if the invocation ID is retained.
+E1 creates only the request and, for an already-terminal operation, an
+`already_terminal` fact; it makes zero backend stop calls. The
+`confirmed_stopped` and `outcome_unknown` rows are schema-compatible inert
+storage states only; no E2/E3 runtime or consumer is implemented or authorized
+by E1. A later separately accepted plan may append such a fact without updating
+the immutable request.
+
+Both containment tables persist the complete restart-proof binding surface:
+`project_id`, `operation_task_id`, `stable_principal_binding_id`,
+`execution_target_id`, `workspace_root_sha256`, dispatch claim ID/digest,
+required-grants digest/count, trigger head-transition ID/digest, and effective
+authority time. `binding_sha256` and `head_evidence_sha256` are derived checks,
+not substitutes for those columns. Requests chain globally by
+`previous_request_sha256` in `(requested_at, request_id)` order; attempts chain
+per request by contiguous `attempt_ordinal` and `previous_attempt_sha256`.
+Readiness reconstructs both chains.
 
 ### Tool reliability tables
 
@@ -428,6 +526,12 @@ these replacements:
 - offline-fake outcomes are restricted to `none` or `normalized_result` with
   null transport/session correlation.
 
+The Tool tables use `operation_task_id` consistently as their physical and
+semantic task binding; no second task identity column exists. The retained Tool
+state/version/current ordinal, terminal timestamps, complete-result digest/
+byte/item counts, failure/unknown codes, `tool_is_error`, and actor/trace facts
+are exact columns in the appendix and retain the complete E0 matrices.
+
 `tool_dispatch_claims` is a separate immutable ownership history, rather than a
 mutable authority field. It stores claim ID, invocation, worker-instance HMAC,
 nonce digest, exact 660-second duration, claimed/expires/released times, release
@@ -435,9 +539,22 @@ kind, transition linkage, previous claim digest, and claim digest. An invocation
 has at most one claim in E1. Release fields are written only by the repository's
 matching-claim terminal/recovery CAS and are reconstructible from transitions.
 
+The retained Tool state vocabulary is exactly `prepared`, `dispatching`,
+`rejected`, `cancelled`, `timed_out`, `succeeded`, `tool_error`,
+`protocol_error`, and `outcome_unknown`. The retained reason/proof/failure/
+unknown/digest-kind vocabularies and the complete edge/nullability matrix are
+the accepted E0 definitions in `post-v3-execution-plane.md` lines 176-295 and
+685-717, except the literal unknown reason `dispatch_lease_expired` is replaced
+byte-for-byte by `dispatch_claim_expired`, OAuth/approval authority failures are
+unreachable in E1, and capability shortage is the nonterminal
+`ToolAuthorizationBlock(capability_required)` rather than a Tool failure code.
+No other enum value or edge is admitted. The appendix columns realize that
+matrix directly.
+
 ### Exact indexes and trigger families
 
-The plan freezes these logical indexes; implementation uses these exact names:
+The plan freezes these indexes; implementation uses these exact names and the
+key order/predicates frozen below:
 
 ```text
 ux_task_capability_lease_versions_family_version
@@ -445,27 +562,68 @@ ux_task_capability_lease_versions_digest
 ux_task_capability_lease_heads_binding
 ux_task_capability_transitions_family_ordinal
 ux_task_capability_transitions_event
-ux_authority_receipts_evidence_nonce
+ux_authority_receipts_evidence_identity
+ux_authority_receipts_provider_key_nonce
 ux_authority_receipts_transition
 ux_authority_expiry_observations_transition
 ux_authority_evidence_observations_evidence_ordinal
+ux_authority_evidence_observations_original_identity
+ux_authority_evidence_observations_original_provider_key_nonce
 ux_principal_binding_observations_binding_ordinal
 idx_authority_block_audits_window_kind_binding
 ux_authority_block_audits_aggregation_ordinal
 idx_authority_block_audits_global_sequence
 ux_task_authorization_decisions_invocation_phase
 ux_tool_admission_decisions_invocation_phase
-ux_containment_requests_trigger_operation
+ux_containment_requests_operation_session
+ux_containment_attempts_operation_session
 idx_containment_requests_state_order
 idx_tool_invocations_task_state_order
 idx_tool_invocations_state_order
 idx_tool_invocations_retry
+ux_tool_invocations_task_mutating_root_nonterminal
 ux_tool_invocation_transitions_invocation_ordinal
 ux_tool_invocation_transitions_event
 idx_tool_invocation_transitions_task_sequence
 ux_tool_invocation_outcomes_transition
 ux_tool_dispatch_claims_invocation
 idx_tool_dispatch_claims_expiry
+```
+
+Their exact table/key/predicate mappings are:
+
+```text
+ux_task_capability_lease_versions_family_version = task_capability_lease_versions(lease_family_id ASC, lease_version ASC)
+ux_task_capability_lease_versions_digest = task_capability_lease_versions(lease_sha256 ASC)
+ux_task_capability_lease_heads_binding = task_capability_lease_heads(project_id ASC, operation_task_id ASC, stable_principal_binding_id ASC, execution_target_id ASC, workspace_root_sha256 ASC)
+ux_task_capability_transitions_family_ordinal = task_capability_transitions(lease_family_id ASC, head_ordinal ASC)
+ux_task_capability_transitions_event = task_capability_transitions(event_id ASC)
+ux_authority_receipts_evidence_identity = authority_receipts(evidence_id_sha256 ASC)
+ux_authority_receipts_provider_key_nonce = authority_receipts(provider_id ASC, provider_key_id ASC, nonce_sha256 ASC)
+ux_authority_receipts_transition = authority_receipts(transition_id ASC)
+ux_authority_expiry_observations_transition = authority_expiry_observations(transition_id ASC)
+ux_authority_evidence_observations_evidence_ordinal = authority_evidence_observations(evidence_id_sha256 ASC, evidence_ordinal ASC)
+ux_authority_evidence_observations_original_identity = authority_evidence_observations(evidence_id_sha256 ASC) WHERE observation_kind = 'rejected_original'
+ux_authority_evidence_observations_original_provider_key_nonce = authority_evidence_observations(provider_id ASC, provider_key_id ASC, nonce_sha256 ASC) WHERE observation_kind = 'rejected_original'
+ux_principal_binding_observations_binding_ordinal = principal_binding_observations(stable_principal_binding_id ASC, observation_ordinal ASC)
+idx_authority_block_audits_window_kind_binding = authority_block_audits(window_start ASC, record_shape ASC, binding_sha256 ASC, aggregation_key_sha256 ASC)
+ux_authority_block_audits_aggregation_ordinal = authority_block_audits(aggregation_key_sha256 ASC, aggregation_ordinal ASC)
+idx_authority_block_audits_global_sequence = authority_block_audits(global_sequence ASC)
+ux_task_authorization_decisions_invocation_phase = task_authorization_decisions(invocation_id ASC, phase ASC)
+ux_tool_admission_decisions_invocation_phase = tool_admission_decisions(invocation_id ASC, phase ASC)
+ux_containment_requests_operation_session = containment_requests(operation_id ASC, session_owner_or_claim_sha256 ASC)
+ux_containment_attempts_operation_session = containment_attempts(operation_id ASC, session_owner_or_claim_sha256 ASC)
+idx_containment_requests_state_order = containment_requests(requested_at ASC, request_id ASC)
+idx_tool_invocations_task_state_order = tool_invocations(operation_task_id ASC, state ASC, created_at ASC, invocation_id ASC)
+idx_tool_invocations_state_order = tool_invocations(state ASC, prepared_expires_at ASC, invocation_id ASC)
+idx_tool_invocations_retry = tool_invocations(retry_of_invocation_id ASC, invocation_id ASC) WHERE retry_of_invocation_id IS NOT NULL
+ux_tool_invocations_task_mutating_root_nonterminal = tool_invocations(operation_task_id ASC) WHERE effect = 'mutating' AND state IN ('prepared','dispatching')
+ux_tool_invocation_transitions_invocation_ordinal = tool_invocation_transitions(invocation_id ASC, ordinal ASC)
+ux_tool_invocation_transitions_event = tool_invocation_transitions(event_id ASC)
+idx_tool_invocation_transitions_task_sequence = tool_invocation_transitions(operation_task_id ASC, transition_sequence ASC)
+ux_tool_invocation_outcomes_transition = tool_invocation_outcomes(transition_id ASC)
+ux_tool_dispatch_claims_invocation = tool_dispatch_claims(invocation_id ASC)
+idx_tool_dispatch_claims_expiry = tool_dispatch_claims(expires_at ASC, invocation_id ASC)
 ```
 
 Every immutable/append-only table has exact `no_update` and `no_delete`
@@ -480,6 +638,210 @@ reserved schema-7 event types; storage-only transactions create them.
 All cyclic creation references use explicitly `DEFERRABLE INITIALLY DEFERRED`
 foreign keys and are checked before commit. Every other foreign key is
 `ON UPDATE RESTRICT ON DELETE RESTRICT`.
+
+### Normative schema-7 DDL appendix
+
+The following is the complete schema surface consumed by migration 0007. It is
+the normative column order and constraint inventory; the migration may use
+equivalent SQLite formatting but may not add, remove, rename, reorder, or
+retype a column. `T` means SQLite `TEXT`, `I` means SQLite `INTEGER`, and `?`
+means nullable. IDs are canonical lowercase UUID text unless named as a digest;
+digest columns are lowercase hexadecimal SHA-256 text with the frozen length
+and alphabet checks. JSON columns are compact canonical UTF-8 and have matching
+digest/count checks.
+
+```text
+task_capability_lease_versions:
+  lease_version_id T PK; lease_schema_version I; lease_family_id T; lease_version I; project_id T;
+  operation_task_id T FK tasks(task_id); stable_principal_binding_id T;
+  execution_target_id T; workspace_root_sha256 T; grants_json T;
+  grants_sha256 T; grants_count I; issued_at T; not_before T; expires_at T;
+  receipt_id T? FK authority_receipts(receipt_id); previous_lease_sha256 T?;
+  lease_sha256 T U; U(lease_family_id,lease_version)
+task_capability_lease_heads:
+  lease_family_id T PK; head_schema_version I; project_id T; operation_task_id T FK tasks(task_id);
+  stable_principal_binding_id T; execution_target_id T; workspace_root_sha256 T;
+  selected_lease_version_id T? FK task_capability_lease_versions(lease_version_id);
+  selected_lease_sha256 T?; selected_lease_version I?; head_kind T;
+  head_ordinal I; head_transition_id T; head_transition_sha256 T; updated_at T;
+  U(project_id,operation_task_id,stable_principal_binding_id,execution_target_id,workspace_root_sha256)
+task_capability_transitions:
+  transition_id T PK; transition_schema_version I; sequence I U; lease_family_id T FK task_capability_lease_heads(lease_family_id);
+  operation_task_id T FK tasks(task_id); head_ordinal I; from_head_kind T?; to_head_kind T; action T;
+  expected_head_json T; result_head_json T; selected_lease_sha256 T?;
+  receipt_id T? FK authority_receipts(receipt_id); expiry_observation_id T?
+    FK authority_expiry_observations(observation_id); effective_at T; actor T;
+  trace_id T; event_id T U; event_sequence I; previous_sha256 T?;
+  transition_sha256 T U; U(lease_family_id,head_ordinal)
+  FK(event_sequence,event_id,operation_task_id)
+    harness_events(sequence,event_id,task_id)
+authority_receipts:
+  receipt_id T PK; receipt_schema_version I; evidence_id_sha256 T U; nonce_sha256 T; provider_id T;
+  provider_key_id T; action T; family_json T; prior_selected_json T;
+  prior_selected_sha256 T; prior_selected_count I; prior_effective_json T;
+  prior_effective_sha256 T; prior_effective_count I; result_selected_json T;
+  result_selected_sha256 T; result_selected_count I; result_effective_json T;
+  result_effective_sha256 T; result_effective_count I; old_lease_sha256 T?;
+  new_lease_sha256 T?; result_lease_sha256 T?; evidence_issued_at T;
+  evidence_expires_at T; presented_bytes_sha256 T; transition_id T U;
+  audit_id T U FK authority_block_audits(audit_id); accepted_once I;
+  external_reference T?; receipt_sha256 T U;
+  U(provider_id,provider_key_id,nonce_sha256)
+authority_expiry_observations:
+  observation_id T PK; observation_schema_version I; lease_family_id T FK task_capability_lease_heads(lease_family_id);
+  expected_head_json T; result_head_json T; selected_grants_json T;
+  selected_grants_sha256 T; selected_grants_count I; effective_grants_json T;
+  effective_grants_sha256 T; effective_grants_count I; expired_lease_sha256 T;
+  before_at T; effective_at T; after_at T; transition_id T U;
+  audit_id T U FK authority_block_audits(audit_id);
+  previous_sha256 T?; observation_sha256 T U
+authority_evidence_observations:
+  observation_id T PK; observation_schema_version I; evidence_id_sha256 T; nonce_sha256 T; provider_id T;
+  provider_key_id T; presented_bytes_sha256 T; observation_kind T; effective_at T;
+  evidence_ordinal I; previous_sha256 T?; linked_block_audit_id T?
+    FK authority_block_audits(audit_id);
+  observation_sha256 T U; U(evidence_id_sha256,evidence_ordinal)
+principal_binding_observations:
+  observation_id T PK; observation_schema_version I; stable_principal_binding_id T; old_key_id T;
+  old_hmac_sha256 T; new_key_id T; new_hmac_sha256 T; effective_at T;
+  observation_ordinal I; previous_sha256 T?; observation_sha256 T U;
+  U(stable_principal_binding_id,observation_ordinal)
+authority_time_high_water:
+  singleton I PK CHECK(singleton=1); high_water_schema_version I; high_water_at T; last_fact_kind T;
+  last_fact_id T; last_fact_sha256 T; version I
+task_authorization_decisions:
+  authorization_id T PK; authorization_schema_version I; invocation_id T FK tool_invocations(invocation_id);
+  phase T; request_sha256 T; tool_binding_sha256 T; transition_intent_sha256 T;
+  lease_family_id T; lease_version_id T?; lease_sha256 T?;
+  required_grants_json T; required_grants_sha256 T; required_grants_count I;
+  effective_grants_json T; effective_grants_sha256 T; effective_grants_count I;
+  head_transition_sha256 T; effective_at T; authorization_sha256 T U;
+  U(invocation_id,phase)
+tool_admission_decisions:
+  admission_id T PK; admission_schema_version I; invocation_id T FK tool_invocations(invocation_id); phase T;
+  decision_code T; evidence_json T; evidence_sha256 T; evidence_count I;
+  admission_sha256 T U; U(invocation_id,phase)
+authority_block_audits:
+  audit_id T PK; audit_schema_version I; record_shape T; window_start T; aggregation_key_sha256 T;
+  aggregation_ordinal I; public_reason T; internal_reason T; operation_task_id T FK tasks(task_id);
+  binding_sha256 T;
+  previous_sha256 T?; global_sequence I U; occurrence_count I; payload_json T;
+  payload_sha256 T; evidence_observation_sha256 T?; created_at T;
+  event_id T U; event_sequence I; record_sha256 T U;
+  FK(event_sequence,event_id,operation_task_id)
+    harness_events(sequence,event_id,task_id)
+containment_requests:
+  request_id T PK; request_schema_version I; operation_id T; project_id T;
+  operation_task_id T FK tasks(task_id); stable_principal_binding_id T;
+  execution_target_id T; workspace_root_sha256 T; dispatch_claim_id T?;
+  session_owner_or_claim_sha256 T; trigger_kind T; trigger_sha256 T;
+  binding_sha256 T; required_grants_sha256 T; required_grants_count I;
+  trigger_head_transition_id T?; trigger_head_transition_sha256 T?;
+  head_evidence_sha256 T; effective_authority_at T; requested_at T;
+  event_id T U; event_sequence I;
+  previous_request_sha256 T?; request_sha256 T U;
+  U(operation_id,session_owner_or_claim_sha256);
+  FK(event_sequence,event_id,operation_task_id)
+    harness_events(sequence,event_id,task_id)
+containment_attempts:
+  attempt_id T PK; attempt_schema_version I; request_id T FK containment_requests(request_id); operation_id T;
+  project_id T; operation_task_id T FK tasks(task_id); execution_target_id T;
+  workspace_root_sha256 T; session_owner_or_claim_sha256 T; attempt_ordinal I;
+  backend_attempt_claim_sha256 T?; state T; attempted_at T;
+  previous_attempt_sha256 T?; outcome_sha256 T U;
+  U(operation_id,session_owner_or_claim_sha256)
+tool_invocations:
+  invocation_id T PK; invocation_schema_version I; operation_task_id T FK tasks(task_id);
+  operation_task_version I; project_id T; stable_principal_binding_id T;
+  principal_binding_hmac_key_id T; principal_binding_hmac_sha256 T;
+  execution_target_id T; workspace_root_sha256 T; adapter_id T; tool_name T;
+  effect T; arguments_sha256 T; arguments_byte_count I; arguments_item_count I;
+  request_sha256 T; tool_binding_sha256 T; required_grants_json T;
+  required_grants_sha256 T; required_grants_count I; deadline_at T;
+  prepared_expires_at T; retry_of_invocation_id T? FK tool_invocations(invocation_id);
+  prepare_authorization_id T? FK task_authorization_decisions(authorization_id);
+  prepare_admission_id T? FK tool_admission_decisions(admission_id); state T;
+  state_version I; created_at T; updated_at T; dispatched_at T?; terminal_at T?;
+  actor T; trace_id T; current_transition_ordinal I
+tool_invocation_transitions:
+  transition_id T PK; transition_schema_version I; transition_sequence I U;
+  invocation_id T FK tool_invocations(invocation_id); operation_task_id T FK tasks(task_id);
+  ordinal I; from_state T?; to_state T; reason T; dispatch_proof T?;
+  authorization_id T? FK task_authorization_decisions(authorization_id);
+  authorization_sha256 T?; admission_id T? FK tool_admission_decisions(admission_id);
+  admission_sha256 T?; occurred_at T; actor T; trace_id T;
+  harness_event_id T; harness_event_sequence I; previous_transition_sha256 T?;
+  outcome_sha256 T?; transition_sha256 T U; U(invocation_id,ordinal);
+  FK(harness_event_sequence,harness_event_id,operation_task_id)
+    harness_events(sequence,event_id,task_id)
+tool_invocation_outcomes:
+  invocation_id T PK FK tool_invocations(invocation_id); outcome_schema_version I;
+  operation_task_id T FK tasks(task_id); terminal_transition_id T U
+    FK tool_invocation_transitions(transition_id); terminal_state T;
+  result_schema_version I?; digest_kind T; failure_code T?; tool_is_error I?;
+  complete_response_sha256 T?; complete_response_byte_count I?;
+  complete_response_item_count I?; untrusted_fragment_sha256 T?;
+  untrusted_fragment_byte_count I?; protocol_code I?; unknown_reason T?;
+  http_status_class I?; upstream_session_id_sha256 T?; json_rpc_id_sha256 T?;
+  adapter_id T; completed_at T; outcome_sha256 T U
+tool_dispatch_claims:
+  claim_id T PK; claim_schema_version I; invocation_id T FK tool_invocations(invocation_id);
+  worker_instance_hmac_sha256 T; nonce_sha256 T; claim_seconds I; claimed_at T;
+  expires_at T; released_at T?; release_kind T?;
+  transition_id T FK tool_invocation_transitions(transition_id); previous_claim_sha256 T?;
+  claim_sha256 T U; U(invocation_id)
+```
+
+No-session containment uses the non-null all-zero digest sentinel `0{64}`;
+SQLite NULL-unique behavior therefore cannot weaken at-most-once. Cross-table
+evidence identity and provider/key nonce collisions are enforced by the exact
+storage triggers `trg_authority_receipts_evidence_conflict`,
+`trg_authority_evidence_observations_evidence_conflict`,
+`trg_authority_receipts_nonce_conflict`, and
+`trg_authority_evidence_observations_nonce_conflict`; an index cannot span two
+SQLite tables. The two observation-original unique indexes are partial indexes
+with exact predicates `WHERE observation_kind = 'rejected_original'`, keyed respectively by
+`(evidence_id_sha256)` and `(provider_id, provider_key_id, nonce_sha256)`.
+Exact trigger names are
+`trg_<table>_no_update` and `trg_<table>_no_delete` for each immutable table in
+the inventory (the angle-bracket production is normative mechanical naming;
+mutable tables use only their specifically named CAS/no-delete guards),
+`trg_task_capability_lease_heads_insert_cas`,
+`trg_task_capability_lease_heads_update_cas`,
+`trg_authority_time_high_water_advance`, `trg_tool_invocations_state_cas`,
+`trg_tool_dispatch_claims_release_cas`, and
+`trg_<table>_canonical_checks` for each table. The allowed mutation matrix is:
+lease heads: insert/one exact-head CAS update only; high-water: singleton
+insert/monotonic advance only; invocations: repository state CAS only; claims:
+matching-owner release fields only; all other tables: insert only. Any other
+INSERT/UPDATE/DELETE path aborts with the storage-owned error.
+
+The foreign-key inventory is exact. All references shown in the appendix use
+`ON UPDATE RESTRICT ON DELETE RESTRICT`. Only these cycles are deferred:
+`task_capability_lease_versions.receipt_id -> authority_receipts.receipt_id`,
+`task_capability_transitions.receipt_id -> authority_receipts.receipt_id`,
+`task_capability_transitions.expiry_observation_id ->
+authority_expiry_observations.observation_id`,
+`authority_receipts.transition_id -> task_capability_transitions.transition_id`,
+`authority_expiry_observations.transition_id ->
+task_capability_transitions.transition_id`, and the prepare decision/admission
+references between `tool_invocations`, `task_authorization_decisions`, and
+`tool_admission_decisions`; each is `DEFERRABLE INITIALLY DEFERRED`. Every other
+listed FK is immediate. `prepare_authorization_id` and `prepare_admission_id`
+are deferred FKs to their respective tables; their nullability is permitted
+only during the mutually preallocated transaction and the commit-time insert
+guards require both non-null on every persisted prepared-or-later invocation.
+
+CHECK matrices are likewise closed: every `*_schema_version` equals integer
+`1`; every count is an integer within its named
+compiled bound; `accepted_once` is exactly `1`; head kinds, actions, phases,
+states, effects, reason/proof/outcome/record/trigger codes use only the retained
+closed E0 sets and ADR-0003 replacements explicitly named in this plan; nullable
+fields follow the retained complete edge/reason/proof/outcome matrix plus this
+plan's authorization/admission replacements; claim
+seconds are `1..1260` and E1 rows equal `660`; head/version/transition/evidence
+ordinals are nonnegative and contiguous. These checks, the canonical/digest
+triggers, and the mutation triggers above are the complete migration surface.
 
 ## Authority-block quotas
 
@@ -717,7 +1079,11 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-plan_review_status: pending-chatgpt-review
+predecessor_plan_candidate: ca045b97202aea50acd60b33b0baa2f83195f047
+predecessor_plan_review_request: plan-review-replacement-e1-ca045b97202a-1
+predecessor_plan_review_status: changes_requested
+predecessor_plan_review_findings: P0=0; P1=4; P2=1
+plan_review_status: correction-pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
 permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
