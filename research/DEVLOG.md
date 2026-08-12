@@ -2634,3 +2634,54 @@ production_impact: none
 remaining_work: validate, commit/push, and submit the second correction for third exact-SHA Web plan review
 next_action: do not create migration 7 or runtime code before plan acceptance
 ~~~
+
+## 2026-08-13 replacement-E1 fix2 review and third correction
+
+- The second documentation-only correction
+  `8ecb25dd7317636dcae6007cc9126ba6e9495761` was submitted under
+  `plan-review-replacement-e1-fix2-8ecb25dd7317-1`. ChatGPT Web returned
+  `changes_requested`, P0=0, P1=2, P2=2.
+- P1 required a complete local canonical digest registry plus exact payload
+  members for all six reserved Harness events, and removal of raw
+  `operation_task_id` from the E0-R digest-only `authority_block_audits` row.
+  P2 required the exact DispatchClaim claimed/expiry equation and removal of the
+  unsupported claim that a lease-version row stores task version.
+- The third linear correction addresses those findings by freezing exact domain,
+  schema, member, null, parsed-JSON, included/excluded, linked-child, and DAG
+  rules for every schema-7 authority/Tool/containment semantic digest; freezing
+  exact canonical payloads for the six reserved events; linking denial rows to a
+  unique Harness event while checking event sequence and canonical task digest;
+  setting `claimed_at` equal to dispatch authorization effective time and expiry
+  to exactly 660 seconds later without another clock; and correcting the lease
+  prose.
+- The correction remains documentation-only. Accepted schema remains 6 and
+  migrations 0001-0006 remain immutable. No migration 7, runtime, tests,
+  dependency, server, MCP, permanent-ref, deployment, experiment, E2+, or V4
+  behavior has been added or moved.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+plan_scope: replacement-e1-activating-implementation-plan
+implementation_authorized: replacement-e1-only-after-plan-acceptance
+implementation_present: false
+predecessor_plan_candidate: 8ecb25dd7317636dcae6007cc9126ba6e9495761
+predecessor_plan_parent: e5153e5bc0abe64595306634b90d1381efceafd9
+predecessor_plan_review_request: plan-review-replacement-e1-fix2-8ecb25dd7317-1
+predecessor_plan_review_status: changes_requested
+predecessor_plan_review_findings: P0=0; P1=2; P2=2
+plan_review_status: third-correction-pending-chatgpt-review
+review_status: pending-chatgpt-review
+implementation_review_status: not-started
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only activating plan candidate
+storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+dependency_impact: none
+production_impact: none
+remaining_work: validate, commit/push, and submit the third correction for the next exact-SHA Web plan review
+next_action: do not create migration 7 or runtime code before exact plan acceptance
+~~~

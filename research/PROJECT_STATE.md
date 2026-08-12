@@ -1,10 +1,10 @@
 # Harness Gateway Project State
 
-Last updated: 2026-08-12
+Last updated: 2026-08-13
 
 State-source rule: all versioned sections before the final **Current
-replacement-E1 activating plan candidate (2026-08-12)** section are
-historical checkpoints. Only that final section is authoritative for the
+replacement-E1 third correction pending ChatGPT Web review (2026-08-13)**
+section are historical checkpoints. Only that final section is authoritative for the
 repository's present state.
 
 ## Mission
@@ -1689,7 +1689,7 @@ remaining_work: exact-SHA documentation closeout review, separately authorized p
 next_action: verify, commit, and push this closeout candidate, then submit its exact SHA; do not move refs or resume E1
 ~~~
 
-## Current replacement-E1 activating plan candidate (2026-08-12)
+## Current replacement-E1 third correction pending ChatGPT Web review (2026-08-13)
 
 The user explicitly authorized replacement-E1-only implementation preparation
 after the accepted E0-R authority rebaseline. Desktop Codex created the clean
@@ -1702,19 +1702,22 @@ was `ca045b97202aea50acd60b33b0baa2f83195f047` and received
 `plan-review-replacement-e1-ca045b97202a-1` with P0=0, P1=4, P2=1. Its first
 linear correction is `e5153e5bc0abe64595306634b90d1381efceafd9`; the fixed Web
 rereview `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` returned
-`changes_requested` with P0=0, P1=6, P2=1.
+`changes_requested` with P0=0, P1=6, P2=1. The second correction
+`8ecb25dd7317636dcae6007cc9126ba6e9495761` was reviewed under
+`plan-review-replacement-e1-fix2-8ecb25dd7317-1`; Web returned
+`changes_requested` with P0=0, P1=2, P2=2.
 
-The current second-correction candidate addresses those findings by freezing an
-initial-issue transaction with no placeholder head and explicit deferred FK
-edges, linking successful receipts/expiry observations to one lifecycle Harness
-event rather than denial audits, expanding typed receipt/authorization/
-principal-binding restart evidence and nullability matrices, making containment
-requests the complete binding carrier with request-digest-parity attempts,
-adding the three focused test files to the implementation allowlist, and
-freezing terminal/expiry recovery's one-clock high-water/CAS algorithm. It also
-freezes an independent selected-head-expiry proof digest, a literal trigger
-attachment and child-before-parent map, and the evidence original-record
-kind/domain/XOR linkage matrix.
+The current third-correction candidate addresses those four remaining findings:
+it freezes the complete schema-7 semantic-digest registry and exact payloads for
+all six reserved Harness event types; removes raw `operation_task_id` from the
+digest-only authority-block table and verifies its event task through the
+canonical task digest; freezes `claimed_at` to dispatch authorization time and
+`dispatch_claim_expires_at=claimed_at+660 seconds`; and removes the unsupported
+lease-version task-version claim. It retains the no-placeholder FK ordering,
+separate lifecycle/denial events, typed receipt/authorization/principal-binding
+restart evidence, request-digest containment parity, focused test allowlist,
+one-clock terminal/recovery algorithm, independent selected-head-expiry proof,
+literal trigger attachment map, and evidence original-record XOR matrix.
 
 The planned E1 slice activates only the deterministic offline `offline.echo` read-only
 binding. Mutating, session, process, workload-network, task-create, MCP
@@ -1724,10 +1727,11 @@ production Coding Tools changes remain disabled. The old dirty
 
 The candidate correction changes no runtime source, migration, dependency,
 server, production configuration, permanent ref, experiment ref, or deployed
-service. The baseline at predecessor `e5153e5bc0abe64595306634b90d1381efceafd9`
-passed CPython 3.11.15's 335-test suite with one existing Windows
-directory-link privilege skip and compileall. A third exact-SHA Web plan review is
-pending; implementation remains unstarted.
+service. The baseline and modified documentation-only candidate at predecessor
+`8ecb25dd7317636dcae6007cc9126ba6e9495761` passed CPython 3.11.15's
+335-test suite with one existing Windows directory-link privilege skip and
+compileall. The next exact-SHA Web plan review is pending; implementation
+remains unstarted.
 
 ~~~text
 change_origin: codex-bootstrap
@@ -1736,12 +1740,13 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-predecessor_plan_candidate: e5153e5bc0abe64595306634b90d1381efceafd9
-predecessor_plan_parent: ca045b97202aea50acd60b33b0baa2f83195f047
-predecessor_plan_review_request: plan-review-replacement-e1-fix1-e5153e5bc0ab-1
+predecessor_plan_candidate: 8ecb25dd7317636dcae6007cc9126ba6e9495761
+predecessor_plan_parent: e5153e5bc0abe64595306634b90d1381efceafd9
+predecessor_plan_review_request: plan-review-replacement-e1-fix2-8ecb25dd7317-1
 predecessor_plan_review_status: changes_requested
-predecessor_plan_review_findings: P0=0; P1=6; P2=1
-plan_review_status: second-correction-pending-chatgpt-review
+predecessor_plan_review_findings: P0=0; P1=2; P2=2
+plan_review_status: third-correction-pending-chatgpt-review
+review_status: pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
 permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
@@ -1752,6 +1757,6 @@ storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain 
 dependency_impact: none
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
-remaining_work: validate and submit the second correction for third exact-SHA Web plan review, then implementation only after acceptance
-next_action: commit/push one linear documentation-only correction and submit its exact plan SHA; do not create migration 7 before acceptance
+remaining_work: validate, commit/push, and submit the third correction for the next exact-SHA Web plan review, then implementation only after acceptance
+next_action: submit the next exact plan SHA after one linear documentation-only commit; do not create migration 7 before acceptance
 ~~~

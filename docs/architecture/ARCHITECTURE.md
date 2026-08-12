@@ -637,13 +637,16 @@ The candidate has no runtime or migration implementation yet. The first plan
 review returned P0=0, P1=4, P2=1; its exact correction
 `e5153e5bc0abe64595306634b90d1381efceafd9` was rereviewed under
 `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` and returned P0=0, P1=6, P2=1.
-The current second documentation-only correction freezes an executable initial-
-issue FK order with explicit deferred edges, separates successful lifecycle
-events from denial-only audits, expands receipt/authorization/principal-binding
-restart evidence, makes containment attempts request-digest-parity facts,
-adds the focused test files to the implementation allowlist, and freezes the
-single trusted-clock terminal/recovery algorithm. Runtime and migration work
-remain paused until a third exact-SHA Web review accepts the plan.
+The second correction `8ecb25dd7317636dcae6007cc9126ba6e9495761`
+was then reviewed under `plan-review-replacement-e1-fix2-8ecb25dd7317-1` and
+returned `changes_requested`, P0=0, P1=2, P2=2. The current third documentation-
+only correction addresses the remaining complete semantic-digest and six-event
+payload registry, removes raw operation-task identity from denial storage,
+freezes the DispatchClaim claimed/expiry equation, and removes the unsupported
+lease-version task-version claim. It preserves the executable FK order, typed
+restart evidence, containment parity, focused allowlist, and one-clock terminal/
+recovery algorithm from the prior correction. Runtime and migration work remain
+paused until the next exact-SHA Web review accepts the plan.
 
 ### V4 (planned)
 

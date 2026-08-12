@@ -1,8 +1,8 @@
 # Replacement E1: Transport-free Tool Broker and Single Policy Authority
 
-Status: second linear correction candidate after ChatGPT Web plan rereview
+Status: third linear correction candidate after ChatGPT Web fix2 review
 
-Date: 2026-08-12
+Date: 2026-08-13
 
 Required base: `b25cc7c476a76609b4051231a8da7a304d22c341`
 
@@ -420,13 +420,14 @@ presented evidence bytes -> authority_evidence_observation_sha256
 
 `request_sha256` binds caller-owned request semantics plus trusted task,
 principal-HMAC, target/workspace, adapter/tool/effect, tool-binding digest,
-required-grant digest/count, arguments digest/counts, fixed deadline and
-prepared expiry, retry identity, actor, and trace. It does not bind mutable
-lease/head/time/authorization/admission facts.
+required-grant digest/count, arguments digest/counts, fixed deadline, and retry
+identity. Audit actor/trace fields are excluded. Repository-derived `prepared_expires_at` and all
+mutable lease/head/time/authorization/admission facts are excluded.
 
 `tool_binding_sha256` binds only the binding schema, adapter, tool, effect,
-integration/enforcement-envelope digests, and exact required grants. It is
-non-authorizing. `authorization_sha256` is phase-separated (`prepare` or
+execution target, and exact required grants. Integration/enforcement readiness
+is separately typed admission evidence and is not silently folded into this
+binding digest. `authorization_sha256` is phase-separated (`prepare` or
 `dispatch`), non-transferable, and binds the complete E0-R field list reproduced
 in the decision-table appendix: operation-task/version, expected/authorized
 invocation state/version, preallocated transition identity/intent, stable
@@ -437,6 +438,508 @@ and phase. `admission_sha256` independently binds the same operation/transition
 intent, task/version, phase, trusted-time reference, and its finite
 task/kill-switch/integration/enforcement/quota/deadline/cancellation/
 adapter-budget evidence. Neither digest depends on the final transition digest.
+
+### Normative semantic-digest registry
+
+This registry is the sole schema-7 semantic-digest source. It replaces broad
+E0 prose and mutable line references. Every preimage is one JSON object with
+exact members `schema_version=1`, `digest_domain=<literal below>`, followed by
+only the additional members listed below. The serializer is exactly
+`json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",",":"))`
+encoded as UTF-8; SHA-256 is lowercase hexadecimal over those bytes with no
+prefix or suffix. This JSON-object rule has one explicit exception: the
+input-only byte digests named in the Tool and direct-input sections hash their
+validated canonical UTF-8 bytes exactly as stated there; their domain literal is
+a contract label and is not silently prepended. Stored canonical `*_json` text
+is parsed and included as its JSON value under the same member name, never as a
+double-encoded string.
+Optional members are never omitted and use JSON `null`; canonical empty tuples
+are `[]` with count zero. Integer members are JSON integers. Row-specific
+`*_schema_version` columns supply `schema_version` and are not duplicated under
+their column name. The digest column itself, SQLite-generated sequences, event
+sequences, and mutable projections are excluded unless an exact list below
+explicitly names a subordinate digest or identity. Every other listed member is
+included exactly once.
+
+Authority projection digests are frozen as follows:
+
+- `grants_sha256`, domain `harness.gateway.authority.grants.v1`: `grants_json`,
+  `grants_count`. `grants_json` is the sorted unique array of objects whose exact
+  keys are `capability`, `resource_kind`, and `resource_identity_digest`. The
+  closed typed prefixes are exactly `required_`, `effective_`,
+  `prior_selected_`, `prior_effective_`, `result_selected_`,
+  `result_effective_`, `proposed_`, and `missing_`; each stored
+  `*_grants_json` maps to preimage key `grants_json` and each stored
+  `*_grants_count` maps to preimage key `grants_count`. The algorithm and domain
+  do not change by prefix.
+- `expected_head_sha256` and `current_head_sha256`, domain
+  `harness.gateway.authority.head-snapshot.v1`: `head_kind`,
+  `selected_lease_version_id`, `selected_lease_sha256`,
+  `selected_lease_version`, `head_ordinal`, `head_transition_id`, and
+  `head_transition_sha256`. The nonpersisted never-issued expected sentinel is
+  the separately frozen `0{64}` value and is never produced by hashing a row.
+  Every persisted current/expected head JSON and digest must equal the selected
+  head projection at its referenced transition; a transition's expected-head
+  digest is the current snapshot digest read before its CAS.
+- `result_head_sha256`, domain
+  `harness.gateway.authority.head-result-intent.v1`: `head_kind`,
+  `selected_lease_version_id`, `selected_lease_sha256`,
+  `selected_lease_version`, `head_ordinal`, and the preallocated
+  `head_transition_id`. `result_head_json` has exactly those six keys and never
+  contains `head_transition_sha256`; the completed transition digest is written
+  separately to the head projection after it is computed. The resulting head
+  row's selected lease/version/ordinal and transition ID must equal this result
+  intent, while its completed `head_transition_sha256` is the committed
+  `authority_transition_sha256`. This exclusion is what prevents a
+  result-head/transition digest cycle.
+- `lease_sha256`, domain `harness.gateway.authority.lease.v1`:
+  `lease_version_id`, `lease_family_id`, `lease_version`, `project_id`,
+  `operation_task_id`, `stable_principal_binding_id`,
+  `principal_binding_hmac_key_id`, `principal_binding_hmac_sha256`,
+  `execution_target_id`, `workspace_root_sha256`, `grants_sha256`,
+  `grants_count`, `issued_at`, `not_before`, `expires_at`, `receipt_id`, and
+  `previous_lease_sha256`. `grants_json` is committed through `grants_sha256`;
+  heads, events, receipt digests, and lifecycle state are excluded.
+- `receipt_sha256`, domain `harness.gateway.authority.receipt.v1`: `receipt_id`,
+  `provider_id`, `provider_key_id`, `action`, `lease_family_id`,
+  `expected_head_transition_sha256`, `project_id`, `operation_task_id`,
+  `stable_principal_binding_id`, `principal_binding_hmac_key_id`,
+  `principal_binding_hmac_sha256`, `execution_target_id`,
+  `workspace_root_sha256`, `prior_selected_grants_json`,
+  `prior_selected_grants_sha256`, `prior_selected_grants_count`,
+  `prior_effective_grants_json`, `prior_effective_grants_sha256`,
+  `prior_effective_grants_count`, `result_selected_grants_json`,
+  `result_selected_grants_sha256`, `result_selected_grants_count`,
+  `result_effective_grants_json`, `result_effective_grants_sha256`,
+  `result_effective_grants_count`, `proposed_grants_json`,
+  `proposed_grants_sha256`, `proposed_grants_count`, `old_lease_sha256`,
+  `new_lease_sha256`, `result_selected_lease_sha256`, `source_now`,
+  `authority_time_high_water_before`, `effective_authority_at`,
+  `authority_time_high_water_after`, `authority_time_version`,
+  `evidence_issued_at`, `evidence_expires_at`, `evidence_id_sha256`,
+  `nonce_sha256`, `presented_bytes_sha256`, `evidence_comparison_sha256`,
+  `consumption_outcome`, `authority_transition_id`,
+  `authority_audit_event_id`, and `external_reference`.
+  `authority_audit_event_sequence` and the digest itself are excluded.
+- `authority_transition_sha256`, domain
+  `harness.gateway.authority.transition.v1`: `transition_id`, `lease_family_id`,
+  `operation_task_id`, `head_ordinal`, `from_head_kind`, `to_head_kind`,
+  `action`, `expected_head_json`, `expected_head_sha256`, `result_head_json`,
+  `result_head_sha256`, `selected_lease_version_id`, `selected_lease_sha256`,
+  `receipt_id`, `receipt_sha256`, `expiry_observation_id`,
+  `expiry_observation_sha256`, `source_now`,
+  `authority_time_high_water_before`, `effective_authority_at`,
+  `authority_time_high_water_after`, `authority_time_version`, `actor`,
+  `trace_id`, `event_id`, and `previous_sha256`. Storage `sequence`,
+  `event_sequence`, and the digest itself are excluded. `receipt_sha256` is
+  read from the linked receipt when `receipt_id` is non-null;
+  `expiry_observation_sha256` is read from the linked expiry observation when
+  `expiry_observation_id` is non-null; the exact receipt/expiry XOR makes the
+  other pair JSON `null`.
+- `authority_expiry_observations.observation_sha256`, domain
+  `harness.gateway.authority.expiry-observation.v1`: `observation_id`,
+  `lease_family_id`, `operation_task_id`, `expected_head_json`,
+  `expected_head_sha256`, `result_head_json`, `result_head_sha256`,
+  `prior_selected_grants_json`, `prior_selected_grants_sha256`,
+  `prior_selected_grants_count`, `prior_effective_grants_json`,
+  `prior_effective_grants_sha256`, `prior_effective_grants_count`,
+  `result_selected_grants_json`, `result_selected_grants_sha256`,
+  `result_selected_grants_count`, `result_effective_grants_json`,
+  `result_effective_grants_sha256`, `result_effective_grants_count`,
+  `expired_lease_sha256`, `source_now`, `authority_time_high_water_before`,
+  `effective_authority_at`, `authority_time_high_water_after`,
+  `authority_time_version`, `observation_ordinal`, `previous_sha256`,
+  `authority_transition_id`, and `authority_audit_event_id`.
+  `authority_audit_event_sequence` and the digest itself are excluded.
+- `authority_evidence_observations.observation_sha256`, domain
+  `harness.gateway.authority.evidence-observation.v1`: `observation_id`,
+  `evidence_id_sha256`, `nonce_sha256`, `provider_id`, `provider_key_id`,
+  `presented_bytes_sha256`, `action`, `lease_family_id`, `project_id`,
+  `operation_task_id`, `stable_principal_binding_id`, `execution_target_id`,
+  `workspace_root_sha256`, `expected_head_transition_sha256`,
+  `presented_comparison_sha256`, `original_match_domain`,
+  `original_record_kind`, `original_receipt_id`, `original_observation_id`,
+  `original_comparison_sha256`, `proposed_grants_sha256`,
+  `proposed_grants_count`, `evidence_issued_at`, `evidence_expires_at`,
+  `principal_binding_hmac_key_id`, `principal_binding_hmac_sha256`,
+  `observation_kind`, `source_now`, `authority_time_high_water_before`,
+  `effective_authority_at`, `authority_time_high_water_after`,
+  `authority_time_version`, `evidence_ordinal`, `previous_sha256`,
+  `linked_block_audit_id`, and `event_id`. `event_sequence` and the digest itself
+  are excluded.
+- `principal_binding_observations.observation_sha256`, domain
+  `harness.gateway.authority.principal-binding-observation.v1`:
+  `observation_id`, `lease_family_id`, `project_id`, `operation_task_id`,
+  `stable_principal_binding_id`, `execution_target_id`,
+  `workspace_root_sha256`, `old_provider_id`, `old_provider_key_id`,
+  `old_principal_binding_hmac_key_id`, `old_principal_binding_hmac_sha256`,
+  `new_provider_id`, `new_provider_key_id`,
+  `new_principal_binding_hmac_key_id`, `new_principal_binding_hmac_sha256`,
+  `trusted_equality_evidence_sha256`, `current_head_json`,
+  `current_head_sha256`, `current_head_ordinal`, `current_head_transition_id`,
+  `current_head_transition_sha256`, `source_now`,
+  `authority_time_high_water_before`, `effective_authority_at`,
+  `authority_time_high_water_after`, `authority_time_version`, `actor`,
+  `trace_id`, `observation_ordinal`, `previous_sha256`, and `event_id`.
+  `event_sequence` and the digest itself are excluded.
+- `trusted_equality_evidence_sha256`, domain
+  `harness.gateway.authority.principal-binding-equality.v1`: `lease_family_id`,
+  `project_id`, `operation_task_id`, `stable_principal_binding_id`,
+  `execution_target_id`, `workspace_root_sha256`, `old_provider_id`,
+  `old_provider_key_id`, `old_principal_binding_hmac_key_id`,
+  `old_principal_binding_hmac_sha256`, `new_provider_id`,
+  `new_provider_key_id`, `new_principal_binding_hmac_key_id`,
+  `new_principal_binding_hmac_sha256`, `current_head_sha256`, and
+  `current_head_transition_sha256`.
+
+The exact evidence-ID, evidence-comparison, nonce, and presented-byte digest
+preimages and domains frozen in **Trusted authority channel and lifecycle** are
+also normative registry entries; no later row may reinterpret them.
+
+The digest-only denial surface uses two non-row helper digests. Canonical
+identifier digests use domain `harness.gateway.identifier.v1` with exact members
+`identifier_kind` and `identifier_text`; `identifier_kind` is closed to
+`project`, `stable_principal_binding`, `provider`, `provider_key`,
+`tool_invocation`, `authority_receipt`, `upstream_session`, and `json_rpc`.
+The last two kinds are used only by the retained direct-input outcome fields;
+they obey the same exact-text validation and byte bounds. They produce the persisted
+`project_sha256`, `stable_principal_binding_sha256`, `provider_id_sha256`,
+`provider_key_id_sha256`, `invocation_id_sha256`, and `receipt_id_sha256`.
+`operation_task_sha256`, `execution_target_sha256`, and `workspace_root_sha256`
+reuse the exact resource-identity digests frozen above. The identifier helper
+uses UTF-8 bytes of the exact canonical text without trimming, case folding, or
+Unicode normalization; values are validated before hashing. `binding_sha256`, domain
+`harness.gateway.authority.block-binding.v1`, has exact members
+`project_sha256`, `operation_task_sha256`,
+`stable_principal_binding_sha256`, `execution_target_sha256`, and
+`workspace_root_sha256`. `aggregation_key_sha256`, domain
+`harness.gateway.authority.block-aggregation-key.v1`, has exact members
+`record_kind`, `public_reason`, `internal_reason`, `binding_sha256`,
+`invocation_id_sha256`, `request_sha256`, `tool_binding_sha256`,
+`required_grants_sha256`, `required_grants_count`, `missing_grants_sha256`,
+`missing_grants_count`, `authority_action`, `provider_id_sha256`,
+`provider_key_id_sha256`, `expected_head_transition_sha256`,
+`receipt_id_sha256`, `presented_receipt_sha256`, `evidence_id_sha256`,
+`nonce_sha256`, and `evidence_observation_sha256`; the record-kind matrix makes
+inapplicable members JSON `null`, and `window_start` is intentionally excluded.
+
+`authority_block_audits.record_sha256` (the authority-block-audit digest), domain
+`harness.gateway.authority.block-audit.v1`, has exact members `audit_id`,
+`record_kind`, `record_shape`, `window_start`, `aggregation_key_sha256`,
+`aggregation_ordinal`, `public_reason`, `internal_reason`, `project_sha256`,
+`operation_task_sha256`, `stable_principal_binding_sha256`,
+`execution_target_sha256`, `workspace_root_sha256`, `binding_sha256`,
+`source_now`, `authority_time_high_water_before`, `effective_authority_at`,
+`authority_time_high_water_after`, `authority_time_version`, `previous_sha256`,
+`occurrence_count`, `invocation_id_sha256`, `request_sha256`,
+`tool_binding_sha256`, `required_grants_sha256`, `required_grants_count`,
+`missing_grants_sha256`, `missing_grants_count`, `authority_action`,
+`provider_id_sha256`, `provider_key_id_sha256`,
+`expected_head_transition_sha256`, `receipt_id_sha256`,
+`presented_receipt_sha256`, `evidence_id_sha256`, `nonce_sha256`,
+`evidence_observation_sha256`, `created_at`, and `event_id`. `global_sequence`,
+`event_sequence`, and the digest itself are excluded. The preimage contains no
+raw task/resource/principal identity. The block record-kind matrix is closed:
+`record_shape` is exactly `full`, `delta`, or `saturation`; `public_reason` is
+exactly `capability_required`, `authority_unavailable`, or
+`operation_unavailable`; and `internal_reason` is exactly one of
+`missing_family_or_head`, `future_activation`, `expired`, `revoked`,
+`binding_mismatch`, `grant_missing`, `evidence_replay`, `ambiguous_head`,
+`untrusted_clock`, `audit_failure`, `quota`, or `saturation`. A
+`tool_authorization_denial` row has non-null
+`invocation_id_sha256`, `request_sha256`, `tool_binding_sha256`,
+`required_grants_sha256`, and `required_grants_count`; its missing-grant pair
+is non-null exactly for `capability_required` and all authority-change fields
+are JSON `null`. An `authority_change_denial` row has non-null
+`authority_action`, `provider_id_sha256`, `provider_key_id_sha256`,
+`expected_head_transition_sha256`, `receipt_id_sha256`,
+`presented_receipt_sha256`, `evidence_id_sha256`, and `nonce_sha256`; all Tool
+fields are JSON `null`, and `evidence_observation_sha256` is non-null exactly
+for a paired `rejected_original`, `conflicting_reuse`, or `replay_rejected`
+observation. `record_shape=full` requires `occurrence_count=1` and is the first row for its
+key; `record_shape=delta` requires `occurrence_count` in 1..255 and
+`public_reason=authority_unavailable`; `record_shape=saturation` requires
+`occurrence_count=1`, `public_reason=authority_unavailable`, internal reason
+`saturation`, and one row per aggregation key. Exact reason pairings are
+`capability_required/grant_missing`, `authority_unavailable` with
+`missing_family_or_head|expired|revoked|binding_mismatch|evidence_replay|
+ambiguous_head|untrusted_clock|audit_failure|quota|saturation`, and
+`operation_unavailable` with `future_activation`. A full/delta/saturation row
+uses the same typed nullability matrix as its record kind; only the delta shape
+may repeat a key after its full row.
+
+The closed `record_kind`/reason matrix is:
+
+```text
+record_kind=tool_authorization_denial:
+  capability_required/grant_missing       -> full or delta
+  operation_unavailable/future_activation -> full only
+  authority_unavailable/missing_family_or_head|untrusted_clock|audit_failure|quota
+                                           -> full, delta, or saturation
+record_kind=authority_change_denial:
+  authority_unavailable/expired|revoked|binding_mismatch|evidence_replay|ambiguous_head
+                                           -> full, delta, or saturation
+record_shape=saturation:
+  either record kind, public_reason=authority_unavailable,
+  internal_reason=saturation, occurrence_count=1, and no typed fields outside
+  that record kind's non-null set
+```
+No other public/internal/record-kind combination is admissible. The
+`missing_grants_*` pair is required only on the first Tool full row with
+`capability_required`; subsequent delta rows copy its digest/count.
+
+Block denial input-only commitments are explicit exceptions to raw-row
+reconstruction. `required_grants_sha256` is the canonical sorted grant-array
+bytes received from the validated ToolBinding under
+`harness.gateway.authority.block-required-grants.v1`;
+`missing_grants_sha256` is the canonical sorted array of required grants absent
+from the effective set under `harness.gateway.authority.block-missing-grants.v1`;
+`presented_receipt_sha256` is the SHA-256 of the validated canonical provider
+receipt envelope bytes under
+`harness.gateway.authority.block-presented-receipt.v1`. Grant arrays use the
+same bounded object keys and counts as `grants_sha256`; the receipt envelope
+uses the fixed provider envelope schema and byte bound. Domain labels are not
+prepended. Raw arrays/envelopes are discarded, and the block row stores only
+the digest and count (or JSON `null` when the matrix says inapplicable). Reopen
+verifies these commitments against the originating ToolBinding, receipt, or
+evidence-observation parent and aggregation key; it does not claim to recreate
+discarded raw bytes. This is the sole input-only exception to the typed-column
+digest recomputation rule.
+
+`restart_scan` source facts use domain
+`harness.gateway.containment.restart-scan.v1` with exact members `invocation_id`,
+`operation_state`, `operation_state_version`, `operation_transition_id`,
+`operation_transition_sha256`, `dispatch_claim_id`,
+`dispatch_claim_sha256`, `dispatch_claim_expires_at`,
+`stable_principal_binding_id`, `principal_binding_hmac_key_id`,
+`principal_binding_hmac_sha256`, `capability_lease_family_id`,
+`capability_lease_version_id`, `capability_lease_sha256`,
+`current_head_transition_id`, `current_head_transition_sha256`,
+`source_now`, and `authority_time_version`. For `restart_orphan`,
+`source_fact_id` is exactly the invocation ID and `source_fact_sha256` is this
+restart-scan digest; there is no process/session wrapper or caller input.
+
+Tool semantic digests are frozen as follows:
+
+- `arguments_sha256` is an input-only digest, not a row-JSON digest: it is
+  `sha256(canonical_arguments_utf8_bytes).hexdigest()` under the fixed
+  `harness.gateway.tool.arguments.v1` input-domain label (the label is not
+  prepended), with the exact stored `arguments_byte_count` and
+  `arguments_item_count` parity. The canonical bytes are bounded, validated
+  JSON and are discarded after hashing; no JSON member is reconstructed from
+  the digest.
+- `request_sha256`, domain `harness.gateway.tool.request.v1`: `invocation_id`,
+  `operation_task_id`, `operation_task_version`, `project_id`,
+  `stable_principal_binding_id`, `principal_binding_hmac_key_id`,
+  `principal_binding_hmac_sha256`, `execution_target_id`,
+  `workspace_root_sha256`, `adapter_id`, `tool_name`, `effect`,
+  `arguments_sha256`, `arguments_byte_count`, `arguments_item_count`,
+  `tool_binding_sha256`, `required_grants_sha256`, `required_grants_count`,
+  `deadline_at`, and `retry_of_invocation_id`. `actor` and `trace_id` are
+  audit-correlation fields and are explicitly excluded, as are
+  `prepared_expires_at`, all timestamps not listed, state/projections, current
+  authority, admission, and authorization are excluded.
+- `tool_binding_sha256`, domain `harness.gateway.tool.binding.v1`:
+  `adapter_id`, `tool_name`, `effect`, `execution_target_id`,
+  `required_grants_sha256`, and `required_grants_count`.
+- `authorized_transition_intent_sha256` and `transition_intent_sha256`, domain
+  `harness.gateway.tool.transition-intent.v1`: `invocation_id`,
+  `request_sha256`, `phase`, `invocation_expected_state`,
+  `invocation_expected_version`, `invocation_authorized_state`,
+  `invocation_authorized_version`, and `invocation_transition_id`.
+- `authorization_sha256`, domain taken exactly from
+  `authorization_domain=harness.gateway.authority.authorization.v1`:
+  `authorization_id`, `authorization_phase`, `invocation_id`, `request_sha256`,
+  `operation_task_id`, `operation_task_version`, `invocation_expected_state`,
+  `invocation_expected_version`, `invocation_authorized_state`,
+  `invocation_authorized_version`, `invocation_transition_id`,
+  `authorized_transition_intent_sha256`, `stable_principal_binding_id`,
+  `principal_binding_hmac_key_id`, `principal_binding_hmac_sha256`,
+  `execution_target_id`, `workspace_root_sha256`,
+  `capability_lease_family_id`, `capability_lease_version_id`,
+  `capability_lease_version`, `capability_lease_sha256`,
+  `current_head_ordinal`, `current_head_transition_id`,
+  `current_head_transition_sha256`, `tool_binding_sha256`,
+  `required_grants_json`, `required_grants_sha256`, `required_grants_count`,
+  `effective_grants_json`, `effective_grants_sha256`, `effective_grants_count`,
+  `source_now`, `authority_time_high_water_before`,
+  `effective_authority_at`, `authority_time_high_water_after`,
+  `authority_time_version`, and `decision`.
+- `evidence_sha256`, domain `harness.gateway.tool.admission-evidence.v1`:
+  `phase`, `evidence_json`, and `evidence_count`. `evidence_json` is a canonical
+  object with exactly these keys: `task_lifecycle`, `kill_switch`,
+  `integration_readiness`, `enforcement_readiness`, `quota_state`,
+  `deadline_state`, `cancellation_state`, and `adapter_budget`. Their closed
+  values are respectively `{created,active,blocked,completed,failed,cancelled}`,
+  `{clear,engaged}`, `{ready,unavailable}`, `{ready,unavailable}`,
+  `{within_budget,exhausted}`, `{within_deadline,expired}`,
+  `{not_cancelled,cancelled}`, and `{available,exhausted}`. `null` is allowed
+  only for a phase-inapplicable field: prepare/dispatch always supplies all
+  eight values. No raw catalog, policy, exception, or upstream message is
+  included.
+- `admission_sha256`, domain `harness.gateway.tool.admission.v1`:
+  `admission_id`, `invocation_id`, `phase`, `request_sha256`,
+  `operation_task_id`, `operation_task_version`, `invocation_expected_state`,
+  `invocation_expected_version`, `invocation_authorized_state`,
+  `invocation_authorized_version`, `invocation_transition_id`,
+  `transition_intent_sha256`, `evaluated_at`, `authority_time_version`,
+  `decision_code`, `evidence_json`, `evidence_sha256`, and `evidence_count`.
+  `decision_code` is closed to `allow`, `task_ineligible`, `kill_switch`,
+  `integration_unavailable`, `enforcement_unavailable`, `quota_exceeded`,
+  `deadline_expired`, `cancelled`, and `adapter_budget_exhausted`.
+- `tool_invocation_transitions.transition_sha256`, domain
+  `harness.gateway.tool.transition.v1`: `transition_id`, `invocation_id`,
+  `operation_task_id`, `ordinal`, `from_state`, `to_state`, `reason`,
+  `dispatch_proof`, `authorization_id`, `authorization_sha256`, `admission_id`,
+  `admission_sha256`, `occurred_at`, `claim_source_now`,
+  `claim_high_water_before`, `claim_effective_at`, `claim_high_water_after`,
+  `claim_authority_time_version`, `actor`, `trace_id`, `harness_event_id`,
+  `previous_transition_sha256`, and `outcome_sha256`. Storage
+  `transition_sequence`, `harness_event_sequence`, and the digest itself are
+  excluded.
+- `tool_invocation_outcomes.outcome_sha256`, domain
+  `harness.gateway.tool.outcome.v1`: `invocation_id`, `operation_task_id`,
+  `terminal_transition_id`, `dispatch_claim_id`, `dispatch_claim_sha256`,
+  `terminal_state`, `result_schema_version`, `digest_kind`, `failure_code`,
+  `tool_is_error`, `complete_response_sha256`, `complete_response_byte_count`,
+  `complete_response_item_count`, `untrusted_fragment_sha256`,
+  `untrusted_fragment_byte_count`, `protocol_code`, `unknown_reason`,
+  `http_status_class`, `upstream_session_id_sha256`, `json_rpc_id_sha256`,
+  `adapter_id`, and `completed_at`.
+- `tool_dispatch_claims.claim_sha256`, domain
+  `harness.gateway.tool.dispatch-claim.v1`: `claim_id`, `invocation_id`,
+  `worker_instance_hmac_sha256`, `nonce_sha256`, `claim_seconds`, `claimed_at`,
+  `dispatch_claim_expires_at`, `dispatch_transition_id`, and
+  `dispatch_transition_sha256`. Release fields, `previous_claim_sha256`, and the
+  digest itself are excluded; E1 requires `previous_claim_sha256=null`.
+
+Projection aliases are not additional digest families: every
+`prepare_authorization_sha256`/`dispatch_authorization_sha256` equals the linked
+`authorization_sha256`; every corresponding `prepare_admission_sha256`/
+`dispatch_admission_sha256` equals the linked `admission_sha256`; each phase's
+`*_capability_lease_sha256` equals the linked `lease_sha256`; and each
+`*_current_head_transition_sha256` equals the linked head transition digest.
+Readiness checks the IDs and aliases against their parent rows and never hashes
+an alias independently. `authority_time_high_water.last_fact_sha256` is also an
+alias selected by the closed `last_fact_kind` map to the authoritative digest
+of that fact, not a new preimage.
+
+The retained direct input digest contracts are closed. `arguments_sha256`,
+`complete_response_sha256`, and `untrusted_fragment_sha256` are respectively
+SHA-256 over validated canonical UTF-8 bytes under the literal input-domain
+labels `harness.gateway.tool.arguments.v1`,
+`harness.gateway.tool.complete-response.v1`, and
+`harness.gateway.tool.untrusted-fragment.v1`; the labels are not prepended, and
+the stored byte/item counts are exact parity witnesses.
+`upstream_session_id_sha256` and `json_rpc_id_sha256` use domain
+`harness.gateway.identifier.v1` with `identifier_kind` respectively
+`upstream_session` and `json_rpc` and exact canonical text. These raw inputs are
+never persisted. The parent outcome digest includes only the resulting 64-byte
+hex fields and their counts, never raw input.
+
+The containment `head_evidence_sha256`, request, trigger, direct-expiry-proof,
+outcome, attempt, and selected-head-proof digests use the exact domains/member
+lists in the local **Containment digests** and **Closed containment-trigger
+matrix** subsections below; those lists are normative parts of this registry,
+not external references. No retained E0 digest definition is imported by line
+number. Readiness recomputes every persisted row digest from the named typed
+columns, canonical parsed JSON, explicitly linked child rows, and frozen
+constant members. Input-only child digests?arguments, complete response,
+untrusted fragment, block required/missing grants, and presented receipt?are
+computed once from bounded canonical ingress bytes, persisted as digest/counts,
+and thereafter verified only by exact parent parity because raw bytes are
+intentionally absent.
+
+### Normative Harness-event payload registry
+
+All six schema-7 events use outer `HarnessEvent.schema_version=1`, the exact
+`event_type` below, `parent_event_id=null`, and compact canonical payload JSON
+under the same serializer. Every listed payload key is present; nullable values
+are JSON `null`. A source digest includes its preallocated event ID only when its
+exact registry member list names that ID, and every source excludes the storage-
+generated event sequence. The containment request is the explicit event-ID-
+excluded source digest. Each event payload binds the already-final source
+digest, so no cycle exists.
+
+- `authority.lifecycle_transitioned`: `payload_schema_version=1`,
+  `event_type`, `source_kind=task_capability_transition`, `transition_id`,
+  `transition_sha256`, `lease_family_id`, `head_ordinal`, `action`, `receipt_id`,
+  `receipt_sha256`, `expiry_observation_id`, `expiry_observation_sha256`, and
+  `authority_time_version`. Receipt and expiry members follow the exact XOR.
+- `authority.principal_binding_observed`: `payload_schema_version=1`,
+  `event_type`, `source_kind=principal_binding_observation`, `observation_id`,
+  `observation_sha256`, `lease_family_id`, `observation_ordinal`,
+  `current_head_transition_id`, `current_head_transition_sha256`, and
+  `authority_time_version`.
+- `authority.evidence_observed`: `payload_schema_version=1`, `event_type`,
+  `source_kind=authority_evidence_observation`, `observation_id`,
+  `observation_sha256`, `evidence_id_sha256`, `observation_kind`,
+  `evidence_ordinal`, `linked_block_audit_id`, and `authority_time_version`.
+- `authority.block_recorded`: `payload_schema_version=1`, `event_type`,
+  `source_kind=authority_block_audit`, `audit_id`, `record_sha256`,
+  `record_kind`, `record_shape`, `aggregation_key_sha256`,
+  `aggregation_ordinal`, `operation_task_sha256`, and `authority_time_version`.
+- `authority.containment_requested`: `payload_schema_version=1`, `event_type`,
+  `source_kind=containment_request`, `request_id`, `request_sha256`,
+  `operation_id`, `dispatch_claim_sha256`, `trigger_kind`, `trigger_sha256`,
+  `request_sequence`, and `authority_time_version`.
+- `tool.invocation_transitioned`: `payload_schema_version=1`, `event_type`,
+  `source_kind=tool_invocation_transition`, `transition_id`,
+  `transition_sha256`, `invocation_id`, `ordinal`, `from_state`, `to_state`,
+  `reason`, `authorization_sha256`, `admission_sha256`, `outcome_sha256`, and
+  `claim_authority_time_version`.
+
+Event-payload nullability is closed. Lifecycle has exactly one non-null pair:
+`receipt_id/receipt_sha256` for user receipt or `expiry_observation_id/expiry_observation_sha256`
+for expiry; the other pair is JSON `null`. Principal and evidence payload IDs,
+source digests, ordinals, and authority-time versions are non-null; evidence's
+`linked_block_audit_id` is non-null only for `rejected_original`,
+`conflicting_reuse`, and `replay_rejected`. A block payload has non-null
+`audit_id`, `record_sha256`, `record_kind`, `record_shape`, aggregation key and
+ordinal, and operation-task digest. A containment payload has non-null request
+ID/digest, operation ID, trigger kind/digest, request sequence, and authority
+version; its dispatch-claim digest is the request value and is non-null in E1.
+Tool event payloads copy the four nullable source-transition values exactly;
+`from_state` is JSON `null` only for ordinal-zero prepare. The closed matrix is:
+
+```text
+null -> prepared:
+  authorization_sha256/admission_sha256 non-null; outcome_sha256 null;
+  claim_authority_time_version null
+prepared -> dispatching:
+  authorization_sha256/admission_sha256 non-null; outcome_sha256 null;
+  claim_authority_time_version null
+prepared -> rejected|cancelled|timed_out:
+  authorization_sha256/admission_sha256 null; outcome_sha256 non-null;
+  claim_authority_time_version null
+dispatching -> succeeded|tool_error|protocol_error|outcome_unknown:
+  authorization_sha256/admission_sha256 null; outcome_sha256 non-null;
+  claim_authority_time_version non-null and equal to the source transition's
+  complete non-null claim-time four-tuple version
+```
+No other null combination is allowed. These are payload null rules, not
+optional-key rules: every key remains present as JSON `null` when allowed.
+
+Outer event parity is exact: lifecycle `occurred_at` equals the transition's
+`effective_authority_at`; principal/evidence events use their source
+`effective_authority_at`; block `created_at` equals its `effective_authority_at`
+and the event `occurred_at` equals both; containment uses
+`requested_at`; Tool uses transition `occurred_at`. Source-owned actor/trace
+values are copied where present; otherwise the repository writes the validated
+transaction actor/trace directly into the event. For every source except the
+digest-only denial row, outer `task_id` equals the typed source task and the
+composite FK proves sequence/event/task parity. A block event instead links by
+unique `event_id`; its parity trigger requires the stored `event_sequence` to
+equal that event's sequence and recomputes the canonical operation-task resource
+digest from outer `harness_events.task_id` to equal
+`authority_block_audits.operation_task_sha256`. The block row and payload never
+persist the raw task ID. The inherited core `harness_events.task_id` outer
+routing column is an explicit envelope exception required by immutable schema-1
+`HarnessEvent`; it is not copied into the denial source digest/payload, and the
+block parity trigger stores only its validated `operation_task_sha256`.
+Payloads contain no raw arguments, results, grants,
+paths, credentials, evidence, provider messages, external references, or
+exception text.
 
 ## Schema 7 exact inventory
 
@@ -467,7 +970,7 @@ tool_dispatch_claims
 ### Authority tables
 
 `task_capability_lease_versions` stores the immutable lease binding listed in
-ADR-0003: the complete stable family, task version, principal-HMAC key/digest,
+ADR-0003: the complete stable family binding, principal-HMAC key/digest,
 complete grants JSON/digest/count, validity, receipt identity, previous lease
 digest, and `lease_sha256`. Every version-created row has a non-null
 `receipt_id`; `UNIQUE(lease_family_id, lease_version)` and
@@ -536,8 +1039,9 @@ provider/nonce/bytes/action/family/task/principal/target/root projection,
 reference, effective trusted-time four-tuple, authority-time version, per-
 evidence ordinal, previous digest, optional deferred linked denial audit, one
 `authority.evidence_observed` event, and observation digest. The exact comparison
-preimage is the compact sorted-key JSON object with members
-`schema_version`, `digest_domain`, `provider_id`, `provider_key_id`,
+preimage is the compact sorted-key JSON object with exact
+`schema_version=1`,
+`digest_domain="harness.gateway.authority.evidence-comparison.v1"`, `provider_id`, `provider_key_id`,
 `evidence_id_sha256`, `nonce_sha256`, `presented_bytes_sha256`, `action`,
 `lease_family_id`, `expected_head_transition_sha256`, `project_id`,
 `operation_task_id`, `stable_principal_binding_id`, `principal_binding_hmac_key_id`,
@@ -625,7 +1129,8 @@ unique transition link. Authorization and admission are both preallocated before
 the invocation row and their invocation/transition foreign keys are deferred
 until commit.
 
-`authority_block_audits` is append-only and **denial-only**. Its explicit
+`authority_block_audits` is append-only, digest-only, and **denial-only**. It
+persists no raw operation-task/resource/principal identity. Its explicit
 `record_kind` is exactly `tool_authorization_denial` or
 `authority_change_denial`; successful lifecycle receipts and expiry observations
 use the shared `authority.lifecycle_transitioned` event instead. The table
@@ -703,8 +1208,9 @@ domains and member sets are:
   `capability_lease_sha256`, `required_grants_sha256`, `required_grants_count`,
   `source_fact_kind`, `source_fact_id`, `source_fact_sha256`, and
   `authority_time_version`. Every member is non-null for an E1 request.
-- `request_sha256`, domain `harness.gateway.containment.request.v1`: exact keys
-  `request_schema_version`, `operation_kind`, `operation_id`, `operation_state`,
+- `request_sha256`, domain `harness.gateway.containment.request.v1`:
+  `schema_version` is sourced from `request_schema_version`; the exact additional
+  keys are `request_id`, `operation_kind`, `operation_id`, `operation_state`,
   `operation_state_version`, `operation_transition_id`,
   `operation_transition_sha256`, `project_id`, `operation_task_id`,
   `operation_task_version`, `stable_principal_binding_id`,
@@ -721,12 +1227,14 @@ domains and member sets are:
   `authority_time_high_water_after`, `authority_time_version`, and
   `requested_at`. Storage sequence, event identity, predecessor, JSON bytes,
   and the digest itself are excluded.
-- `outcome_sha256`, domain `harness.gateway.containment.outcome.v1`: attempt
-  state, attempted time, backend-claim digest, terminal transition ID, terminal
-  outcome digest, request ID/digest, operation ID, and dispatch-claim ID/digest,
-  with nullable members present as JSON `null`.
-- `attempt_sha256`, domain `harness.gateway.containment.attempt.v1`: exact keys
-  `attempt_schema_version`, `attempt_id`, `request_id`, `request_sha256`,
+- `outcome_sha256`, domain `harness.gateway.containment.outcome.v1`: exact
+  additional keys `attempt_id`, `request_id`, `request_sha256`, `operation_id`,
+  `dispatch_claim_id`, `dispatch_claim_sha256`, `state`, `attempted_at`,
+  `backend_attempt_claim_sha256`, `terminal_transition_id`, and
+  `terminal_outcome_sha256`.
+- `attempt_sha256`, domain `harness.gateway.containment.attempt.v1`:
+  `schema_version` is sourced from `attempt_schema_version`; the exact additional
+  keys are `attempt_id`, `request_id`, `request_sha256`,
   `operation_id`, `dispatch_claim_id`, `dispatch_claim_sha256`,
   `attempt_ordinal`, `backend_attempt_claim_sha256`, `state`, `attempted_at`,
   `terminal_transition_id`, `terminal_outcome_sha256`, and `outcome_sha256`.
@@ -829,18 +1337,23 @@ are exact columns in the appendix and retain the complete E0 matrices.
 authority field. It stores claim ID, invocation, worker-instance HMAC, nonce
 digest, exact 660-second duration, claimed/expires/released times, release kind,
 dispatch-transition linkage, optional release-transition linkage, previous claim
-digest, and claim digest. An invocation has at most one claim in E1. Release
-fields are written only by the repository's matching-claim terminal/recovery CAS
+digest, and claim digest. An invocation has at most one claim in E1.
+`claimed_at` is exactly the linked dispatch authorization's
+`effective_authority_at`, `claim_seconds` is exactly `660`, and
+`dispatch_claim_expires_at` is exactly `claimed_at + 660 seconds` in canonical
+UTC; claim creation performs no second clock call. Release fields are written
+only by the repository's matching-claim terminal/recovery CAS
 and are reconstructible from the release transition; a released claim can never
 be reused for a second invocation or containment stop.
 
 E1 permits one claim per invocation, so `previous_claim_sha256` is always NULL.
-`claim_sha256` is `sha256(canonical_json_bytes).hexdigest()` over the immutable
-issue members `claim_schema_version`, `claim_id`, `invocation_id`,
+`claim_sha256` uses the registry serializer and domain
+`harness.gateway.tool.dispatch-claim.v1`; `schema_version` is sourced from
+`claim_schema_version`, and its immutable additional members are `claim_id`,
+`invocation_id`,
 `worker_instance_hmac_sha256`, `nonce_sha256`, `claim_seconds`, `claimed_at`,
 `dispatch_claim_expires_at`, `dispatch_transition_id`, and
-`dispatch_transition_sha256`, under digest domain
-`harness.gateway.tool.dispatch-claim.v1`. Mutable release fields are excluded
+`dispatch_transition_sha256`. Mutable release fields are excluded
 and validated as the separate one-time CAS projection. A worker-result path
 must prove its presented owner HMAC and nonce; expiry recovery reconstructs the
 stored claim and wins only its storage CAS, without requiring a live worker.
@@ -856,8 +1369,10 @@ are navigation aids), except the historical E0 expiry label is replaced
 byte-for-byte by `dispatch_claim_expired`, OAuth/approval authority failures are
 unreachable in E1, and capability shortage is the nonterminal
 `ToolAuthorizationBlock(capability_required)` rather than a Tool failure code.
-No other enum value or edge is admitted. The appendix columns realize that
-matrix directly.
+No other enum value or edge is admitted. That immutable blob supplies only
+these finite vocabularies and edge/nullability matrices; every schema-7 digest
+and event-payload definition comes exclusively from the local normative
+registries above. The appendix columns realize the retained matrix directly.
 
 ### Exact indexes and trigger families
 
@@ -969,7 +1484,8 @@ immediate `FOREIGN KEY ... ON UPDATE RESTRICT ON DELETE RESTRICT`, and `FKD` is
 that same clause followed by `DEFERRABLE INITIALLY DEFERRED`. The existing
 immutable `ux_harness_events_recovery_identity(sequence,event_id,task_id)` from
 migration 0004 is a required parent key for every composite Harness-event FK;
-0007 does not create a duplicate parent index.
+the block-audit event-ID exception uses the existing unique event-ID key. 0007
+does not create a duplicate parent index.
 
 Trigger attachment is deterministic. Every literal name below ending in
 `_insert_guard` is `BEFORE INSERT` on the table spelled between its `trg_`
@@ -1303,15 +1819,14 @@ authority_block_audits:
   audit_id T PK; audit_schema_version I; record_kind T; record_shape T; window_start T;
   aggregation_key_sha256 T; aggregation_ordinal I; public_reason T; internal_reason T;
   project_sha256 T; operation_task_sha256 T; stable_principal_binding_sha256 T;
-   execution_target_sha256 T; workspace_root_sha256 T; operation_task_id T FKI tasks(task_id);
-   binding_sha256 T; source_now T; authority_time_high_water_before T; effective_authority_at T;
+   execution_target_sha256 T; workspace_root_sha256 T; binding_sha256 T; source_now T; authority_time_high_water_before T; effective_authority_at T;
    authority_time_high_water_after T; authority_time_version I; previous_sha256 T?; global_sequence I U;
   occurrence_count I; invocation_id_sha256 T?; request_sha256 T?; tool_binding_sha256 T?;
   required_grants_sha256 T?; required_grants_count I?; missing_grants_sha256 T?; missing_grants_count I?;
   authority_action T?; provider_id_sha256 T?; provider_key_id_sha256 T?; expected_head_transition_sha256 T?;
   receipt_id_sha256 T?; presented_receipt_sha256 T?; evidence_id_sha256 T?; nonce_sha256 T?;
-  evidence_observation_sha256 T?; created_at T; event_id T; event_sequence I; record_sha256 T U;
-  FK(event_sequence,event_id,operation_task_id) FKI harness_events(sequence,event_id,task_id)
+  evidence_observation_sha256 T?; created_at T; event_id T FKI harness_events(event_id);
+  event_sequence I; record_sha256 T U
 
 containment_requests:
   request_id T PK; request_schema_version I; request_sequence I U; operation_kind T;
@@ -1489,10 +2004,12 @@ tuple is exactly transition reason `dispatch_outcome_ambiguous`, dispatch proof
 #### Exact event and FK parity
 
 The one lifecycle transaction creates one `authority.lifecycle_transitioned`
-event referenced by its receipt or expiry observation and transition. Principal,
-evidence, block, containment-request, and Tool-transition rows each reference
+event referenced by its receipt or expiry observation and transition. Principal, evidence, containment-request, and Tool-transition rows each reference
 their same-transaction event with the composite
-`(event_sequence,event_id,operation_task_id)` FK. Containment attempts are
+`(event_sequence,event_id,operation_task_id)` FK. The digest-only block row uses
+its immediate unique `event_id` FK plus trigger-checked event sequence and
+operation-task-resource-digest parity, so it never stores a raw task ID.
+Containment attempts are
 subordinate eventless facts by design; their request FK/digest is their audit
 link. Event task/type/payload and source-fact digest parity are trigger-checked.
 The existing migration-0004 composite parent key is required as stated above.
@@ -1581,10 +2098,14 @@ current exact lease/head/subset; separately recheck task/version, root/target,
 kill switch, binding/enforcement readiness, deadline/cancellation, concurrency,
 and positive adapter budget. It preallocates the dispatch transition, event,
 and claim identities and all intent/digest projections before persisting any
-phase row; inserts the `tool.invocation_transitioned` event, then dispatch
+phase row. `claimed_at` is exactly the dispatch authorization
+`effective_authority_at`; `claim_seconds` is exactly `660`; and
+`dispatch_claim_expires_at` is the canonical UTC timestamp obtained by adding
+exactly 660 seconds to `claimed_at`, without a second clock read, rounding, or
+configuration override. Dispatch then inserts the `tool.invocation_transitioned` event, then dispatch
 authorization and admission (their deferred transition links), then the
 dispatching transition (its event/auth/admission FKs are now valid), then the
-one 660-second `DispatchClaim` (its dispatch-transition FK is now valid), and
+exact 660-second `DispatchClaim` (its dispatch-transition FK is now valid), and
 finally the invocation projection and high-water mark. It reconstructs and
 commits before the adapter call, which occurs only after the transaction closes.
 
@@ -1658,7 +2179,9 @@ Initialization and every reopen verify:
 - exact migration checksum and complete table/index/trigger/autoindex/foreign-
   key inventory, including exact canonical SQL identity;
 - all canonical JSON, count, digest, timestamp, UUID, vocabulary, field-matrix,
-  and raw-column exclusions;
+  raw-column exclusions, six exact event payloads, and the claim equation
+  `claimed_at=dispatch_authorization.effective_authority_at` plus
+  `dispatch_claim_expires_at=claimed_at+660 seconds`;
 - lease-family binding uniqueness, consecutive versions/head ordinals,
   version/action classifier, expected/result CAS parity, old-version
   non-reactivation, selected/effective tuple semantics, and current head parity;
@@ -1787,12 +2310,13 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-predecessor_plan_candidate: e5153e5bc0abe64595306634b90d1381efceafd9
-predecessor_plan_parent: ca045b97202aea50acd60b33b0baa2f83195f047
-predecessor_plan_review_request: plan-review-replacement-e1-fix1-e5153e5bc0ab-1
+predecessor_plan_candidate: 8ecb25dd7317636dcae6007cc9126ba6e9495761
+predecessor_plan_parent: e5153e5bc0abe64595306634b90d1381efceafd9
+predecessor_plan_review_request: plan-review-replacement-e1-fix2-8ecb25dd7317-1
 predecessor_plan_review_status: changes_requested
-predecessor_plan_review_findings: P0=0; P1=6; P2=1
-plan_review_status: second-correction-pending-chatgpt-review
+predecessor_plan_review_findings: P0=0; P1=2; P2=2
+plan_review_status: third-correction-pending-chatgpt-review
+review_status: pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
 permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
@@ -1802,5 +2326,5 @@ runtime_impact: none; documentation-only activating plan candidate
 storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
 dependency_impact: none
 production_impact: none
-next_action: exact-SHA third plan review; do not create migration 7 or runtime code before acceptance
+next_action: next exact-SHA plan review; do not create migration 7 or runtime code before acceptance
 ```
