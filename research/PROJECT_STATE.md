@@ -1688,3 +1688,52 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 remaining_work: exact-SHA documentation closeout review, separately authorized permanent-ref normalization, and separate replacement-E1 authorization
 next_action: verify, commit, and push this closeout candidate, then submit its exact SHA; do not move refs or resume E1
 ~~~
+
+## Current replacement-E1 activating plan candidate (2026-08-12)
+
+The user explicitly authorized replacement-E1-only implementation preparation
+after the accepted E0-R authority rebaseline. Desktop Codex created the clean
+`task/post-v3-tool-broker-authority` branch from the freshly verified remote
+`bootstrap/codex` SHA `b25cc7c476a76609b4051231a8da7a304d22c341`.
+
+The documentation-only activating candidate is
+`docs/exec-plans/active/post-v3-tool-broker-authority.md`. It freezes the exact
+capability/resource vocabulary and wrapper mapping, immutable lease lifecycle,
+trusted authority evidence and high-water time, separate request/binding/
+authorization/admission digests, a sixteen-table schema-7 inventory, bounded
+denial quotas, transport-free Broker transactions, claim recovery, and the
+complete authority/reliability verification matrix.
+
+E1 currently activates only the deterministic offline `offline.echo`
+read-only binding. Mutating, session, process, workload-network, task-create,
+MCP transport, E2+, deployment, experiment, V4, model, Agent-loop, delegation,
+and production Coding Tools changes remain disabled. The old dirty
+`task/post-v3-tool-broker` worktree remains untouched read-only salvage.
+
+The candidate itself changes no runtime source, migration, dependency, server,
+production configuration, permanent ref, experiment ref, or deployed service.
+Exact CPython 3.11.15 baseline verification passed `335` tests with the one
+existing Windows directory-link privilege skip; compileall passed. Plan review
+is pending ChatGPT Web exact-SHA response.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+plan_scope: replacement-e1-activating-implementation-plan
+implementation_authorized: replacement-e1-only-after-plan-acceptance
+implementation_present: false
+plan_review_status: pending-chatgpt-review
+implementation_review_status: not-started
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only activating plan candidate
+storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+dependency_impact: none
+production_impact: none
+known_environment_skip: one existing Windows directory-link privilege fixture
+remaining_work: exact-SHA plan review, then implementation and independent review
+next_action: commit/push only this task branch and submit exact plan SHA; do not create migration 7 before acceptance
+~~~

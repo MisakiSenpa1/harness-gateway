@@ -2531,3 +2531,42 @@ production_impact: none
 remaining_work: exact-SHA documentation closeout review, separately authorized permanent-ref normalization, and separate replacement-E1 authorization
 next_action: verify, commit, and push this closeout candidate, then submit its exact SHA; do not move refs or resume E1
 ~~~
+
+## 2026-08-12 replacement-E1 activating plan candidate
+
+- The user authorized replacement-E1-only implementation preparation after the
+  accepted E0-R single-policy-authority rebaseline. The old dirty
+  `task/post-v3-tool-broker` tree remains read-only salvage.
+- Created the clean `task/post-v3-tool-broker-authority` branch from the fresh
+  remote `bootstrap/codex` SHA `b25cc7c476a76609b4051231a8da7a304d22c341`.
+- Added the documentation-only activating plan
+  `docs/exec-plans/active/post-v3-tool-broker-authority.md`. It freezes the
+  closed capability/resource vocabulary, one offline read-only wrapper,
+  immutable lease/head CAS lifecycle, trusted time, separate digest domains,
+  sixteen schema-7 tables, bounded denial audit, claim recovery, readiness, and
+  the full verification matrix.
+- Local CPython 3.11.15 baseline passed `335` tests with `OK (skipped=1)` and
+  compileall exit `0`. `git diff --check` passed. No runtime, migration,
+  dependency, server, MCP, deployment, experiment, permanent-ref, or
+  production change was made.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+plan_scope: replacement-e1-activating-implementation-plan
+implementation_authorized: replacement-e1-only-after-plan-acceptance
+implementation_present: false
+plan_review_status: pending-chatgpt-review
+implementation_review_status: not-started
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only activating plan candidate
+storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+dependency_impact: none
+production_impact: none
+remaining_work: exact-SHA plan review, then replacement-E1 implementation
+next_action: commit/push only this task branch; do not create migration 7 before plan acceptance
+~~~

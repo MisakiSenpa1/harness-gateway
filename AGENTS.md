@@ -246,6 +246,14 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
 - E1 is paused. The uncommitted local `task/post-v3-tool-broker` worktree is a
   read-only salvage source and must not be modified, committed, or pushed by
   E0-R.
+- The user subsequently authorized replacement-E1-only implementation
+  preparation. The clean `task/post-v3-tool-broker-authority` branch is based
+  on the remotely verified `b25cc7c476a76609b4051231a8da7a304d22c341` and its
+  activating candidate is
+  `docs/exec-plans/active/post-v3-tool-broker-authority.md`. The candidate is
+  documentation-only until exact-SHA ChatGPT Web plan review; no migration 7,
+  runtime source, permanent-ref movement, E2+, deployment, experiment, or V4
+  work has started.
 - After exact E0-R review, closeout, separately authorized permanent-ref
   normalization, and separate replacement-E1 authorization, E1 must restart on
   a clean `task/post-v3-tool-broker-authority` branch and selectively port the

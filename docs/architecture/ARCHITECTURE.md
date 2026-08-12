@@ -619,6 +619,23 @@ source. A clean replacement E1 branch requires E0-R closeout acceptance,
 separately authorized permanent-ref normalization, and separate implementation
 authorization. E2-E5 and V4 remain inactive.
 
+### Replacement E1 activating plan candidate
+
+The user has now authorized replacement-E1-only implementation preparation.
+Desktop Codex created the clean branch `task/post-v3-tool-broker-authority`
+from the remotely verified `b25cc7c476a76609b4051231a8da7a304d22c341`.
+The activating candidate is
+`docs/exec-plans/active/post-v3-tool-broker-authority.md`.
+
+The candidate freezes a single offline `offline.echo` read-only wrapper,
+Harness-owned capability leases and authorization, exact schema-7 storage,
+trusted-time high-water, digest-only denial/replay facts, and transport-free
+dispatch/recovery. It explicitly keeps mutating, session, process, workload
+network, task creation, MCP transport, E2+, deployment, experiment, models,
+Agent loops, delegation, and production Coding Tools changes unavailable.
+The candidate has no runtime or migration implementation yet and remains
+pending exact-SHA ChatGPT Web plan review.
+
 ### V4 (planned)
 
 - optional restricted Hermes-compatible worker
