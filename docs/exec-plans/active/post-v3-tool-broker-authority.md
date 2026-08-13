@@ -1,6 +1,6 @@
 # Replacement E1: Transport-free Tool Broker and Single Policy Authority
 
-Status: third linear correction candidate after ChatGPT Web fix2 review
+Status: fourth linear correction candidate after ChatGPT Web fix3 review
 
 Date: 2026-08-13
 
@@ -645,7 +645,7 @@ exactly `capability_required`, `authority_unavailable`, or
 `operation_unavailable`; and `internal_reason` is exactly one of
 `missing_family_or_head`, `future_activation`, `expired`, `revoked`,
 `binding_mismatch`, `grant_missing`, `evidence_replay`, `ambiguous_head`,
-`untrusted_clock`, `audit_failure`, `quota`, or `saturation`. A
+`untrusted_clock`, `audit_failure`, or `quota`. A
 `tool_authorization_denial` row has non-null
 `invocation_id_sha256`, `request_sha256`, `tool_binding_sha256`,
 `required_grants_sha256`, and `required_grants_count`; its missing-grant pair
@@ -656,37 +656,59 @@ are JSON `null`. An `authority_change_denial` row has non-null
 `presented_receipt_sha256`, `evidence_id_sha256`, and `nonce_sha256`; all Tool
 fields are JSON `null`, and `evidence_observation_sha256` is non-null exactly
 for a paired `rejected_original`, `conflicting_reuse`, or `replay_rejected`
-observation. `record_shape=full` requires `occurrence_count=1` and is the first row for its
-key; `record_shape=delta` requires `occurrence_count` in 1..255 and
-`public_reason=authority_unavailable`; `record_shape=saturation` requires
-`occurrence_count=1`, `public_reason=authority_unavailable`, internal reason
-`saturation`, and one row per aggregation key. Exact reason pairings are
+observation. `occurrence_count` is row-local, not cumulative. `record_shape=full`
+requires `occurrence_count=1` and is the first row for its chain key;
+`record_shape=delta` requires `occurrence_count` in 1..255 as the number of
+additional occurrences represented by that row, follows a full or earlier delta
+for the same chain key, and copies the chain's `record_kind`, public/internal
+reason pair, typed members, and `aggregation_key_sha256`. `record_shape=saturation`
+requires `occurrence_count=1` as a marker (not an occurrence), copies that same
+base identity and typed nullability, and is exactly one terminal quota marker for
+each `(window_start, record_kind, aggregation_key_sha256)` chain key. The shape,
+rather than a new reason value, records saturation; copied fields are not an
+external disclosure. Exact reason pairings are
 `capability_required/grant_missing`, `authority_unavailable` with
 `missing_family_or_head|expired|revoked|binding_mismatch|evidence_replay|
-ambiguous_head|untrusted_clock|audit_failure|quota|saturation`, and
+ambiguous_head|untrusted_clock|audit_failure|quota`, and
 `operation_unavailable` with `future_activation`. A full/delta/saturation row
-uses the same typed nullability matrix as its record kind; only the delta shape
-may repeat a key after its full row.
+uses the same typed nullability matrix as its record kind. Full is first; delta
+and the one terminal saturation row may repeat its key after it, and no row
+follows saturation.
 
 The closed `record_kind`/reason matrix is:
 
 ```text
 record_kind=tool_authorization_denial:
-  capability_required/grant_missing       -> full or delta
+  capability_required/grant_missing       -> full, delta, or saturation
   operation_unavailable/future_activation -> full only
   authority_unavailable/missing_family_or_head|untrusted_clock|audit_failure|quota
                                            -> full, delta, or saturation
 record_kind=authority_change_denial:
-  authority_unavailable/expired|revoked|binding_mismatch|evidence_replay|ambiguous_head
+  authority_unavailable/expired|revoked|binding_mismatch|ambiguous_head|quota
                                            -> full, delta, or saturation
+  authority_unavailable/evidence_replay    -> full only
 record_shape=saturation:
-  either record kind, public_reason=authority_unavailable,
-  internal_reason=saturation, occurrence_count=1, and no typed fields outside
-  that record kind's non-null set
+  either record kind eligible for aggregation, the same admissible public/internal
+  reason pair as its preceding chain, occurrence_count=1 as a marker, and no
+  typed fields outside that record kind's non-null set; the external response is
+  generic authority_unavailable and never includes exact missing grants
 ```
 No other public/internal/record-kind combination is admissible. The
 `missing_grants_*` pair is required only on the first Tool full row with
-`capability_required`; subsequent delta rows copy its digest/count.
+`capability_required`; subsequent delta and saturation rows copy its digest/count
+and retain the same stored reason pair. A saturation row is not rewritten to a
+new stored reason; its `record_shape` is the sole quota marker. The
+saturation-triggering transaction returns generic `authority_unavailable` and
+discloses no missing grants; the stored marker retains the prior pair solely for
+chain-key/digest parity. Subsequent presentations also return generic
+`authority_unavailable` and append nothing.
+
+Every authority-change denial paired one-to-one with a `rejected_original`,
+`conflicting_reuse`, or `replay_rejected` evidence observation is always
+`record_shape=full`, `aggregation_ordinal=0`, and never admits a delta or
+saturation successor. Its observation digest is part of the aggregation-key
+preimage, so each later observation necessarily forms a distinct full-row key;
+the generic global/window/per-kind quotas bound those rows independently.
 
 Block denial input-only commitments are explicit exceptions to raw-row
 reconstruction. `required_grants_sha256` is the canonical sorted grant-array
@@ -793,7 +815,7 @@ Tool semantic digests are frozen as follows:
   `dispatch_proof`, `authorization_id`, `authorization_sha256`, `admission_id`,
   `admission_sha256`, `occurred_at`, `claim_source_now`,
   `claim_high_water_before`, `claim_effective_at`, `claim_high_water_after`,
-  `claim_authority_time_version`, `actor`, `trace_id`, `harness_event_id`,
+  `claim_authority_time_version`, `actor`, `trace_id`,
   `previous_transition_sha256`, and `outcome_sha256`. Storage
   `transition_sequence`, `harness_event_sequence`, and the digest itself are
   excluded.
@@ -844,8 +866,8 @@ matrix** subsections below; those lists are normative parts of this registry,
 not external references. No retained E0 digest definition is imported by line
 number. Readiness recomputes every persisted row digest from the named typed
 columns, canonical parsed JSON, explicitly linked child rows, and frozen
-constant members. Input-only child digests?arguments, complete response,
-untrusted fragment, block required/missing grants, and presented receipt?are
+constant members. Input-only child digests (arguments, complete response,
+untrusted fragment, block required/missing grants, and presented receipt) are
 computed once from bounded canonical ingress bytes, persisted as digest/counts,
 and thereafter verified only by exact parent parity because raw bytes are
 intentionally absent.
@@ -853,9 +875,12 @@ intentionally absent.
 ### Normative Harness-event payload registry
 
 All six schema-7 events use outer `HarnessEvent.schema_version=1`, the exact
-`event_type` below, `parent_event_id=null`, and compact canonical payload JSON
-under the same serializer. Every listed payload key is present; nullable values
-are JSON `null`. A source digest includes its preallocated event ID only when its
+`event_type` below, and compact canonical payload JSON under the same serializer.
+The five authority/lifecycle event families use `parent_event_id=null`. The
+`tool.invocation_transitioned` family uses `parent_event_id=null` only for
+ordinal zero; every later ordinal points to the preceding transition event for
+the same invocation. Every listed payload key is present; nullable values are
+JSON `null`. A source digest includes its preallocated event ID only when its
 exact registry member list names that ID, and every source excludes the storage-
 generated event sequence. The containment request is the explicit event-ID-
 excluded source digest. Each event payload binds the already-final source
@@ -884,10 +909,29 @@ digest, so no cycle exists.
   `operation_id`, `dispatch_claim_sha256`, `trigger_kind`, `trigger_sha256`,
   `request_sequence`, and `authority_time_version`.
 - `tool.invocation_transitioned`: `payload_schema_version=1`, `event_type`,
-  `source_kind=tool_invocation_transition`, `transition_id`,
-  `transition_sha256`, `invocation_id`, `ordinal`, `from_state`, `to_state`,
-  `reason`, `authorization_sha256`, `admission_sha256`, `outcome_sha256`, and
-  `claim_authority_time_version`.
+  `source_kind=tool_invocation_transition`, `invocation_id`,
+  `operation_task_id`, `ordinal`, `from_state`, `to_state`, `reason`,
+  `dispatch_proof`, `adapter_id`, `tool_name`, `effect`, `arguments_sha256`,
+  `arguments_byte_count`, `arguments_item_count`, `request_sha256`,
+  `tool_binding_sha256`, `required_grants_sha256`, `required_grants_count`,
+  `authorization_id`, `authorization_sha256`, `admission_id`,
+  `admission_sha256`, `outcome_sha256`, `outcome_digest_kind`,
+  `outcome_schema_version`, `result_schema_version`, `complete_response_sha256`,
+  `complete_response_byte_count`, `complete_response_item_count`,
+  `untrusted_fragment_sha256`, `untrusted_fragment_byte_count`, `protocol_code`,
+  `failure_code`, `unknown_reason`, `http_status_class`,
+  `upstream_session_id_sha256`, `json_rpc_id_sha256`, `transition_sha256`,
+  `claim_source_now`, `claim_high_water_before`, `claim_effective_at`,
+  `claim_high_water_after`, and `claim_authority_time_version`.
+  `outcome_digest_kind` is sourced from `tool_invocation_outcomes.digest_kind`,
+  and `outcome_schema_version` is sourced from
+  `tool_invocation_outcomes.outcome_schema_version`. This local schema-7 payload
+  registry replaces rather than aliases E0's payload-key registry:
+  `payload_schema_version` replaces `audit_payload_schema_version`; E1 replaces
+  `policy_sha256` and required-scope members with `tool_binding_sha256` and the
+  complete required-grants pair; and no catalog digest payload member exists.
+  The retained E0 edge, proof, failure, unknown-reason, and outcome-nullability
+  matrices remain unchanged except for these explicit E1 replacements.
 
 Event-payload nullability is closed. Lifecycle has exactly one non-null pair:
 `receipt_id/receipt_sha256` for user receipt or `expiry_observation_id/expiry_observation_sha256`
@@ -899,8 +943,24 @@ source digests, ordinals, and authority-time versions are non-null; evidence's
 ordinal, and operation-task digest. A containment payload has non-null request
 ID/digest, operation ID, trigger kind/digest, request sequence, and authority
 version; its dispatch-claim digest is the request value and is non-null in E1.
-Tool event payloads copy the four nullable source-transition values exactly;
-`from_state` is JSON `null` only for ordinal-zero prepare. The closed matrix is:
+Tool event payloads use the complete local E1 member set above. Authorization
+and admission IDs are paired with their
+corresponding digests: each pair is either both non-null or both JSON `null`.
+Both pairs are non-null only on the two allow edges (`null -> prepared` and
+`prepared -> dispatching`) and are both null on every terminal edge; no half-null
+pair is admissible. `dispatch_proof` is JSON `null` for `null -> prepared` and
+`prepared -> dispatching`, `not_sent` for every pre-dispatch terminal edge, and
+the finite proof required by the retained E0 edge matrix for every post-dispatch
+terminal edge. The five claim-time members (`claim_source_now`,
+`claim_high_water_before`, `claim_effective_at`, `claim_high_water_after`, and
+`claim_authority_time_version`) are all JSON `null` except on dispatching-to-
+terminal and expiry-recovery transitions, where all five are non-null and parity
+checked. `outcome_sha256` and every outcome member are JSON `null` on nonterminal
+transitions. On a terminal transition, `outcome_sha256`, `outcome_digest_kind`,
+and `outcome_schema_version` are non-null; every other outcome member follows the
+exact digest-kind matrix, with inadmissible fields JSON `null` and required fields
+non-null. `from_state` is JSON `null` only for ordinal-zero prepare. The closed
+matrix is:
 
 ```text
 null -> prepared:
@@ -924,7 +984,10 @@ Outer event parity is exact: lifecycle `occurred_at` equals the transition's
 `effective_authority_at`; principal/evidence events use their source
 `effective_authority_at`; block `created_at` equals its `effective_authority_at`
 and the event `occurred_at` equals both; containment uses
-`requested_at`; Tool uses transition `occurred_at`. Source-owned actor/trace
+`requested_at`; Tool uses transition `occurred_at`. Tool ordinal zero has
+`parent_event_id=null`; every later Tool event has `parent_event_id` equal to the
+preceding same-invocation transition event ID, and readiness verifies that
+contiguous parent chain. Source-owned actor/trace
 values are copied where present; otherwise the repository writes the validated
 transaction actor/trace directly into the event. For every source except the
 digest-only denial row, outer `task_id` equals the typed source task and the
@@ -2050,9 +2113,11 @@ admission/readiness bound, not a purge authorization. When the database contains
 rows older than 30 days, readiness remains valid but new denial facts fail
 closed as `authority_unavailable` until a separately accepted archival design
 exists. A key admits one full row, up to eight count-deltas of at most 255 each,
-then exactly one saturation row. After saturation, later occurrences append
-nothing and return generic `authority_unavailable`. A quota that cannot admit
-the first saturation pair fails the whole transaction. Global/window/unique/
+then at most one terminal saturation marker. After saturation, later occurrences
+append nothing and return generic `authority_unavailable`; the saturation row
+itself also returns that generic result without exact missing grants. A quota
+that cannot admit the saturation event/row pair fails the whole transaction.
+Global/window/unique/
 per-kind counts and byte sizes are reconstructed at reopen from rows alone.
 
 ## Broker precedence and transactions
@@ -2310,12 +2375,12 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-predecessor_plan_candidate: 8ecb25dd7317636dcae6007cc9126ba6e9495761
-predecessor_plan_parent: e5153e5bc0abe64595306634b90d1381efceafd9
-predecessor_plan_review_request: plan-review-replacement-e1-fix2-8ecb25dd7317-1
+predecessor_plan_candidate: 2d920e57adb32eaab941b2d60ffb80b1d8770841
+predecessor_plan_parent: 8ecb25dd7317636dcae6007cc9126ba6e9495761
+predecessor_plan_review_request: plan-review-replacement-e1-fix3-2d920e57adb3-2
 predecessor_plan_review_status: changes_requested
-predecessor_plan_review_findings: P0=0; P1=2; P2=2
-plan_review_status: third-correction-pending-chatgpt-review
+predecessor_plan_review_findings: P0=0; P1=1; P2=1
+plan_review_status: fourth-correction-pending-chatgpt-review
 review_status: pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
@@ -2326,5 +2391,5 @@ runtime_impact: none; documentation-only activating plan candidate
 storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
 dependency_impact: none
 production_impact: none
-next_action: next exact-SHA plan review; do not create migration 7 or runtime code before acceptance
+next_action: next exact-SHA plan review using the committed Git-blob plan hash/byte count; do not create migration 7 or runtime code before acceptance
 ```

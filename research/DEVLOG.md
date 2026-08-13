@@ -2685,3 +2685,51 @@ production_impact: none
 remaining_work: validate, commit/push, and submit the third correction for the next exact-SHA Web plan review
 next_action: do not create migration 7 or runtime code before exact plan acceptance
 ~~~
+
+## 2026-08-13 replacement-E1 fix3 review and fourth correction
+
+- The third documentation-only correction
+  `2d920e57adb32eaab941b2d60ffb80b1d8770841` was submitted under
+  `plan-review-replacement-e1-fix3-2d920e57adb3-2`. ChatGPT Web verified the
+  exact commit object, parent, tree, and five-file allowlist, then returned
+  `changes_requested`, P0=0, P1=1, P2=1.
+- P1 required one coherent `authority_block_audits` full/delta/saturation chain
+  identity. P2 identified that the handoff reported Windows working-tree bytes
+  instead of the committed Git-blob plan bytes.
+- The fourth linear documentation correction makes `occurrence_count` row-local,
+  keeps the aggregation key/reason/typed commitments stable across delta and the
+  one terminal saturation marker, and returns generic `authority_unavailable`
+  without missing-grant disclosure for saturation. It also restores retained E0
+  Tool-event parent chaining and freezes the complete local E1 Tool payload with
+  explicit E0 replacements and closed nullability.
+- The correction changes no runtime, migration, test, dependency, MCP, server,
+  production configuration, permanent ref, experiment ref, deployment, E2+, or
+  V4 behavior. The next handoff will report the committed Git-blob hash and byte
+  count after creating one linear child of `2d920e57adb32eaab941b2d60ffb80b1d8770841`.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+plan_scope: replacement-e1-activating-implementation-plan
+implementation_authorized: replacement-e1-only-after-plan-acceptance
+implementation_present: false
+predecessor_plan_candidate: 2d920e57adb32eaab941b2d60ffb80b1d8770841
+predecessor_plan_parent: 8ecb25dd7317636dcae6007cc9126ba6e9495761
+predecessor_plan_review_request: plan-review-replacement-e1-fix3-2d920e57adb3-2
+predecessor_plan_review_status: changes_requested
+predecessor_plan_review_findings: P0=0; P1=1; P2=1
+plan_review_status: fourth-correction-pending-chatgpt-review
+review_status: pending-chatgpt-review
+implementation_review_status: not-started
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+runtime_impact: none; documentation-only activating plan candidate
+storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+dependency_impact: none
+production_impact: none
+remaining_work: validate, commit/push, and submit the fourth correction for exact-SHA Web plan review using committed Git-blob identity
+next_action: do not create migration 7 or runtime code before exact plan acceptance
+~~~

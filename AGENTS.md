@@ -258,11 +258,15 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` with P0=0, P1=6, P2=1.
   The second correction `8ecb25dd7317636dcae6007cc9126ba6e9495761`
   was reviewed under `plan-review-replacement-e1-fix2-8ecb25dd7317-1` and
-  returned `changes_requested`, P0=0, P1=2, P2=2. The current third-correction
-  candidate remains documentation-only and addresses the complete canonical
-  digest/event-payload registry, digest-only denial storage, exact DispatchClaim
-  time equation, and lease-version wording before any migration 7, runtime
-  source, permanent-ref movement, E2+, deployment, experiment, or V4 work starts.
+  returned `changes_requested`, P0=0, P1=2, P2=2. The third correction
+  `2d920e57adb32eaab941b2d60ffb80b1d8770841` was reviewed under
+  `plan-review-replacement-e1-fix3-2d920e57adb3-2` and returned
+  `changes_requested`, P0=0, P1=1, P2=1. The current fourth-correction candidate
+  remains documentation-only and closes the exact aggregation full/delta/
+  saturation identity, complete local Tool-event payload and parent-chain
+  parity, and committed-blob provenance correction before any migration 7,
+  runtime source, permanent-ref movement, E2+, deployment, experiment, or V4
+  work starts.
 - E0-R review, closeout, permanent-ref normalization, and separate
   replacement-E1 authorization are complete. The clean
   `task/post-v3-tool-broker-authority` branch now carries the documentation-only

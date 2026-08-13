@@ -639,14 +639,18 @@ review returned P0=0, P1=4, P2=1; its exact correction
 `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` and returned P0=0, P1=6, P2=1.
 The second correction `8ecb25dd7317636dcae6007cc9126ba6e9495761`
 was then reviewed under `plan-review-replacement-e1-fix2-8ecb25dd7317-1` and
-returned `changes_requested`, P0=0, P1=2, P2=2. The current third documentation-
-only correction addresses the remaining complete semantic-digest and six-event
-payload registry, removes raw operation-task identity from denial storage,
-freezes the DispatchClaim claimed/expiry equation, and removes the unsupported
-lease-version task-version claim. It preserves the executable FK order, typed
-restart evidence, containment parity, focused allowlist, and one-clock terminal/
-recovery algorithm from the prior correction. Runtime and migration work remain
-paused until the next exact-SHA Web review accepts the plan.
+returned `changes_requested`, P0=0, P1=2, P2=2. The third correction
+`2d920e57adb32eaab941b2d60ffb80b1d8770841` was reviewed under
+`plan-review-replacement-e1-fix3-2d920e57adb3-2` and returned
+`changes_requested`, P0=0, P1=1, P2=1. The current fourth documentation-only
+correction closes the exact aggregation full/delta/saturation identity,
+complete local Tool-event payload and parent-chain parity, and committed-blob
+provenance correction in addition to the prior semantic-digest and six-event
+payload registry, digest-only denial storage, DispatchClaim equation, and lease
+wording. It preserves the executable FK order, typed restart evidence, containment parity,
+focused allowlist, and one-clock terminal/recovery algorithm from the prior
+correction. Runtime and migration work remain paused until the next exact-SHA Web
+review accepts the plan.
 
 ### V4 (planned)
 

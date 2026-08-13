@@ -3,7 +3,7 @@
 Last updated: 2026-08-13
 
 State-source rule: all versioned sections before the final **Current
-replacement-E1 third correction pending ChatGPT Web review (2026-08-13)**
+replacement-E1 fourth correction pending ChatGPT Web review (2026-08-13)**
 section are historical checkpoints. Only that final section is authoritative for the
 repository's present state.
 
@@ -1689,7 +1689,7 @@ remaining_work: exact-SHA documentation closeout review, separately authorized p
 next_action: verify, commit, and push this closeout candidate, then submit its exact SHA; do not move refs or resume E1
 ~~~
 
-## Current replacement-E1 third correction pending ChatGPT Web review (2026-08-13)
+## Current replacement-E1 fourth correction pending ChatGPT Web review (2026-08-13)
 
 The user explicitly authorized replacement-E1-only implementation preparation
 after the accepted E0-R authority rebaseline. Desktop Codex created the clean
@@ -1707,8 +1707,19 @@ rereview `plan-review-replacement-e1-fix1-e5153e5bc0ab-1` returned
 `plan-review-replacement-e1-fix2-8ecb25dd7317-1`; Web returned
 `changes_requested` with P0=0, P1=2, P2=2.
 
-The current third-correction candidate addresses those four remaining findings:
-it freezes the complete schema-7 semantic-digest registry and exact payloads for
+The third correction `2d920e57adb32eaab941b2d60ffb80b1d8770841` was then
+reviewed under `plan-review-replacement-e1-fix3-2d920e57adb3-2`. Web verified
+the exact commit object, parent, tree, and five-file allowlist, and returned
+`changes_requested` with P0=0, P1=1, P2=1: the aggregation full/delta/saturation
+identity was still contradictory, and the handoff used a working-tree plan hash
+instead of the committed Git-blob hash.
+
+The current fourth-correction candidate closes those two findings. It additionally
+freezes one stable aggregation identity across full/delta/saturation rows,
+defines terminal saturation and generic external response semantics, and restores
+the complete local Tool-event payload and parent chain. The prior semantic-digest,
+event-payload, digest-only denial, DispatchClaim, and lease-wording corrections
+remain intact: it freezes the complete schema-7 semantic-digest registry and exact payloads for
 all six reserved Harness event types; removes raw `operation_task_id` from the
 digest-only authority-block table and verifies its event task through the
 canonical task digest; freezes `claimed_at` to dispatch authorization time and
@@ -1740,12 +1751,12 @@ branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
 implementation_authorized: replacement-e1-only-after-plan-acceptance
 implementation_present: false
-predecessor_plan_candidate: 8ecb25dd7317636dcae6007cc9126ba6e9495761
-predecessor_plan_parent: e5153e5bc0abe64595306634b90d1381efceafd9
-predecessor_plan_review_request: plan-review-replacement-e1-fix2-8ecb25dd7317-1
+predecessor_plan_candidate: 2d920e57adb32eaab941b2d60ffb80b1d8770841
+predecessor_plan_parent: 8ecb25dd7317636dcae6007cc9126ba6e9495761
+predecessor_plan_review_request: plan-review-replacement-e1-fix3-2d920e57adb3-2
 predecessor_plan_review_status: changes_requested
-predecessor_plan_review_findings: P0=0; P1=2; P2=2
-plan_review_status: third-correction-pending-chatgpt-review
+predecessor_plan_review_findings: P0=0; P1=1; P2=1
+plan_review_status: fourth-correction-pending-chatgpt-review
 review_status: pending-chatgpt-review
 implementation_review_status: not-started
 merge_status: unmerged
@@ -1757,6 +1768,6 @@ storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain 
 dependency_impact: none
 production_impact: none
 known_environment_skip: one existing Windows directory-link privilege fixture
-remaining_work: validate, commit/push, and submit the third correction for the next exact-SHA Web plan review, then implementation only after acceptance
-next_action: submit the next exact plan SHA after one linear documentation-only commit; do not create migration 7 before acceptance
+remaining_work: validate, commit/push, and submit the fourth correction for the next exact-SHA Web plan review using committed Git-blob identity, then implementation only after acceptance
+next_action: submit the next exact committed-blob plan SHA after one linear documentation-only commit; do not create migration 7 before acceptance
 ~~~
