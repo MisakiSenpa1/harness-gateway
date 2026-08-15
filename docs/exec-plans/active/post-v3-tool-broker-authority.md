@@ -1,8 +1,8 @@
 # Replacement E1: Transport-free Tool Broker and Single Policy Authority
 
-Status: fourth linear correction candidate after ChatGPT Web fix3 review
+Status: replacement-E1 Slice D locally sealed; E2 starting without remote push
 
-Date: 2026-08-13
+Date: 2026-08-16
 
 Required base: `b25cc7c476a76609b4051231a8da7a304d22c341`
 
@@ -10,22 +10,25 @@ Branch: `task/post-v3-tool-broker-authority`
 
 Scope: replacement-E1 only
 
-Implementation present: `false`
+Implementation present: `true` (local uncommitted candidate)
 
 Experiment eligible: `false`
 
 Deployed: `false`
 
-## Purpose and activation gate
+## Purpose and active execution state
 
-This is the activating implementation plan required by accepted ADR-0003 and
-the accepted E0-R authority rebaseline. It freezes the exact contracts, bounds,
+This is the active implementation plan required by accepted ADR-0003 and the
+accepted E0-R authority rebaseline. It freezes the exact contracts, bounds,
 schema-7 inventory, digest graph, transactions, recovery rules, and verification
-matrix for replacement E1 before runtime or migration code is created.
+matrix for replacement E1.
 
-The user has separately authorized replacement-E1 implementation. That
-authorization activates this planning gate, not an unreviewed migration. Runtime
-implementation begins only after ChatGPT Web accepts the exact plan commit.
+The user separately authorized replacement-E1 implementation and on 2026-08-16
+cancelled Web and intermediate user review as development gates. Slices A-C are
+implemented in the local task worktree. Slice D performs factual documentation,
+complete verification, and transaction-artifact sealing. The same linear local
+development then continues through E2, E3, and E4; remote push and VPS delivery
+wait until E4 is complete and verified.
 
 The historical dirty `task/post-v3-tool-broker` worktree remains a read-only
 salvage source. No source file is copied wholesale. The accepted E0 reliability
@@ -2341,30 +2344,38 @@ tests/test_tool_storage.py
 No dependency, server entry-point, MCP, deployment, experiment, or production
 configuration file is in the allowlist.
 
-## Implementation and review sequence
+## Implementation and approval sequence
 
-1. Submit this documentation-only plan commit for exact-SHA ChatGPT Web review.
-2. After acceptance, selectively port only authority-neutral E0 reliability
-   helpers and implement the new contracts/schema/transactions linearly.
-3. Close all historical WIP findings: three-way adapter identity, both uncertain
+1. The historical documentation reviews and E0-R normalization established the
+   replacement plan and base; their records remain immutable history.
+2. Slice A implemented the closed authority/Tool contracts and canonical digest
+   and event vocabularies.
+3. Slice B implemented additive schema 7, exact SQLite readiness, authority and
+   Tool transactions, denial/containment facts, and recovery invariants.
+4. Slice C implemented the transport-free Broker, offline authority/binding
+   fixtures, and a real `offline.echo` AuthorityService -> SQLite -> post-commit
+   adapter vertical path. It also closed historical WIP findings: three-way
+   adapter identity, both uncertain
    terminal reconciliations, schema 1,260/runtime 660 claim bounds, half-open
    ownership, provider-type validation, offline-fake guards, full matrix, and
    removal of every historical operational `dispatch_lease` identifier; the
    authority-owned `TaskCapabilityLease` vocabulary remains normative.
-4. Run focused and complete deterministic suites plus compileall and all
+5. Slice D updates factual state and runs focused and complete deterministic
+   suites plus compileall and all
    storage/security checks.
-5. Materialize baseline, modified, diff, verification, and executable rollback
+6. Materialize baseline, modified, diff, verification, and executable rollback
    artifacts; test rollback on another copy while leaving the modified artifact
    changed.
-6. Update factual state documents, create one scoped implementation commit, and
-   push only `task/post-v3-tool-broker-authority`.
-7. Submit its exact SHA for ChatGPT Web implementation review; address findings
-   only as linear children.
+7. Keep the intermediate state local as `pending-local-commit`, make no remote
+   push, and continue the established linear plan through E2, E3, and E4.
+8. After E4 is complete and verified, create the scoped task history and perform
+   the user-directed remote push and VPS delivery. ChatGPT Web review is not a
+   gate.
 
-Plan acceptance does not accept implementation, move permanent refs, activate
-E2+, authorize deployment/canary/experiment, or activate V4. Implementation
-acceptance is followed by a documentation-only closeout and a separately named
-permanent-ref operation before any next slice.
+Replacement-E1 completion does not move permanent refs or authorize deployment,
+canary, experiment, E5, or V4. E2-E4 are already authorized as the next
+continuous local sequence; permanent-ref movement and later phases remain
+separate user-directed operations.
 
 ## Candidate handoff state
 
@@ -2373,23 +2384,35 @@ change_origin: codex-bootstrap
 required_base: b25cc7c476a76609b4051231a8da7a304d22c341
 branch: task/post-v3-tool-broker-authority
 plan_scope: replacement-e1-activating-implementation-plan
-implementation_authorized: replacement-e1-only-after-plan-acceptance
-implementation_present: false
+implementation_authorized: replacement-e1-only
+implementation_present: true
+candidate_commit: pending-local-commit
+slice_a_status: complete
+slice_b_status: complete
+slice_c_status: complete
+slice_d_status: complete-local-verification
+development_sequence: e1-slice-d -> e2 -> e3 -> e4
+remote_push_status: not-started-until-e4-complete
+intermediate_approval_gate: none
 predecessor_plan_candidate: 2d920e57adb32eaab941b2d60ffb80b1d8770841
 predecessor_plan_parent: 8ecb25dd7317636dcae6007cc9126ba6e9495761
 predecessor_plan_review_request: plan-review-replacement-e1-fix3-2d920e57adb3-2
 predecessor_plan_review_status: changes_requested
 predecessor_plan_review_findings: P0=0; P1=1; P2=1
-plan_review_status: fourth-correction-pending-chatgpt-review
-review_status: pending-chatgpt-review
-implementation_review_status: not-started
+plan_review_status: web-review-gate-cancelled-by-user
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-e1-sealed-e2-starting
 merge_status: unmerged
 permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
 experiment_eligible: false
 deployed: false
-runtime_impact: none; documentation-only activating plan candidate
-storage_impact: none; accepted schema remains 6 and migrations 0001-0006 remain immutable
+runtime_impact: local candidate adds model-free authority, Tool Broker, and real offline.echo vertical execution
+storage_impact: local candidate adds schema 7 through immutable 0007_tool_invocations.sql; migrations 0001-0006 remain immutable; permanent refs remain schema 6
 dependency_impact: none
 production_impact: none
-next_action: next exact-SHA plan review using the committed Git-blob plan hash/byte count; do not create migration 7 or runtime code before acceptance
+e2_status: authorized-next-not-started
+e3_status: authorized-after-e2-not-started
+e4_status: authorized-after-e3-not-started
+e5_v4_status: inactive
+next_action: begin E2 fixed Coding Tools MCP VPS adapter on the same linear local branch; push and deliver to VPS only after verified E4 completion
 ```

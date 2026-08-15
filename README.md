@@ -53,8 +53,10 @@ The verified upstream Coding Tools MCP V0 comparison baseline lives in the
 separate `adaptive-coding-mcp` repository at `experiment/v0`.
 
 Harness Gateway has not been deployed as a production service. The accepted
-V2/V3 runtime remains model-free and has no MCP transport, Coding Tools MCP
-client, Tool Broker, delegation, or second model loop.
+permanent-ref V2/V3 runtime remains model-free and has no MCP transport, Coding
+Tools MCP client, Tool Broker, delegation, or second model loop. The active
+`task/post-v3-tool-broker-authority` worktree separately contains the local
+replacement-E1 candidate described below; it has not been merged or deployed.
 
 ## Accepted V2 capability plan
 
@@ -261,12 +263,14 @@ ChatGPT Web accepted the V3.3 documentation-only closeout
 that SHA under `permanent-ref-v3.3-normalize-3a5cb39-1`. Schema remains `6`;
 no V3.3 migration, dependency, deployment, or experiment exists.
 
-## Post-V3 execution-plane planning
+## Post-V3 execution-plane implementation
 
-The active documentation-only candidate is
-`docs/exec-plans/active/post-v3-execution-plane.md` on
-`task/post-v3-execution-plane-plan`, based directly on the accepted V3.3
-closeout. It freezes this staged sequence:
+The accepted execution-plane plan is
+`docs/exec-plans/active/post-v3-execution-plane.md`. The active replacement-E1
+implementation plan is
+`docs/exec-plans/active/post-v3-tool-broker-authority.md` on
+`task/post-v3-tool-broker-authority`, based on the E0-R permanent state
+`b25cc7c476a76609b4051231a8da7a304d22c341`. The frozen staged sequence is:
 
 1. E1 transport-free Tool Broker and schema-7 invocation audit;
 2. E2 fixed Coding Tools MCP VPS outbound adapter and raw catalog drift gate;
@@ -281,6 +285,22 @@ arguments/results or credentials, performs no automatic retry/replay, and maps
 every ambiguous post-dispatch result to `outcome_unknown`. V4 delegation,
 models, autonomous continuation, alternate backends, and Coding Tools MCP
 service modification remain outside this sequence.
+
+On 2026-08-16 the user removed ChatGPT Web and intermediate user review from the
+development gate and authorized continuous local development through E4.
+Replacement-E1 Slices A-C are complete in the local worktree: deterministic
+authority and Tool contracts, additive schema 7 with exact SQLite
+readiness/transactions, and a transport-free Tool Broker. The real offline
+`offline.echo` vertical path runs AuthorityService -> SQLite dispatch claim ->
+post-commit fake adapter -> terminal persistence without storing raw
+arguments/results or replaying the adapter. Slice D factual documentation,
+concurrency/crash verification, semantic reopen checks, containment,
+trust-boundary hardening, and transaction artifacts are complete locally. The
+intermediate candidate identity is `pending-local-commit` and nothing is pushed
+remotely. The same linear local work now proceeds to E2, E3, and E4;
+those slices are authorized next but are not yet implemented. Push and VPS
+delivery occur only after E4 is complete and verified. E5, deployment,
+experiment, and V4 remain inactive.
 
 ## Planned module boundary
 
@@ -334,8 +354,11 @@ python -m harness_gateway.server --db ../runtime/harness.db health
 
 ## Development model
 
-- ChatGPT defines architecture, task contracts, review, and VPS verification.
-- Desktop Codex implements candidate changes on `task/*` branches.
-- Tokyo VPS verification is authoritative.
+- The user owns architecture and delivery gates; ChatGPT Web review is not a
+  current development gate.
+- Desktop Codex implements the established local sequence continuously through
+  E4 on task history.
+- Intermediate E1-E4 state is local only; remote push and VPS delivery wait for
+  verified E4 completion.
 - Permanent branches are never used as scratch directories.
-- No merge or deployment occurs without review.
+- No permanent-ref move or deployment occurs without explicit user direction.

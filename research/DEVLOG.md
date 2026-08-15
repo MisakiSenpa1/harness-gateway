@@ -2733,3 +2733,67 @@ production_impact: none
 remaining_work: validate, commit/push, and submit the fourth correction for exact-SHA Web plan review using committed Git-blob identity
 next_action: do not create migration 7 or runtime code before exact plan acceptance
 ~~~
+
+## 2026-08-16 replacement-E1 Slice D sealed; E2 starting (authoritative)
+
+- The user cancelled ChatGPT Web review as a development gate and directed the
+  established plan to continue locally through E4 without intermediate Web or
+  user approval gates. Historical Web-review entries above remain unchanged
+  audit history but no longer describe the current gate.
+- Slice A completed the closed model-free authority and Tool contracts,
+  canonical digest families, finite state/outcome matrices, and exact schema-7
+  event payload contracts.
+- Slice B completed additive `0007_tool_invocations.sql`, schema-7 SQLite
+  readiness, immutable authority/denial/admission/Tool facts, one-clock
+  prepare/dispatch/terminal ownership, exact 660-second runtime DispatchClaims,
+  claim-expiry recovery, and containment projections. Migrations 0001-0006
+  remain byte-immutable.
+- Slice C completed the transport-free Tool Broker and deterministic offline
+  fixtures. The real `offline.echo` vertical path executes AuthorityService ->
+  SQLite prepare/claim -> committed dispatching state -> one post-commit fake
+  adapter call -> terminal facts. It verifies the exact 45-key Tool events and
+  parent chain, never retries the adapter after dispatch, and does not persist
+  raw arguments or results.
+- Slice D completed the factual documents, deterministic concurrency/crash
+  verification, schema-7 lifecycle/observation/block/containment semantic
+  reopen checks, trusted authority repository boundary, and transaction
+  artifacts. The E1 candidate remains local and is not pushed.
+- The same linear local development now continues immediately through E2, E3,
+  and E4. Push and VPS
+  delivery occur only after verified E4 completion. E5 and V4 remain inactive;
+  no dependency, deployment, experiment, model/Agent loop, delegation,
+  permanent-ref movement, or production-service change is included.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+implementation_scope: replacement-e1-only
+implementation_authorized: replacement-e1-only
+implementation_present: true
+candidate_commit: pending-local-commit
+slice_a_status: complete
+slice_b_status: complete
+slice_c_status: complete
+slice_d_status: complete-local-verification
+development_sequence: e1-slice-d -> e2 -> e3 -> e4
+remote_push_status: not-started-until-e4-complete
+intermediate_approval_gate: none
+schema_status: local-candidate-schema-7; permanent-refs-schema-6
+offline_vertical: real-offline.echo-authority-sqlite-broker-adapter-terminal
+web_review_gate: cancelled-by-user
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-e1-sealed-e2-starting
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+dependency_impact: none
+production_impact: none
+e2_status: authorized-next-not-started
+e3_status: authorized-after-e2-not-started
+e4_status: authorized-after-e3-not-started
+e5_v4_status: inactive
+remaining_work: implement and verify E2, E3, and E4 locally, then push and perform VPS delivery once
+next_action: begin E2 fixed Coding Tools MCP VPS adapter; keep all remote refs unchanged until E4
+~~~

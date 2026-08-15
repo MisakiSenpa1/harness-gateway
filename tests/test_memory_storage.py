@@ -290,7 +290,7 @@ class MemoryStorageMigrationTests(unittest.TestCase):
         ):
             storage = SQLiteStorage(self.database_path)
             storage.initialize()
-            self.assertEqual(6, storage.schema_version())
+            self.assertEqual(7, storage.schema_version())
             self.assertTrue(storage._memory_search_ready)
             storage.initialize()
             self.assertTrue(storage._memory_search_ready)
@@ -299,7 +299,7 @@ class MemoryStorageMigrationTests(unittest.TestCase):
 
             reopened = SQLiteStorage(self.database_path)
             reopened.initialize()
-            self.assertEqual(6, reopened.schema_version())
+            self.assertEqual(7, reopened.schema_version())
             self.assertTrue(reopened._memory_search_ready)
             reopened.close()
             self.assertFalse(reopened._memory_search_ready)
@@ -313,7 +313,7 @@ class MemoryStorageMigrationTests(unittest.TestCase):
         upgraded = SQLiteStorage(self.database_path)
         upgraded.initialize()
         try:
-            self.assertEqual(6, upgraded.schema_version())
+            self.assertEqual(7, upgraded.schema_version())
             self.assertTrue(upgraded._memory_search_ready)
             self.assertEqual(
                 before_packet,
@@ -378,6 +378,13 @@ class MemoryStorageMigrationTests(unittest.TestCase):
                     "0006_code_graph.sql",
                     _normalized_migration_sha256(
                         MIGRATIONS / "0006_code_graph.sql"
+                    ),
+                ),
+                (
+                    7,
+                    "0007_tool_invocations.sql",
+                    _normalized_migration_sha256(
+                        MIGRATIONS / "0007_tool_invocations.sql"
                     ),
                 ),
             ],

@@ -1250,7 +1250,7 @@ class ContextServiceTests(unittest.TestCase):
         reopened = SQLiteStorage(self.database_path)
         reopened.initialize()
         try:
-            self.assertEqual(6, reopened.schema_version())
+            self.assertEqual(7, reopened.schema_version())
             second = ContextService(reopened).build_context(task.task_id).canonical_json
         finally:
             reopened.close()
@@ -1617,7 +1617,7 @@ class ContextServiceTests(unittest.TestCase):
     def test_schema1_packet_compatibility_with_schema3_storage(self) -> None:
         task = self.create_task()
         self.context.build_context(task.task_id)
-        self.assertEqual(6, self.storage.schema_version())
+        self.assertEqual(7, self.storage.schema_version())
         migration_files = sorted(
             path.name
             for path in (
@@ -1632,6 +1632,7 @@ class ContextServiceTests(unittest.TestCase):
                 "0004_recovery.sql",
                 "0005_code_snapshots.sql",
                 "0006_code_graph.sql",
+                "0007_tool_invocations.sql",
             ],
             migration_files,
         )

@@ -652,6 +652,39 @@ focused allowlist, and one-clock terminal/recovery algorithm from the prior
 correction. Runtime and migration work remain paused until the next exact-SHA Web
 review accepts the plan.
 
+### Current replacement E1 local implementation candidate (authoritative)
+
+On 2026-08-16 the user cancelled ChatGPT Web review as a development gate and
+directed Desktop Codex to continue the established local sequence through E4
+without intermediate Web or user approval gates. Remote push and VPS delivery
+wait until E4 is complete and verified. This current section supersedes the
+pending-review status above without changing its historical review record.
+
+The `task/post-v3-tool-broker-authority` worktree now contains the local
+replacement-E1 implementation candidate. Slices A-C are complete:
+
+- model-free authority and Tool contracts with the closed capability, digest,
+  transition, outcome, admission, and denial vocabularies;
+- additive `0007_tool_invocations.sql`, schema-7 SQLite readiness, immutable
+  authority facts, one-clock authority/terminal transactions, exact 660-second
+  runtime DispatchClaims, append-only 45-key Tool events, recovery, and
+  containment facts; and
+- the transport-free Tool Broker plus a real `offline.echo` read-only vertical
+  path through AuthorityService, SQLite prepare/claim/terminal commits, and the
+  post-commit offline adapter, with no adapter replay or raw argument/result
+  persistence.
+
+Slice D is complete locally and owns factual documentation, deterministic
+concurrency/crash verification, semantic reopen checks, and transaction
+artifacts. The intermediate identity is `pending-local-commit`, and no remote
+push has occurred. The accepted permanent
+refs still carry schema 6 at
+`b25cc7c476a76609b4051231a8da7a304d22c341`; schema 7 exists only in the
+unmerged local candidate. The same linear local work now proceeds to E2, E3,
+and E4; those slices are authorized next but are not yet implemented.
+E5 and V4 remain inactive, and no dependency, deployment, experiment,
+model/Agent loop, delegation, or production-service change is present.
+
 ### V4 (planned)
 
 - optional restricted Hermes-compatible worker

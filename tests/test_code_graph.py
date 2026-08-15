@@ -161,7 +161,7 @@ class CodeGraphStorageTests(unittest.TestCase):
         return build, result
 
     def test_schema6_inventory_and_public_boundary(self) -> None:
-        self.assertEqual(6, self.storage.schema_version())
+        self.assertEqual(7, self.storage.schema_version())
         with closing(sqlite3.connect(self.database)) as connection:
             objects = {
                 row[0]: row[1]
@@ -189,7 +189,7 @@ class CodeGraphStorageTests(unittest.TestCase):
         self.assertEqual(11, sum(kind == "index" for kind in objects.values()))
         self.assertEqual(12, sum(kind == "trigger" for kind in objects.values()))
         self.assertEqual("trigger", objects.get("trg_code_graph_omission_guard"))
-        self.assertEqual((6, "0006_code_graph.sql"), migrations[-1])
+        self.assertEqual((7, "0007_tool_invocations.sql"), migrations[-1])
         for name in (
             "CodeGraphBuild",
             "CodeGraphBuildRequest",
@@ -1460,7 +1460,7 @@ class CodeGraphStorageTests(unittest.TestCase):
 
         self.storage = SQLiteStorage(self.database)
         self.storage.initialize()
-        self.assertEqual(6, self.storage.schema_version())
+        self.assertEqual(7, self.storage.schema_version())
 
     @unittest.skipUnless(EXACT_RUNTIME, "positive graph parsing requires CPython 3.11.15")
     def test_graph_reads_revalidate_task_workspace_scope(self) -> None:

@@ -5,17 +5,20 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import keyword
+import math
 import os
 import re
 import unicodedata
 from dataclasses import InitVar, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from functools import wraps
 from pathlib import Path, PurePosixPath
-from typing import Callable, TypeAlias, cast
+from typing import Callable, Iterable, Mapping, Protocol, TypeAlias, cast
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 
@@ -9345,3 +9348,5331 @@ def _validate_context_packet_components_schema3(
         raise ValidationError("omissions", "skill item_limit requires all item slots")
     if omission.reason is ContextOmissionReason.BYTE_LIMIT and len(items) >= MAX_CONTEXT_ITEMS:
         raise ValidationError("omissions", "skill byte_limit requires an available item slot")
+
+
+# ---------------------------------------------------------------------------
+# Replacement-E1 capability authority contracts
+# ---------------------------------------------------------------------------
+
+AUTHORITY_SCHEMA_VERSION = 1
+TASK_CAPABILITY_SCHEMA_VERSION = 1
+TASK_CAPABILITY_LEASE_SCHEMA_VERSION = 1
+TASK_AUTHORIZATION_SCHEMA_VERSION = 1
+TOOL_BINDING_SCHEMA_VERSION = 1
+
+MAX_TASK_CAPABILITY_GRANTS = 32
+MAX_TASK_CAPABILITY_GRANTS_JSON_BYTES = 8_192
+MAX_CAPABILITY_BYTES = 64
+MAX_RESOURCE_KIND_BYTES = 32
+MAX_TASK_CAPABILITY_LEASE_SECONDS = 3_600
+MAX_AUTHORITY_CLOCK_SKEW_SECONDS = 30
+MAX_AUTHORITY_PROVIDER_ID_BYTES = 128
+MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES = 128
+MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES = 256
+MAX_PRINCIPAL_HMAC_KEY_ID_BYTES = 64
+MAX_PROJECT_ID_BYTES = 256
+MAX_EXECUTION_TARGET_ID_BYTES = 256
+MAX_AUTHORITY_RECEIPT_REFERENCE_BYTES = 2_048
+MAX_AUTHORITY_AUDIT_PAYLOAD_BYTES = 16_384
+
+AUTHORITY_BLOCK_WINDOW_SECONDS = 60
+MAX_AUTHORITY_BLOCK_FULL_PER_KEY_PER_WINDOW = 1
+MAX_AUTHORITY_BLOCK_DELTAS_PER_KEY_PER_WINDOW = 8
+MAX_AUTHORITY_BLOCK_DUPLICATES_PER_DELTA = 255
+MAX_AUTHORITY_BLOCK_UNIQUE_KEYS_PER_PRINCIPAL_TASK_WINDOW = 64
+MAX_TOOL_AUTHORIZATION_DENIALS_PER_PRINCIPAL_TASK_WINDOW = 256
+MAX_AUTHORITY_CHANGE_DENIALS_PER_PRINCIPAL_TASK_WINDOW = 128
+MAX_AUTHORITY_BLOCK_ROWS_PER_WINDOW = 4_096
+MAX_AUTHORITY_BLOCK_ROWS_GLOBAL = 100_000
+MAX_AUTHORITY_BLOCK_RECORD_BYTES = 8_192
+MAX_AUTHORITY_BLOCK_RETENTION_SECONDS = 2_592_000
+
+EXPECTED_EMPTY_HEAD_SHA256 = "0" * 64
+
+
+class TaskCapability(str, Enum):
+    TASK_READ = "harness.task.read"
+    TASK_WRITE = "harness.task.write"
+    WORKSPACE_READ = "coding.workspace.read"
+    WORKSPACE_WRITE = "coding.workspace.write"
+    GIT_READ = "coding.git.read"
+    GIT_WRITE = "coding.git.write"
+    PROCESS_EXEC = "coding.process.exec"
+    PROCESS_SESSION = "coding.process.session"
+    NETWORK_OUTBOUND = "coding.network.outbound"
+
+
+class AuthorityResourceKind(str, Enum):
+    OPERATION_TASK = "operation_task"
+    EXECUTION_TARGET = "execution_target"
+    WORKSPACE_ROOT = "workspace_root"
+
+
+_CAPABILITY_RESOURCE_KINDS: dict[TaskCapability, frozenset[AuthorityResourceKind]] = {
+    TaskCapability.TASK_READ: frozenset({AuthorityResourceKind.OPERATION_TASK}),
+    TaskCapability.TASK_WRITE: frozenset({AuthorityResourceKind.OPERATION_TASK}),
+    TaskCapability.WORKSPACE_READ: frozenset({AuthorityResourceKind.WORKSPACE_ROOT}),
+    TaskCapability.WORKSPACE_WRITE: frozenset({AuthorityResourceKind.WORKSPACE_ROOT}),
+    TaskCapability.GIT_READ: frozenset({AuthorityResourceKind.WORKSPACE_ROOT}),
+    TaskCapability.GIT_WRITE: frozenset({AuthorityResourceKind.WORKSPACE_ROOT}),
+    TaskCapability.PROCESS_EXEC: frozenset(
+        {AuthorityResourceKind.EXECUTION_TARGET, AuthorityResourceKind.WORKSPACE_ROOT}
+    ),
+    TaskCapability.PROCESS_SESSION: frozenset(
+        {AuthorityResourceKind.EXECUTION_TARGET, AuthorityResourceKind.WORKSPACE_ROOT}
+    ),
+    TaskCapability.NETWORK_OUTBOUND: frozenset(
+        {AuthorityResourceKind.EXECUTION_TARGET, AuthorityResourceKind.WORKSPACE_ROOT}
+    ),
+}
+
+
+class AuthorityAction(str, Enum):
+    ISSUE = "issue"
+    REPLACE = "replace"
+    GRANT = "grant"
+    RESTRICT = "restrict"
+    RENEW = "renew"
+    REISSUE = "reissue"
+    REVOKE = "revoke"
+    OBSERVE_EXPIRY = "observe_expiry"
+
+
+class AuthorityHeadKind(str, Enum):
+    ACTIVE = "active"
+    REVOKED = "revoked"
+    EXPIRED_OBSERVED = "expired_observed"
+
+
+class AuthorityEvidenceObservationKind(str, Enum):
+    REJECTED_ORIGINAL = "rejected_original"
+    IDEMPOTENT_DUPLICATE = "idempotent_duplicate"
+    CONFLICTING_REUSE = "conflicting_reuse"
+    REPLAY_REJECTED = "replay_rejected"
+
+
+class AuthorityEvidenceOriginalMatchDomain(str, Enum):
+    EVIDENCE_ID = "evidence_id"
+    PROVIDER_KEY_NONCE = "provider_key_nonce"
+    SELF = "self"
+
+
+class AuthorityEvidenceOriginalRecordKind(str, Enum):
+    RECEIPT = "receipt"
+    REJECTED_ORIGINAL_OBSERVATION = "rejected_original_observation"
+    SELF = "self"
+
+
+class AuthorityBlockRecordKind(str, Enum):
+    TOOL_AUTHORIZATION_DENIAL = "tool_authorization_denial"
+    AUTHORITY_CHANGE_DENIAL = "authority_change_denial"
+
+
+class AuthorityBlockRecordShape(str, Enum):
+    FULL = "full"
+    DELTA = "delta"
+    SATURATION = "saturation"
+
+
+class AuthorityIdentifierKind(str, Enum):
+    PROJECT = "project"
+    STABLE_PRINCIPAL_BINDING = "stable_principal_binding"
+    PROVIDER = "provider"
+    PROVIDER_KEY = "provider_key"
+    TOOL_INVOCATION = "tool_invocation"
+    AUTHORITY_RECEIPT = "authority_receipt"
+    UPSTREAM_SESSION = "upstream_session"
+    JSON_RPC = "json_rpc"
+
+
+class AuthorizationPhase(str, Enum):
+    PREPARE = "prepare"
+    DISPATCH = "dispatch"
+
+
+class ToolAuthorizationPublicReason(str, Enum):
+    CAPABILITY_REQUIRED = "capability_required"
+    AUTHORITY_UNAVAILABLE = "authority_unavailable"
+    OPERATION_UNAVAILABLE = "operation_unavailable"
+
+
+class ToolAuthorizationInternalReason(str, Enum):
+    MISSING_FAMILY_OR_HEAD = "missing_family_or_head"
+    FUTURE_ACTIVATION = "future_activation"
+    EXPIRED = "expired"
+    REVOKED = "revoked"
+    BINDING_MISMATCH = "binding_mismatch"
+    GRANT_MISSING = "grant_missing"
+    EVIDENCE_REPLAY = "evidence_replay"
+    AMBIGUOUS_HEAD = "ambiguous_head"
+    UNTRUSTED_CLOCK = "untrusted_clock"
+    AUDIT_FAILURE = "audit_failure"
+    QUOTA = "quota"
+
+
+class AdmissionDecisionCode(str, Enum):
+    ALLOW = "allow"
+    TASK_INELIGIBLE = "task_ineligible"
+    KILL_SWITCH = "kill_switch"
+    INTEGRATION_UNAVAILABLE = "integration_unavailable"
+    ENFORCEMENT_UNAVAILABLE = "enforcement_unavailable"
+    QUOTA_EXCEEDED = "quota_exceeded"
+    DEADLINE_EXPIRED = "deadline_expired"
+    CANCELLED = "cancelled"
+    ADAPTER_BUDGET_EXHAUSTED = "adapter_budget_exhausted"
+
+
+def _authority_canonical_json(value: Mapping[str, object] | list[object]) -> str:
+    """Return the sole replacement-E1 compact canonical JSON representation."""
+
+    try:
+        result = json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        result.encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise ValidationError("canonical_json", "must be finite UTF-8 JSON") from exc
+    return result
+
+
+def _authority_digest(domain: str, **members: object) -> str:
+    value: dict[str, object] = {
+        "schema_version": AUTHORITY_SCHEMA_VERSION,
+        "digest_domain": domain,
+    }
+    value.update(members)
+    return hashlib.sha256(_authority_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _authority_token(value: object, field_name: str, maximum: int) -> str:
+    return _tool_text(
+        value,
+        field_name,
+        maximum,
+        ascii_only=True,
+        token_pattern=r"[a-z0-9][a-z0-9._:-]*",
+    )
+
+
+def _authority_datetime(value: object, field_name: str) -> datetime:
+    return _tool_timestamp_datetime(value, field_name)
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class TaskCapabilityGrant:
+    capability: TaskCapability
+    resource_kind: AuthorityResourceKind
+    resource_identity_digest: str
+
+    def __post_init__(self) -> None:
+        capability = _tool_enum(self.capability, TaskCapability, "capability")
+        resource_kind = _tool_enum(
+            self.resource_kind, AuthorityResourceKind, "resource_kind"
+        )
+        _tool_sha(self.resource_identity_digest, "resource_identity_digest")
+        if resource_kind not in _CAPABILITY_RESOURCE_KINDS[capability]:
+            raise ValidationError(
+                "resource_kind", "is not allowed for the selected capability"
+            )
+        object.__setattr__(self, "capability", capability)
+        object.__setattr__(self, "resource_kind", resource_kind)
+
+    @property
+    def canonical_value(self) -> dict[str, str]:
+        return {
+            "capability": self.capability.value,
+            "resource_kind": self.resource_kind.value,
+            "resource_identity_digest": self.resource_identity_digest,
+        }
+
+
+def canonicalize_task_capability_grants(
+    values: Iterable[TaskCapabilityGrant], *, require_nonempty: bool = False
+) -> str:
+    try:
+        grants = tuple(values)
+    except TypeError as exc:
+        raise ValidationError("grants", "must be a finite grant iterable") from exc
+    if len(grants) > MAX_TASK_CAPABILITY_GRANTS:
+        raise ValidationError("grants", "exceeds the grant count bound")
+    if require_nonempty and not grants:
+        raise ValidationError("grants", "must not be empty")
+    if any(not isinstance(grant, TaskCapabilityGrant) for grant in grants):
+        raise ValidationError("grants", "must contain TaskCapabilityGrant values")
+    keys = tuple(
+        (
+            grant.capability.value.encode("utf-8"),
+            grant.resource_kind.value.encode("utf-8"),
+            grant.resource_identity_digest.encode("ascii"),
+        )
+        for grant in grants
+    )
+    if keys != tuple(sorted(keys)):
+        raise ValidationError("grants", "must be sorted lexicographically")
+    if len(set(keys)) != len(keys):
+        raise ValidationError("grants", "must not contain duplicates")
+    canonical = _authority_canonical_json(
+        [cast(TaskCapabilityGrant, grant).canonical_value for grant in grants]
+    )
+    if len(canonical.encode("utf-8")) > MAX_TASK_CAPABILITY_GRANTS_JSON_BYTES:
+        raise ValidationError("grants", "canonical JSON exceeds its byte bound")
+    return canonical
+
+
+def task_capability_grant_facts(
+    values: Iterable[TaskCapabilityGrant], *, require_nonempty: bool = False
+) -> tuple[tuple[TaskCapabilityGrant, ...], str, str, int]:
+    grants = tuple(values)
+    canonical = canonicalize_task_capability_grants(
+        grants, require_nonempty=require_nonempty
+    )
+    digest = _authority_digest(
+        "harness.gateway.authority.grants.v1",
+        grants_json=json.loads(canonical),
+        grants_count=len(grants),
+    )
+    return grants, canonical, digest, len(grants)
+
+
+def task_capability_grants_cover(
+    effective_grants: Iterable[TaskCapabilityGrant],
+    required_grants: Iterable[TaskCapabilityGrant],
+) -> bool:
+    effective = tuple(effective_grants)
+    required = tuple(required_grants)
+    canonicalize_task_capability_grants(effective)
+    canonicalize_task_capability_grants(required)
+    return set(required).issubset(effective)
+
+
+def missing_task_capability_grants(
+    effective_grants: Iterable[TaskCapabilityGrant],
+    required_grants: Iterable[TaskCapabilityGrant],
+) -> tuple[TaskCapabilityGrant, ...]:
+    effective = tuple(effective_grants)
+    required = tuple(required_grants)
+    canonicalize_task_capability_grants(effective)
+    canonicalize_task_capability_grants(required)
+    effective_set = set(effective)
+    return tuple(grant for grant in required if grant not in effective_set)
+
+
+def operation_task_resource_sha256(operation_task_id: str) -> str:
+    operation_task_id = _tool_uuid(operation_task_id, "operation_task_id")
+    return _authority_digest(
+        "harness.gateway.resource.operation_task.v1",
+        operation_task_id=operation_task_id,
+    )
+
+
+def execution_target_resource_sha256(execution_target_id: str) -> str:
+    execution_target_id = _authority_token(
+        execution_target_id, "execution_target_id", MAX_EXECUTION_TARGET_ID_BYTES
+    )
+    return _authority_digest(
+        "harness.gateway.resource.execution_target.v1",
+        execution_target_id=execution_target_id,
+    )
+
+
+def workspace_root_resource_sha256(workspace_root: str | os.PathLike[str]) -> str:
+    # Importing here avoids a contracts/tasks import cycle.
+    from .tasks import normalize_workspace_root
+
+    normalized = normalize_workspace_root(workspace_root)
+    return _authority_digest(
+        "harness.gateway.resource.workspace_root.v1", workspace_root=normalized
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityBinding:
+    project_id: str
+    operation_task_id: str
+    stable_principal_binding_id: str
+    principal_binding_hmac_key_id: str
+    principal_binding_hmac_sha256: str
+    execution_target_id: str
+    workspace_root_sha256: str
+
+    def __post_init__(self) -> None:
+        _tool_text(self.project_id, "project_id", MAX_PROJECT_ID_BYTES)
+        _tool_uuid(self.operation_task_id, "operation_task_id")
+        _tool_text(
+            self.stable_principal_binding_id,
+            "stable_principal_binding_id",
+            MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES,
+        )
+        _authority_token(
+            self.principal_binding_hmac_key_id,
+            "principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        )
+        _tool_sha(self.principal_binding_hmac_sha256, "principal_binding_hmac_sha256")
+        _authority_token(
+            self.execution_target_id,
+            "execution_target_id",
+            MAX_EXECUTION_TARGET_ID_BYTES,
+        )
+        _tool_sha(self.workspace_root_sha256, "workspace_root_sha256")
+
+    @property
+    def stable_family_key(self) -> tuple[str, str, str, str, str]:
+        return (
+            self.project_id,
+            self.operation_task_id,
+            self.stable_principal_binding_id,
+            self.execution_target_id,
+            self.workspace_root_sha256,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityTime:
+    source_now: str
+    authority_time_high_water_before: str
+    effective_authority_at: str
+    authority_time_high_water_after: str
+    authority_time_version: int
+
+    def __post_init__(self) -> None:
+        source = _authority_datetime(self.source_now, "source_now")
+        before = _authority_datetime(
+            self.authority_time_high_water_before,
+            "authority_time_high_water_before",
+        )
+        effective = _authority_datetime(
+            self.effective_authority_at, "effective_authority_at"
+        )
+        after = _authority_datetime(
+            self.authority_time_high_water_after, "authority_time_high_water_after"
+        )
+        _tool_integer(
+            self.authority_time_version,
+            "authority_time_version",
+            1,
+            _MAX_CODE_SQLITE_INTEGER,
+        )
+        if effective != max(source, before) or after != effective:
+            raise ValidationError("effective_authority_at", "violates monotonic clamp")
+        if source + timedelta(seconds=MAX_AUTHORITY_CLOCK_SKEW_SECONDS) < before:
+            raise ValidationError("source_now", "exceeds the trusted rollback bound")
+
+
+def capture_authority_time(
+    source_now: str,
+    *,
+    high_water_before: str | None,
+    previous_version: int = 0,
+) -> AuthorityTime:
+    source = _authority_datetime(source_now, "source_now")
+    prior_version = _tool_integer(
+        previous_version,
+        "previous_version",
+        0,
+        _MAX_CODE_SQLITE_INTEGER - 1,
+    )
+    if high_water_before is None:
+        if prior_version != 0:
+            raise ValidationError(
+                "previous_version",
+                "must be zero when the authority high-water mark is absent",
+            )
+        before_text = source_now
+        before = source
+    else:
+        if prior_version == 0:
+            raise ValidationError(
+                "previous_version",
+                "must be positive when the authority high-water mark is present",
+            )
+        before_text = _tool_timestamp(high_water_before, "high_water_before")
+        before = _authority_datetime(before_text, "high_water_before")
+    if source + timedelta(seconds=MAX_AUTHORITY_CLOCK_SKEW_SECONDS) < before:
+        raise ValidationError("source_now", "exceeds the trusted rollback bound")
+    effective = max(source, before)
+    effective_text = effective.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return AuthorityTime(
+        source_now=source_now,
+        authority_time_high_water_before=before_text,
+        effective_authority_at=effective_text,
+        authority_time_high_water_after=effective_text,
+        authority_time_version=prior_version + 1,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityHeadSnapshot:
+    head_kind: AuthorityHeadKind
+    selected_lease_version_id: str
+    selected_lease_sha256: str
+    selected_lease_version: int
+    head_ordinal: int
+    head_transition_id: str
+    head_transition_sha256: str
+
+    def __post_init__(self) -> None:
+        kind = _tool_enum(self.head_kind, AuthorityHeadKind, "head_kind")
+        object.__setattr__(self, "head_kind", kind)
+        _tool_uuid(self.selected_lease_version_id, "selected_lease_version_id")
+        _tool_sha(self.selected_lease_sha256, "selected_lease_sha256")
+        _tool_integer(self.selected_lease_version, "selected_lease_version", 1)
+        _tool_integer(self.head_ordinal, "head_ordinal", 0)
+        _tool_uuid(self.head_transition_id, "head_transition_id")
+        _tool_sha(self.head_transition_sha256, "head_transition_sha256")
+
+    @property
+    def canonical_value(self) -> dict[str, object]:
+        return {
+            "head_kind": self.head_kind.value,
+            "selected_lease_version_id": self.selected_lease_version_id,
+            "selected_lease_sha256": self.selected_lease_sha256,
+            "selected_lease_version": self.selected_lease_version,
+            "head_ordinal": self.head_ordinal,
+            "head_transition_id": self.head_transition_id,
+            "head_transition_sha256": self.head_transition_sha256,
+        }
+
+    @property
+    def head_sha256(self) -> str:
+        return _authority_digest(
+            "harness.gateway.authority.head-snapshot.v1", **self.canonical_value
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TaskCapabilityLease:
+    lease_version_id: str
+    lease_family_id: str
+    lease_version: int
+    binding: AuthorityBinding
+    grants: tuple[TaskCapabilityGrant, ...]
+    issued_at: str
+    not_before: str
+    expires_at: str
+    receipt_id: str
+    previous_lease_sha256: str | None
+    lease_sha256: str
+
+    def __post_init__(self) -> None:
+        _tool_uuid(self.lease_version_id, "lease_version_id")
+        _tool_uuid(self.lease_family_id, "lease_family_id")
+        lease_version = _tool_integer(self.lease_version, "lease_version", 1)
+        if not isinstance(self.binding, AuthorityBinding):
+            raise ValidationError("binding", "must be an AuthorityBinding")
+        grants, _, grants_sha256, count = task_capability_grant_facts(
+            self.grants, require_nonempty=True
+        )
+        object.__setattr__(self, "grants", grants)
+        issued = _authority_datetime(self.issued_at, "issued_at")
+        not_before = _authority_datetime(self.not_before, "not_before")
+        expires = _authority_datetime(self.expires_at, "expires_at")
+        if issued != not_before or not issued < expires:
+            raise ValidationError("expires_at", "requires issued_at=not_before<expires_at")
+        if (expires - issued).total_seconds() > MAX_TASK_CAPABILITY_LEASE_SECONDS:
+            raise ValidationError("expires_at", "exceeds maximum lease lifetime")
+        _tool_uuid(self.receipt_id, "receipt_id")
+        if self.previous_lease_sha256 is not None:
+            _tool_sha(self.previous_lease_sha256, "previous_lease_sha256")
+        if (lease_version == 1) != (self.previous_lease_sha256 is None):
+            raise ValidationError(
+                "previous_lease_sha256",
+                "must be null exactly for lease version one",
+            )
+        expected = _authority_digest(
+            "harness.gateway.authority.lease.v1",
+            lease_version_id=self.lease_version_id,
+            lease_family_id=self.lease_family_id,
+            lease_version=self.lease_version,
+            project_id=self.binding.project_id,
+            operation_task_id=self.binding.operation_task_id,
+            stable_principal_binding_id=self.binding.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.binding.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.binding.principal_binding_hmac_sha256,
+            execution_target_id=self.binding.execution_target_id,
+            workspace_root_sha256=self.binding.workspace_root_sha256,
+            grants_sha256=grants_sha256,
+            grants_count=count,
+            issued_at=self.issued_at,
+            not_before=self.not_before,
+            expires_at=self.expires_at,
+            receipt_id=self.receipt_id,
+            previous_lease_sha256=self.previous_lease_sha256,
+        )
+        _tool_sha(self.lease_sha256, "lease_sha256")
+        if self.lease_sha256 != expected:
+            raise ValidationError("lease_sha256", "does not match lease semantics")
+
+    def effective_grants(
+        self, head: AuthorityHeadSnapshot, effective_at: str
+    ) -> tuple[TaskCapabilityGrant, ...]:
+        if not isinstance(head, AuthorityHeadSnapshot):
+            raise ValidationError("head", "must be an AuthorityHeadSnapshot")
+        now = _authority_datetime(effective_at, "effective_at")
+        if (
+            head.head_kind is AuthorityHeadKind.ACTIVE
+            and head.selected_lease_version_id == self.lease_version_id
+            and head.selected_lease_sha256 == self.lease_sha256
+            and head.selected_lease_version == self.lease_version
+            and _authority_datetime(self.not_before, "not_before") <= now
+            and now < _authority_datetime(self.expires_at, "expires_at")
+        ):
+            return self.grants
+        return ()
+
+
+def compute_task_capability_lease_sha256(
+    *,
+    lease_version_id: str,
+    lease_family_id: str,
+    lease_version: int,
+    binding: AuthorityBinding,
+    grants: Iterable[TaskCapabilityGrant],
+    issued_at: str,
+    not_before: str,
+    expires_at: str,
+    receipt_id: str,
+    previous_lease_sha256: str | None,
+) -> str:
+    if not isinstance(binding, AuthorityBinding):
+        raise ValidationError("binding", "must be an AuthorityBinding")
+    lease_version_value = _tool_integer(lease_version, "lease_version", 1)
+    issued_text = _tool_timestamp(issued_at, "issued_at")
+    not_before_text = _tool_timestamp(not_before, "not_before")
+    expires_text = _tool_timestamp(expires_at, "expires_at")
+    issued = _authority_datetime(issued_text, "issued_at")
+    not_before_value = _authority_datetime(not_before_text, "not_before")
+    expires = _authority_datetime(expires_text, "expires_at")
+    if issued != not_before_value or not issued < expires:
+        raise ValidationError(
+            "expires_at", "requires issued_at=not_before<expires_at"
+        )
+    if (expires - issued).total_seconds() > MAX_TASK_CAPABILITY_LEASE_SECONDS:
+        raise ValidationError("expires_at", "exceeds maximum lease lifetime")
+    previous_digest = (
+        None
+        if previous_lease_sha256 is None
+        else _tool_sha(previous_lease_sha256, "previous_lease_sha256")
+    )
+    if (lease_version_value == 1) != (previous_digest is None):
+        raise ValidationError(
+            "previous_lease_sha256",
+            "must be null exactly for lease version one",
+        )
+    grants_tuple, _, grants_sha256, count = task_capability_grant_facts(
+        grants, require_nonempty=True
+    )
+    _ = grants_tuple
+    return _authority_digest(
+        "harness.gateway.authority.lease.v1",
+        lease_version_id=_tool_uuid(lease_version_id, "lease_version_id"),
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        lease_version=lease_version_value,
+        project_id=binding.project_id,
+        operation_task_id=binding.operation_task_id,
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        principal_binding_hmac_key_id=binding.principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=binding.principal_binding_hmac_sha256,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        grants_sha256=grants_sha256,
+        grants_count=count,
+        issued_at=issued_text,
+        not_before=not_before_text,
+        expires_at=expires_text,
+        receipt_id=_tool_uuid(receipt_id, "receipt_id"),
+        previous_lease_sha256=previous_digest,
+    )
+
+
+def classify_authority_change(
+    prior_grants: Iterable[TaskCapabilityGrant],
+    prior_expires_at: str,
+    proposed_grants: Iterable[TaskCapabilityGrant],
+    proposed_expires_at: str,
+) -> AuthorityAction:
+    prior = tuple(prior_grants)
+    proposed = tuple(proposed_grants)
+    canonicalize_task_capability_grants(prior, require_nonempty=True)
+    canonicalize_task_capability_grants(proposed, require_nonempty=True)
+    prior_expiry = _authority_datetime(prior_expires_at, "prior_expires_at")
+    proposed_expiry = _authority_datetime(proposed_expires_at, "proposed_expires_at")
+    prior_set = set(prior)
+    proposed_set = set(proposed)
+    if prior_set == proposed_set and prior_expiry == proposed_expiry:
+        raise ValidationError("proposal", "semantic equality is not a lifecycle change")
+    if prior_set < proposed_set and proposed_expiry >= prior_expiry:
+        return AuthorityAction.GRANT
+    if proposed_set <= prior_set and proposed_expiry <= prior_expiry and (
+        proposed_set < prior_set or proposed_expiry < prior_expiry
+    ):
+        return AuthorityAction.RESTRICT
+    if proposed_set == prior_set and proposed_expiry > prior_expiry:
+        return AuthorityAction.RENEW
+    return AuthorityAction.REPLACE
+
+
+@dataclass(frozen=True, slots=True)
+class ToolBinding:
+    adapter_id: str
+    tool_name: str
+    effect: "ToolEffect"
+    execution_target_id: str
+    required_grants: tuple[TaskCapabilityGrant, ...]
+    required_grants_json: str
+    required_grants_sha256: str
+    required_grants_count: int
+    tool_binding_sha256: str
+
+    def __post_init__(self) -> None:
+        _authority_token(self.adapter_id, "adapter_id", MAX_TOOL_ADAPTER_ID_BYTES)
+        _tool_text(self.tool_name, "tool_name", MAX_TOOL_NAME_BYTES)
+        effect = _tool_enum(self.effect, ToolEffect, "effect")
+        object.__setattr__(self, "effect", effect)
+        _authority_token(
+            self.execution_target_id,
+            "execution_target_id",
+            MAX_EXECUTION_TARGET_ID_BYTES,
+        )
+        grants, canonical, digest, count = task_capability_grant_facts(
+            self.required_grants, require_nonempty=True
+        )
+        object.__setattr__(self, "required_grants", grants)
+        if (
+            self.required_grants_json != canonical
+            or self.required_grants_sha256 != digest
+            or self.required_grants_count != count
+        ):
+            raise ValidationError("required_grants", "projection facts do not match")
+        expected = _authority_digest(
+            "harness.gateway.tool.binding.v1",
+            adapter_id=self.adapter_id,
+            tool_name=self.tool_name,
+            effect=effect.value,
+            execution_target_id=self.execution_target_id,
+            required_grants_sha256=digest,
+            required_grants_count=count,
+        )
+        _tool_sha(self.tool_binding_sha256, "tool_binding_sha256")
+        if expected != self.tool_binding_sha256:
+            raise ValidationError("tool_binding_sha256", "does not match binding")
+
+    @property
+    def binding_sha256(self) -> str:
+        return self.tool_binding_sha256
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        adapter_id: str,
+        tool_name: str,
+        effect: "ToolEffect",
+        execution_target_id: str,
+        required_grants: Iterable[TaskCapabilityGrant],
+    ) -> "ToolBinding":
+        grants, canonical, digest, count = task_capability_grant_facts(
+            required_grants, require_nonempty=True
+        )
+        effect_value = _tool_enum(effect, ToolEffect, "effect")
+        binding_digest = _authority_digest(
+            "harness.gateway.tool.binding.v1",
+            adapter_id=adapter_id,
+            tool_name=tool_name,
+            effect=effect_value.value,
+            execution_target_id=execution_target_id,
+            required_grants_sha256=digest,
+            required_grants_count=count,
+        )
+        return cls(
+            adapter_id=adapter_id,
+            tool_name=tool_name,
+            effect=effect_value,
+            execution_target_id=execution_target_id,
+            required_grants=grants,
+            required_grants_json=canonical,
+            required_grants_sha256=digest,
+            required_grants_count=count,
+            tool_binding_sha256=binding_digest,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ToolAuthorizationBlock:
+    decision: ToolAuthorizationPublicReason
+    internal_reason: ToolAuthorizationInternalReason
+    missing_grants: tuple[TaskCapabilityGrant, ...] = ()
+    audit_id: str | None = None
+
+    def __post_init__(self) -> None:
+        public = _tool_enum(self.decision, ToolAuthorizationPublicReason, "decision")
+        internal = _tool_enum(
+            self.internal_reason, ToolAuthorizationInternalReason, "internal_reason"
+        )
+        object.__setattr__(self, "decision", public)
+        object.__setattr__(self, "internal_reason", internal)
+        missing = tuple(self.missing_grants)
+        canonicalize_task_capability_grants(missing)
+        if public is ToolAuthorizationPublicReason.CAPABILITY_REQUIRED:
+            if internal is not ToolAuthorizationInternalReason.GRANT_MISSING or not missing:
+                raise ValidationError("missing_grants", "capability_required needs exact missing grants")
+        elif missing:
+            raise ValidationError("missing_grants", "generic blocks must not disclose grants")
+        object.__setattr__(self, "missing_grants", missing)
+        if self.audit_id is not None:
+            _tool_uuid(self.audit_id, "audit_id")
+
+    @property
+    def allowed(self) -> bool:
+        return False
+
+
+def tool_transition_intent_sha256(
+    *,
+    invocation_id: str,
+    request_sha256: str,
+    phase: AuthorizationPhase | str,
+    invocation_expected_state: str,
+    invocation_expected_version: int,
+    invocation_authorized_state: str,
+    invocation_authorized_version: int,
+    invocation_transition_id: str,
+) -> str:
+    phase_value = _tool_enum(phase, AuthorizationPhase, "phase")
+    expected_version = _tool_integer(
+        invocation_expected_version, "invocation_expected_version", -1
+    )
+    authorized_version = _tool_integer(
+        invocation_authorized_version, "invocation_authorized_version", 0
+    )
+    if phase_value is AuthorizationPhase.PREPARE:
+        valid = (
+            invocation_expected_state == "absent"
+            and expected_version == -1
+            and invocation_authorized_state == "prepared"
+            and authorized_version == 0
+        )
+    else:
+        valid = (
+            invocation_expected_state == "prepared"
+            and expected_version >= 0
+            and invocation_authorized_state == "dispatching"
+            and authorized_version == expected_version + 1
+        )
+    if not valid:
+        raise ValidationError("phase", "violates the exact Tool transition intent edge")
+    return _authority_digest(
+        "harness.gateway.tool.transition-intent.v1",
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        request_sha256=_tool_sha(request_sha256, "request_sha256"),
+        phase=phase_value.value,
+        invocation_expected_state=invocation_expected_state,
+        invocation_expected_version=expected_version,
+        invocation_authorized_state=invocation_authorized_state,
+        invocation_authorized_version=authorized_version,
+        invocation_transition_id=_tool_uuid(
+            invocation_transition_id, "invocation_transition_id"
+        ),
+    )
+
+
+def compute_task_authorization_sha256(
+    *,
+    authorization_id: str,
+    authorization_phase: AuthorizationPhase | str,
+    invocation_id: str,
+    request_sha256: str,
+    operation_task_id: str,
+    operation_task_version: int,
+    invocation_expected_state: str,
+    invocation_expected_version: int,
+    invocation_authorized_state: str,
+    invocation_authorized_version: int,
+    invocation_transition_id: str,
+    authorized_transition_intent_sha256: str,
+    binding: AuthorityBinding,
+    lease: TaskCapabilityLease,
+    head: AuthorityHeadSnapshot,
+    tool_binding_sha256: str,
+    required_grants: Iterable[TaskCapabilityGrant],
+    effective_grants: Iterable[TaskCapabilityGrant],
+    authority_time: AuthorityTime,
+    decision: str = "allow",
+) -> str:
+    phase = _tool_enum(authorization_phase, AuthorizationPhase, "authorization_phase")
+    if not isinstance(binding, AuthorityBinding):
+        raise ValidationError("binding", "must be an AuthorityBinding")
+    if not isinstance(lease, TaskCapabilityLease):
+        raise ValidationError("lease", "must be a TaskCapabilityLease")
+    if not isinstance(head, AuthorityHeadSnapshot):
+        raise ValidationError("head", "must be an AuthorityHeadSnapshot")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    expected_version = _tool_integer(
+        invocation_expected_version, "invocation_expected_version", -1
+    )
+    authorized_version = _tool_integer(
+        invocation_authorized_version, "invocation_authorized_version", 0
+    )
+    intent = tool_transition_intent_sha256(
+        invocation_id=invocation_id,
+        request_sha256=request_sha256,
+        phase=phase,
+        invocation_expected_state=invocation_expected_state,
+        invocation_expected_version=expected_version,
+        invocation_authorized_state=invocation_authorized_state,
+        invocation_authorized_version=authorized_version,
+        invocation_transition_id=invocation_transition_id,
+    )
+    _tool_sha(
+        authorized_transition_intent_sha256,
+        "authorized_transition_intent_sha256",
+    )
+    if authorized_transition_intent_sha256 != intent:
+        raise ValidationError(
+            "authorized_transition_intent_sha256",
+            "does not match the phase transition intent",
+        )
+    required, required_json, required_sha, required_count = task_capability_grant_facts(
+        required_grants, require_nonempty=True
+    )
+    effective, effective_json, effective_sha, effective_count = task_capability_grant_facts(
+        effective_grants, require_nonempty=True
+    )
+    if not task_capability_grants_cover(effective, required):
+        raise ValidationError("effective_grants", "does not cover required grants")
+    if decision != "allow":
+        raise ValidationError("decision", "positive decisions are exactly allow")
+    return _authority_digest(
+        "harness.gateway.authority.authorization.v1",
+        authorization_id=_tool_uuid(authorization_id, "authorization_id"),
+        authorization_phase=phase.value,
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        request_sha256=_tool_sha(request_sha256, "request_sha256"),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        operation_task_version=_tool_integer(
+            operation_task_version, "operation_task_version", 0
+        ),
+        invocation_expected_state=invocation_expected_state,
+        invocation_expected_version=expected_version,
+        invocation_authorized_state=invocation_authorized_state,
+        invocation_authorized_version=authorized_version,
+        invocation_transition_id=_tool_uuid(
+            invocation_transition_id, "invocation_transition_id"
+        ),
+        authorized_transition_intent_sha256=_tool_sha(
+            authorized_transition_intent_sha256,
+            "authorized_transition_intent_sha256",
+        ),
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        principal_binding_hmac_key_id=binding.principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=binding.principal_binding_hmac_sha256,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        capability_lease_family_id=lease.lease_family_id,
+        capability_lease_version_id=lease.lease_version_id,
+        capability_lease_version=lease.lease_version,
+        capability_lease_sha256=lease.lease_sha256,
+        current_head_ordinal=head.head_ordinal,
+        current_head_transition_id=head.head_transition_id,
+        current_head_transition_sha256=head.head_transition_sha256,
+        tool_binding_sha256=_tool_sha(tool_binding_sha256, "tool_binding_sha256"),
+        required_grants_json=json.loads(required_json),
+        required_grants_sha256=required_sha,
+        required_grants_count=required_count,
+        effective_grants_json=json.loads(effective_json),
+        effective_grants_sha256=effective_sha,
+        effective_grants_count=effective_count,
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=authority_time.authority_time_high_water_before,
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=authority_time.authority_time_high_water_after,
+        authority_time_version=authority_time.authority_time_version,
+        decision="allow",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class TaskAuthorizationDecision:
+    authorization_id: str
+    authorization_phase: AuthorizationPhase
+    invocation_id: str
+    request_sha256: str
+    operation_task_id: str
+    operation_task_version: int
+    invocation_expected_state: str
+    invocation_expected_version: int
+    invocation_authorized_state: str
+    invocation_authorized_version: int
+    invocation_transition_id: str
+    authorized_transition_intent_sha256: str
+    binding: AuthorityBinding
+    lease: TaskCapabilityLease
+    head: AuthorityHeadSnapshot
+    tool_binding_sha256: str
+    required_grants: tuple[TaskCapabilityGrant, ...]
+    effective_grants: tuple[TaskCapabilityGrant, ...]
+    authority_time: AuthorityTime
+    authorization_sha256: str
+    decision: str = "allow"
+
+    def __post_init__(self) -> None:
+        _tool_uuid(self.authorization_id, "authorization_id")
+        phase = _tool_enum(self.authorization_phase, AuthorizationPhase, "authorization_phase")
+        object.__setattr__(self, "authorization_phase", phase)
+        _tool_uuid(self.invocation_id, "invocation_id")
+        _tool_sha(self.request_sha256, "request_sha256")
+        _tool_uuid(self.operation_task_id, "operation_task_id")
+        _tool_integer(self.operation_task_version, "operation_task_version", 0)
+        _tool_integer(self.invocation_expected_version, "invocation_expected_version", -1)
+        _tool_integer(self.invocation_authorized_version, "invocation_authorized_version", 0)
+        _tool_uuid(self.invocation_transition_id, "invocation_transition_id")
+        _tool_sha(
+            self.authorized_transition_intent_sha256,
+            "authorized_transition_intent_sha256",
+        )
+        if not isinstance(self.binding, AuthorityBinding):
+            raise ValidationError("binding", "must be an AuthorityBinding")
+        if not isinstance(self.lease, TaskCapabilityLease):
+            raise ValidationError("lease", "must be a TaskCapabilityLease")
+        if not isinstance(self.head, AuthorityHeadSnapshot):
+            raise ValidationError("head", "must be an AuthorityHeadSnapshot")
+        required, _, _, _ = task_capability_grant_facts(
+            self.required_grants, require_nonempty=True
+        )
+        effective, _, _, _ = task_capability_grant_facts(
+            self.effective_grants, require_nonempty=True
+        )
+        object.__setattr__(self, "required_grants", required)
+        object.__setattr__(self, "effective_grants", effective)
+        if not task_capability_grants_cover(effective, required):
+            raise ValidationError("effective_grants", "does not cover required grants")
+        _tool_sha(self.tool_binding_sha256, "tool_binding_sha256")
+        if self.decision != "allow":
+            raise ValidationError("decision", "positive decisions are exactly allow")
+        expected = compute_task_authorization_sha256(
+            authorization_id=self.authorization_id,
+            authorization_phase=phase,
+            invocation_id=self.invocation_id,
+            request_sha256=self.request_sha256,
+            operation_task_id=self.operation_task_id,
+            operation_task_version=self.operation_task_version,
+            invocation_expected_state=self.invocation_expected_state,
+            invocation_expected_version=self.invocation_expected_version,
+            invocation_authorized_state=self.invocation_authorized_state,
+            invocation_authorized_version=self.invocation_authorized_version,
+            invocation_transition_id=self.invocation_transition_id,
+            authorized_transition_intent_sha256=self.authorized_transition_intent_sha256,
+            binding=self.binding,
+            lease=self.lease,
+            head=self.head,
+            tool_binding_sha256=self.tool_binding_sha256,
+            required_grants=required,
+            effective_grants=effective,
+            authority_time=self.authority_time,
+            decision=self.decision,
+        )
+        _tool_sha(self.authorization_sha256, "authorization_sha256")
+        if expected != self.authorization_sha256:
+            raise ValidationError("authorization_sha256", "does not match decision")
+
+    @property
+    def allowed(self) -> bool:
+        return True
+
+    @property
+    def authorization_facts(self) -> "TaskAuthorizationDecision":
+        return self
+
+    @property
+    def lease_facts(self) -> TaskCapabilityLease:
+        return self.lease
+
+    @property
+    def head_facts(self) -> AuthorityHeadSnapshot:
+        return self.head
+
+
+# ---------------------------------------------------------------------------
+# E1 transport-free Tool Broker contracts
+# ---------------------------------------------------------------------------
+
+TOOL_INVOCATION_SCHEMA_VERSION = 1
+TOOL_TRANSITION_SCHEMA_VERSION = 1
+TOOL_OUTCOME_SCHEMA_VERSION = 1
+TOOL_RESULT_SCHEMA_VERSION = 1
+TOOL_ADMISSION_SCHEMA_VERSION = 1
+TOOL_CLAIM_SCHEMA_VERSION = 1
+
+MAX_TOOL_ADAPTER_ID_BYTES = 64
+MAX_TOOL_NAME_BYTES = 128
+MAX_TOOL_ACTOR_BYTES = 256
+MAX_TOOL_TRACE_ID_BYTES = 256
+MAX_TOOL_ARGUMENT_BYTES = 1_048_576
+MAX_TOOL_ARGUMENT_DEPTH = 32
+MAX_TOOL_ARGUMENT_VALUES = 16_384
+MAX_TOOL_ARGUMENT_KEYS = 8_192
+MAX_TOOL_RESULT_BYTES = 8_388_608
+MAX_TOOL_RESULT_ITEMS = 256
+MAX_TOOL_CONTENT_ITEM_BYTES = 4_194_304
+MAX_TOOL_ERROR_METADATA_BYTES = 4_096
+MAX_PREPARED_PER_TASK = 32
+MAX_GLOBAL_ADAPTER_CALLS = 4
+MAX_TASK_ADAPTER_CALLS = 1
+MAX_TOOL_INVOCATIONS_PER_TASK = 10_000
+TOOL_QUEUE_CAPACITY = 0
+PREPARED_TTL_SECONDS = 300
+DISPATCH_CLAIM_SECONDS = 660
+MAX_DISPATCH_CLAIM_SECONDS = 1_260
+HARD_CALL_TIMEOUT_SECONDS = 600
+CANCEL_GRACE_SECONDS = 2
+TERMINAL_COMMIT_GRACE_SECONDS = 30
+DISPATCH_CLAIM_SAFETY_SECONDS = 28
+
+TOOL_INVOCATION_TRANSITIONED_EVENT = "tool.invocation_transitioned"
+
+if DISPATCH_CLAIM_SECONDS != 660:
+    raise RuntimeError("replacement-E1 requires an exact 660-second DispatchClaim")
+if not (
+    DISPATCH_CLAIM_SECONDS <= MAX_DISPATCH_CLAIM_SECONDS
+    and DISPATCH_CLAIM_SECONDS
+    >= HARD_CALL_TIMEOUT_SECONDS
+    + CANCEL_GRACE_SECONDS
+    + TERMINAL_COMMIT_GRACE_SECONDS
+    + DISPATCH_CLAIM_SAFETY_SECONDS
+):
+    raise RuntimeError("replacement-E1 DispatchClaim budget is invalid")
+
+
+class ToolEffect(str, Enum):
+    READ_ONLY = "read_only"
+    MUTATING = "mutating"
+    SESSION_CONTROL = "session_control"
+
+
+class ToolAdapterId(str, Enum):
+    OFFLINE_FAKE = "offline_fake"
+    CODING_TOOLS_VPS = "coding_tools_vps"
+
+
+class ToolInvocationState(str, Enum):
+    PREPARED = "prepared"
+    DISPATCHING = "dispatching"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+    TIMED_OUT = "timed_out"
+    SUCCEEDED = "succeeded"
+    TOOL_ERROR = "tool_error"
+    PROTOCOL_ERROR = "protocol_error"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
+
+class ToolTransitionReason(str, Enum):
+    INVOCATION_PREPARED = "invocation_prepared"
+    DISPATCH_CLAIMED = "dispatch_claimed"
+    PREDISPATCH_REJECTED = "predispatch_rejected"
+    PREDISPATCH_CANCELLED = "predispatch_cancelled"
+    PREDISPATCH_TIMED_OUT = "predispatch_timed_out"
+    RESULT_SUCCEEDED = "result_succeeded"
+    RESULT_TOOL_ERROR = "result_tool_error"
+    SESSION_EXITED = "session_exited"
+    SESSION_KILLED = "session_killed"
+    PROTOCOL_NONEXECUTION = "protocol_nonexecution"
+    DISPATCH_OUTCOME_AMBIGUOUS = "dispatch_outcome_ambiguous"
+
+
+class AdapterDispatchProof(str, Enum):
+    NOT_SENT = "not_sent"
+    COMPLETE_NONEXECUTION = "complete_nonexecution"
+    COMPLETE_RESULT = "complete_result"
+    COMPLETE_SESSION_TERMINAL = "complete_session_terminal"
+    AMBIGUOUS = "ambiguous"
+
+
+class ToolUnknownReason(str, Enum):
+    CRASH_AFTER_DISPATCH = "crash_after_dispatch"
+    CONNECTION_LOST_AFTER_DISPATCH = "connection_lost_after_dispatch"
+    RESPONSE_TIMEOUT = "response_timeout"
+    CANCEL_UNCONFIRMED = "cancel_unconfirmed"
+    RESPONSE_MALFORMED_AFTER_DISPATCH = "response_malformed_after_dispatch"
+    RESPONSE_OVERSIZE_AFTER_DISPATCH = "response_oversize_after_dispatch"
+    UPSTREAM_AMBIGUOUS_ERROR = "upstream_ambiguous_error"
+    SESSION_LOST_AFTER_DISPATCH = "session_lost_after_dispatch"
+    CATALOG_DRIFT_AFTER_DISPATCH = "catalog_drift_after_dispatch"
+    TERMINAL_PERSISTENCE_FAILED = "terminal_persistence_failed"
+    DISPATCH_CLAIM_EXPIRED = "dispatch_claim_expired"
+    INPUT_REQUIRED_UNSUPPORTED = "input_required_unsupported"
+
+
+class ToolFailureCode(str, Enum):
+    INVALID_CONTRACT = "invalid_contract"
+    INVALID_TOOL = "invalid_tool"
+    INVALID_ARGUMENTS = "invalid_arguments"
+    TASK_NOT_DISPATCHABLE = "task_not_dispatchable"
+    CATALOG_UNAVAILABLE = "catalog_unavailable"
+    CATALOG_MALFORMED = "catalog_malformed"
+    CATALOG_DRIFT = "catalog_drift"
+    CATALOG_PAGINATION_LOOP = "catalog_pagination_loop"
+    PROTOCOL_VERSION_UNSUPPORTED = "protocol_version_unsupported"
+    INGRESS_UNAUTHENTICATED = "ingress_unauthenticated"
+    INGRESS_FORBIDDEN = "ingress_forbidden"
+    INGRESS_AUTH_UNAVAILABLE = "ingress_auth_unavailable"
+    APPROVAL_REQUIRED = "approval_required"
+    APPROVAL_INVALID = "approval_invalid"
+    APPROVAL_EXPIRED = "approval_expired"
+    APPROVAL_REPLAYED = "approval_replayed"
+    APPROVAL_MISMATCH = "approval_mismatch"
+    UPSTREAM_AUTH_FAILED = "upstream_auth_failed"
+    TOKEN_AUDIENCE_MISMATCH = "token_audience_mismatch"
+    ENDPOINT_MISMATCH = "endpoint_mismatch"
+    DNS_REJECTED = "dns_rejected"
+    TLS_FAILED = "tls_failed"
+    REDIRECT_REJECTED = "redirect_rejected"
+    ORIGIN_REJECTED = "origin_rejected"
+    SESSION_INVALID = "session_invalid"
+    SESSION_EXPIRED = "session_expired"
+    SESSION_KILLED = "session_killed"
+    QUOTA_EXCEEDED = "quota_exceeded"
+    CONCURRENCY_CONFLICT = "concurrency_conflict"
+    IDEMPOTENCY_CONFLICT = "idempotency_conflict"
+    REPLAY_FORBIDDEN = "replay_forbidden"
+    REQUEST_TIMEOUT_BEFORE_DISPATCH = "request_timeout_before_dispatch"
+    REQUEST_CANCELLED_BEFORE_DISPATCH = "request_cancelled_before_dispatch"
+    TOOL_ERROR = "tool_error"
+    PROTOCOL_ERROR = "protocol_error"
+    RESPONSE_MALFORMED = "response_malformed"
+    RESPONSE_ID_MISMATCH = "response_id_mismatch"
+    RESPONSE_SCHEMA_INVALID = "response_schema_invalid"
+    INPUT_REQUIRED_UNSUPPORTED = "input_required_unsupported"
+    RESULT_TOO_LARGE = "result_too_large"
+    STORAGE_UNAVAILABLE = "storage_unavailable"
+    MIGRATION_NOT_READY = "migration_not_ready"
+    AUDIT_REDACTION_FAILED = "audit_redaction_failed"
+    INTERNAL_BOUNDED_ERROR = "internal_bounded_error"
+
+
+class ToolOutcomeDigestKind(str, Enum):
+    NONE = "none"
+    NORMALIZED_RESULT = "normalized_result"
+    NORMALIZED_PROTOCOL_ERROR = "normalized_protocol_error"
+    NORMALIZED_HTTP_NONEXECUTION = "normalized_http_nonexecution"
+    UNSUPPORTED_COMPLETE_RESULT = "unsupported_complete_result"
+    UNTRUSTED_RESPONSE_FRAGMENT = "untrusted_response_fragment"
+    SESSION_TERMINAL = "session_terminal"
+
+
+_TOOL_UNKNOWN_FAILURE_MATRIX = {
+    ToolUnknownReason.CRASH_AFTER_DISPATCH: ToolFailureCode.INTERNAL_BOUNDED_ERROR,
+    ToolUnknownReason.CONNECTION_LOST_AFTER_DISPATCH: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.RESPONSE_TIMEOUT: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.CANCEL_UNCONFIRMED: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.RESPONSE_MALFORMED_AFTER_DISPATCH: ToolFailureCode.RESPONSE_MALFORMED,
+    ToolUnknownReason.RESPONSE_OVERSIZE_AFTER_DISPATCH: ToolFailureCode.RESULT_TOO_LARGE,
+    ToolUnknownReason.UPSTREAM_AMBIGUOUS_ERROR: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.SESSION_LOST_AFTER_DISPATCH: ToolFailureCode.SESSION_INVALID,
+    ToolUnknownReason.CATALOG_DRIFT_AFTER_DISPATCH: ToolFailureCode.CATALOG_DRIFT,
+    ToolUnknownReason.TERMINAL_PERSISTENCE_FAILED: ToolFailureCode.STORAGE_UNAVAILABLE,
+    ToolUnknownReason.DISPATCH_CLAIM_EXPIRED: ToolFailureCode.INTERNAL_BOUNDED_ERROR,
+    ToolUnknownReason.INPUT_REQUIRED_UNSUPPORTED: ToolFailureCode.INPUT_REQUIRED_UNSUPPORTED,
+}
+
+
+class ToolContentType(str, Enum):
+    TEXT = "text"
+    IMAGE = "image"
+    AUDIO = "audio"
+    RESOURCE_LINK = "resource_link"
+    EMBEDDED_TEXT_RESOURCE = "embedded_text_resource"
+    EMBEDDED_BLOB_RESOURCE = "embedded_blob_resource"
+
+
+class DispatchClaimReleaseKind(str, Enum):
+    WORKER_RESULT = "worker_result"
+    DISPATCH_CLAIM_EXPIRED = "dispatch_claim_expired"
+
+
+_TOOL_TERMINAL_STATES = frozenset(
+    {
+        ToolInvocationState.REJECTED,
+        ToolInvocationState.CANCELLED,
+        ToolInvocationState.TIMED_OUT,
+        ToolInvocationState.SUCCEEDED,
+        ToolInvocationState.TOOL_ERROR,
+        ToolInvocationState.PROTOCOL_ERROR,
+        ToolInvocationState.OUTCOME_UNKNOWN,
+    }
+)
+_TOOL_PREDISPATCH_TERMINAL_STATES = frozenset(
+    {
+        ToolInvocationState.REJECTED,
+        ToolInvocationState.CANCELLED,
+        ToolInvocationState.TIMED_OUT,
+    }
+)
+
+
+class ToolBrokerError(HarnessGatewayError):
+    def __init__(
+        self, code: ToolFailureCode | str, *, metadata_json: str | None = None
+    ) -> None:
+        try:
+            self.code = ToolFailureCode(code)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("unsupported Tool failure code") from exc
+        if metadata_json is not None:
+            metadata_json = canonicalize_tool_json(
+                metadata_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+        self.metadata_json = metadata_json
+        super().__init__(self.code.value)
+
+
+def _tool_enum(value: object, enum_type: type[Enum], field_name: str):
+    try:
+        return enum_type(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError(field_name, "must use a frozen Tool value") from exc
+
+
+def _tool_text(
+    value: object,
+    field_name: str,
+    maximum_bytes: int,
+    *,
+    ascii_only: bool = False,
+    token_pattern: str | None = None,
+) -> str:
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValidationError(field_name, "must be nonempty NUL-free text")
+    if unicodedata.normalize("NFC", value) != value:
+        raise ValidationError(field_name, "must use NFC-normalized text")
+    try:
+        encoded = value.encode("ascii" if ascii_only else "utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValidationError(field_name, "must use valid bounded text") from exc
+    if len(encoded) > maximum_bytes:
+        raise ValidationError(field_name, f"must be at most {maximum_bytes} bytes")
+    if token_pattern is not None and re.fullmatch(token_pattern, value) is None:
+        raise ValidationError(field_name, "must use the canonical token spelling")
+    return value
+
+
+def _tool_uuid(value: object, field_name: str) -> str:
+    return _code_uuid(value, field_name)
+
+
+def _tool_sha(value: object, field_name: str) -> str:
+    return _code_sha(value, field_name)
+
+
+def _tool_integer(
+    value: object, field_name: str, minimum: int, maximum: int | None = None
+) -> int:
+    return _code_int(value, field_name, minimum, maximum)
+
+
+def _tool_timestamp(value: object, field_name: str) -> str:
+    return _code_timestamp(value, field_name)
+
+
+def _tool_timestamp_datetime(value: object, field_name: str) -> datetime:
+    canonical = _tool_timestamp(value, field_name)
+    return datetime.fromisoformat(canonical[:-1] + "+00:00")
+
+
+def _tool_json_pairs(pairs: list[tuple[object, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if not isinstance(key, str) or key in result:
+            raise ValueError("JSON object keys must be unique text")
+        result[key] = value
+    return result
+
+
+def canonicalize_tool_json(
+    value: object,
+    *,
+    maximum_bytes: int,
+    require_object: bool = False,
+) -> str:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(
+                value,
+                parse_constant=lambda _token: (_ for _ in ()).throw(
+                    ValueError("non-finite constant")
+                ),
+                object_pairs_hook=_tool_json_pairs,
+            )
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValidationError("json", "must be valid duplicate-free JSON") from exc
+    else:
+        parsed = value
+    values = 0
+    keys = 0
+    active: set[int] = set()
+
+    def normalize(item: object, depth: int) -> JsonValue:
+        nonlocal values, keys
+        values += 1
+        if values > MAX_TOOL_ARGUMENT_VALUES or depth > MAX_TOOL_ARGUMENT_DEPTH:
+            raise ValidationError("json", "exceeds structural bounds")
+        if item is None or type(item) in {bool, int, str}:
+            if isinstance(item, str) and ("\x00" in item or unicodedata.normalize("NFC", item) != item):
+                raise ValidationError("json", "text must be NFC and NUL-free")
+            return cast(JsonValue, item)
+        if type(item) is float:
+            if not math.isfinite(cast(float, item)):
+                raise ValidationError("json", "numbers must be finite")
+            return cast(float, item)
+        if isinstance(item, Mapping):
+            identity = id(item)
+            if identity in active:
+                raise ValidationError("json", "must not contain cycles")
+            active.add(identity)
+            try:
+                result: dict[str, JsonValue] = {}
+                for key, nested in item.items():
+                    keys += 1
+                    if keys > MAX_TOOL_ARGUMENT_KEYS or not isinstance(key, str) or "\x00" in key:
+                        raise ValidationError("json", "object keys exceed bounds")
+                    result[key] = normalize(nested, depth + 1)
+                return result
+            finally:
+                active.remove(identity)
+        if isinstance(item, (list, tuple)):
+            identity = id(item)
+            if identity in active:
+                raise ValidationError("json", "must not contain cycles")
+            active.add(identity)
+            try:
+                return [normalize(nested, depth + 1) for nested in item]
+            finally:
+                active.remove(identity)
+        raise ValidationError("json", "contains a non-JSON value")
+
+    normalized = normalize(parsed, 0)
+    if require_object and not isinstance(normalized, dict):
+        raise ValidationError("json", "must have an object root")
+    canonical = _authority_canonical_json(cast(object, normalized))
+    if len(canonical.encode("utf-8")) > maximum_bytes:
+        raise ValidationError("json", "exceeds its byte bound")
+    return canonical
+
+
+def canonicalize_tool_arguments(value: object) -> str:
+    return canonicalize_tool_json(
+        value, maximum_bytes=MAX_TOOL_ARGUMENT_BYTES, require_object=True
+    )
+
+
+def tool_argument_facts(value: object) -> tuple[str, str, int, int]:
+    canonical = canonicalize_tool_arguments(value)
+    parsed = json.loads(canonical)
+
+    def count(item: object) -> int:
+        if isinstance(item, dict):
+            return 1 + sum(count(child) for child in item.values())
+        if isinstance(item, list):
+            return 1 + sum(count(child) for child in item)
+        return 1
+
+    encoded = canonical.encode("utf-8")
+    return canonical, hashlib.sha256(encoded).hexdigest(), len(encoded), count(parsed)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolInvocationRequest:
+    invocation_id: str
+    operation_task_id: str
+    tool_name: str
+    arguments_json: str = field(repr=False)
+    actor: str
+    trace_id: str
+    deadline_at: str
+    retry_of_invocation_id: str | None = None
+    expected_operation_task_version: int | None = None
+    expected_tool_binding_sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        _tool_uuid(self.invocation_id, "invocation_id")
+        _tool_uuid(self.operation_task_id, "operation_task_id")
+        _tool_text(self.tool_name, "tool_name", MAX_TOOL_NAME_BYTES)
+        if canonicalize_tool_arguments(self.arguments_json) != self.arguments_json:
+            raise ValidationError("arguments_json", "must use canonical JSON")
+        _tool_text(self.actor, "actor", MAX_TOOL_ACTOR_BYTES)
+        _tool_text(self.trace_id, "trace_id", MAX_TOOL_TRACE_ID_BYTES)
+        _tool_timestamp(self.deadline_at, "deadline_at")
+        if self.retry_of_invocation_id is not None:
+            _tool_uuid(self.retry_of_invocation_id, "retry_of_invocation_id")
+            if self.retry_of_invocation_id == self.invocation_id:
+                raise ValidationError("retry_of_invocation_id", "must differ from invocation_id")
+        if self.expected_operation_task_version is not None:
+            _tool_integer(self.expected_operation_task_version, "expected_operation_task_version", 0)
+        if self.expected_tool_binding_sha256 is not None:
+            _tool_sha(self.expected_tool_binding_sha256, "expected_tool_binding_sha256")
+
+
+def tool_request_sha256(
+    *,
+    invocation_id: str,
+    operation_task_id: str,
+    operation_task_version: int,
+    project_id: str,
+    stable_principal_binding_id: str,
+    principal_binding_hmac_key_id: str,
+    principal_binding_hmac_sha256: str,
+    execution_target_id: str,
+    workspace_root_sha256: str,
+    adapter_id: ToolAdapterId | str,
+    tool_name: str,
+    effect: ToolEffect | str,
+    arguments_sha256: str,
+    arguments_byte_count: int,
+    arguments_item_count: int,
+    tool_binding_sha256: str,
+    required_grants_sha256: str,
+    required_grants_count: int,
+    deadline_at: str,
+    retry_of_invocation_id: str | None,
+) -> str:
+    adapter = _tool_enum(adapter_id, ToolAdapterId, "adapter_id")
+    resolved_effect = _tool_enum(effect, ToolEffect, "effect")
+    value = dict(
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        operation_task_version=_tool_integer(operation_task_version, "operation_task_version", 0),
+        project_id=_tool_text(project_id, "project_id", MAX_PROJECT_ID_BYTES),
+        stable_principal_binding_id=_tool_text(stable_principal_binding_id, "stable_principal_binding_id", MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES),
+        principal_binding_hmac_key_id=_authority_token(principal_binding_hmac_key_id, "principal_binding_hmac_key_id", MAX_PRINCIPAL_HMAC_KEY_ID_BYTES),
+        principal_binding_hmac_sha256=_tool_sha(principal_binding_hmac_sha256, "principal_binding_hmac_sha256"),
+        execution_target_id=_authority_token(execution_target_id, "execution_target_id", MAX_EXECUTION_TARGET_ID_BYTES),
+        workspace_root_sha256=_tool_sha(workspace_root_sha256, "workspace_root_sha256"),
+        adapter_id=adapter.value,
+        tool_name=_tool_text(tool_name, "tool_name", MAX_TOOL_NAME_BYTES),
+        effect=resolved_effect.value,
+        arguments_sha256=_tool_sha(arguments_sha256, "arguments_sha256"),
+        arguments_byte_count=_tool_integer(arguments_byte_count, "arguments_byte_count", 2, MAX_TOOL_ARGUMENT_BYTES),
+        arguments_item_count=_tool_integer(arguments_item_count, "arguments_item_count", 1, MAX_TOOL_ARGUMENT_VALUES),
+        tool_binding_sha256=_tool_sha(tool_binding_sha256, "tool_binding_sha256"),
+        required_grants_sha256=_tool_sha(required_grants_sha256, "required_grants_sha256"),
+        required_grants_count=_tool_integer(required_grants_count, "required_grants_count", 1, MAX_TASK_CAPABILITY_GRANTS),
+        deadline_at=_tool_timestamp(deadline_at, "deadline_at"),
+        retry_of_invocation_id=(None if retry_of_invocation_id is None else _tool_uuid(retry_of_invocation_id, "retry_of_invocation_id")),
+    )
+    return _authority_digest("harness.gateway.tool.request.v1", **value)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolAdmissionEvidence:
+    task_lifecycle: str
+    kill_switch: str
+    integration_readiness: str
+    enforcement_readiness: str
+    quota_state: str
+    deadline_state: str
+    cancellation_state: str
+    adapter_budget: str
+
+    def __post_init__(self) -> None:
+        closed = {
+            "task_lifecycle": {"created", "active", "blocked", "completed", "failed", "cancelled"},
+            "kill_switch": {"clear", "engaged"},
+            "integration_readiness": {"ready", "unavailable"},
+            "enforcement_readiness": {"ready", "unavailable"},
+            "quota_state": {"within_budget", "exhausted"},
+            "deadline_state": {"within_deadline", "expired"},
+            "cancellation_state": {"not_cancelled", "cancelled"},
+            "adapter_budget": {"available", "exhausted"},
+        }
+        for name, allowed in closed.items():
+            if getattr(self, name) not in allowed:
+                raise ValidationError(name, "must use a closed admission value")
+
+    @property
+    def canonical_value(self) -> dict[str, str]:
+        return {
+            "task_lifecycle": self.task_lifecycle,
+            "kill_switch": self.kill_switch,
+            "integration_readiness": self.integration_readiness,
+            "enforcement_readiness": self.enforcement_readiness,
+            "quota_state": self.quota_state,
+            "deadline_state": self.deadline_state,
+            "cancellation_state": self.cancellation_state,
+            "adapter_budget": self.adapter_budget,
+        }
+
+    def decision_code(self) -> AdmissionDecisionCode:
+        if self.task_lifecycle != "active":
+            return AdmissionDecisionCode.TASK_INELIGIBLE
+        if self.kill_switch != "clear":
+            return AdmissionDecisionCode.KILL_SWITCH
+        if self.integration_readiness != "ready":
+            return AdmissionDecisionCode.INTEGRATION_UNAVAILABLE
+        if self.enforcement_readiness != "ready":
+            return AdmissionDecisionCode.ENFORCEMENT_UNAVAILABLE
+        if self.quota_state != "within_budget":
+            return AdmissionDecisionCode.QUOTA_EXCEEDED
+        if self.deadline_state != "within_deadline":
+            return AdmissionDecisionCode.DEADLINE_EXPIRED
+        if self.cancellation_state != "not_cancelled":
+            return AdmissionDecisionCode.CANCELLED
+        if self.adapter_budget != "available":
+            return AdmissionDecisionCode.ADAPTER_BUDGET_EXHAUSTED
+        return AdmissionDecisionCode.ALLOW
+
+
+@dataclass(frozen=True, slots=True)
+class ToolAdmissionDecision:
+    admission_id: str
+    invocation_id: str
+    phase: AuthorizationPhase
+    request_sha256: str
+    operation_task_id: str
+    operation_task_version: int
+    invocation_expected_state: str
+    invocation_expected_version: int
+    invocation_authorized_state: str
+    invocation_authorized_version: int
+    invocation_transition_id: str
+    transition_intent_sha256: str
+    evaluated_at: str
+    authority_time_version: int
+    evidence: ToolAdmissionEvidence
+    decision_code: AdmissionDecisionCode
+    admission_sha256: str
+
+    def __post_init__(self) -> None:
+        _tool_uuid(self.admission_id, "admission_id")
+        _tool_uuid(self.invocation_id, "invocation_id")
+        phase = _tool_enum(self.phase, AuthorizationPhase, "phase")
+        decision = _tool_enum(self.decision_code, AdmissionDecisionCode, "decision_code")
+        object.__setattr__(self, "phase", phase)
+        object.__setattr__(self, "decision_code", decision)
+        _tool_sha(self.request_sha256, "request_sha256")
+        _tool_uuid(self.operation_task_id, "operation_task_id")
+        _tool_integer(self.operation_task_version, "operation_task_version", 0)
+        _tool_integer(self.invocation_expected_version, "invocation_expected_version", -1)
+        _tool_integer(self.invocation_authorized_version, "invocation_authorized_version", 0)
+        _tool_uuid(self.invocation_transition_id, "invocation_transition_id")
+        _tool_sha(self.transition_intent_sha256, "transition_intent_sha256")
+        expected_intent = tool_transition_intent_sha256(
+            invocation_id=self.invocation_id,
+            request_sha256=self.request_sha256,
+            phase=phase,
+            invocation_expected_state=self.invocation_expected_state,
+            invocation_expected_version=self.invocation_expected_version,
+            invocation_authorized_state=self.invocation_authorized_state,
+            invocation_authorized_version=self.invocation_authorized_version,
+            invocation_transition_id=self.invocation_transition_id,
+        )
+        if expected_intent != self.transition_intent_sha256:
+            raise ValidationError(
+                "transition_intent_sha256", "does not match the phase transition intent"
+            )
+        _tool_timestamp(self.evaluated_at, "evaluated_at")
+        _tool_integer(self.authority_time_version, "authority_time_version", 1)
+        if not isinstance(self.evidence, ToolAdmissionEvidence):
+            raise ValidationError("evidence", "must be ToolAdmissionEvidence")
+        if decision is not self.evidence.decision_code():
+            raise ValidationError("decision_code", "does not match admission evidence")
+        evidence_json = self.evidence.canonical_value
+        evidence_sha = _authority_digest(
+            "harness.gateway.tool.admission-evidence.v1",
+            phase=phase.value,
+            evidence_json=evidence_json,
+            evidence_count=8,
+        )
+        expected = _authority_digest(
+            "harness.gateway.tool.admission.v1",
+            admission_id=self.admission_id,
+            invocation_id=self.invocation_id,
+            phase=phase.value,
+            request_sha256=self.request_sha256,
+            operation_task_id=self.operation_task_id,
+            operation_task_version=self.operation_task_version,
+            invocation_expected_state=self.invocation_expected_state,
+            invocation_expected_version=self.invocation_expected_version,
+            invocation_authorized_state=self.invocation_authorized_state,
+            invocation_authorized_version=self.invocation_authorized_version,
+            invocation_transition_id=self.invocation_transition_id,
+            transition_intent_sha256=self.transition_intent_sha256,
+            evaluated_at=self.evaluated_at,
+            authority_time_version=self.authority_time_version,
+            decision_code=decision.value,
+            evidence_json=evidence_json,
+            evidence_sha256=evidence_sha,
+            evidence_count=8,
+        )
+        _tool_sha(self.admission_sha256, "admission_sha256")
+        if expected != self.admission_sha256:
+            raise ValidationError("admission_sha256", "does not match admission")
+
+    @property
+    def allowed(self) -> bool:
+        return self.decision_code is AdmissionDecisionCode.ALLOW
+
+
+@dataclass(frozen=True, slots=True)
+class ToolAdmissionBlock:
+    decision_code: AdmissionDecisionCode
+
+    def __post_init__(self) -> None:
+        decision = _tool_enum(self.decision_code, AdmissionDecisionCode, "decision_code")
+        if decision is AdmissionDecisionCode.ALLOW:
+            raise ValidationError("decision_code", "a block cannot be allow")
+        object.__setattr__(self, "decision_code", decision)
+
+    @property
+    def allowed(self) -> bool:
+        return False
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolTextContent:
+    text: str
+
+    def __post_init__(self) -> None:
+        _tool_text(self.text, "text", MAX_TOOL_CONTENT_ITEM_BYTES)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolImageContent:
+    data_base64: str
+    mime_type: str
+
+    def __post_init__(self) -> None:
+        _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+        _validated_base64(self.data_base64, "data_base64")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolAudioContent:
+    data_base64: str
+    mime_type: str
+
+    def __post_init__(self) -> None:
+        _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+        _validated_base64(self.data_base64, "data_base64")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolResourceLinkContent:
+    uri: str
+    name: str
+    mime_type: str | None = None
+
+    def __post_init__(self) -> None:
+        _validated_absolute_uri(self.uri, "uri")
+        _tool_text(self.name, "name", 1_024)
+        if self.mime_type is not None:
+            _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolEmbeddedTextResourceContent:
+    uri: str
+    text: str
+    mime_type: str | None = None
+
+    def __post_init__(self) -> None:
+        _validated_absolute_uri(self.uri, "uri")
+        _tool_text(self.text, "text", MAX_TOOL_CONTENT_ITEM_BYTES)
+        if self.mime_type is not None:
+            _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolEmbeddedBlobResourceContent:
+    uri: str
+    blob_base64: str
+    mime_type: str | None = None
+
+    def __post_init__(self) -> None:
+        _validated_absolute_uri(self.uri, "uri")
+        _validated_base64(self.blob_base64, "blob_base64")
+        if self.mime_type is not None:
+            _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+
+
+ToolContent: TypeAlias = (
+    ToolTextContent
+    | ToolImageContent
+    | ToolAudioContent
+    | ToolResourceLinkContent
+    | ToolEmbeddedTextResourceContent
+    | ToolEmbeddedBlobResourceContent
+)
+
+
+def _validated_base64(value: object, field_name: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValidationError(field_name, "must be nonempty base64")
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValidationError(field_name, "must be canonical base64") from exc
+    if base64.b64encode(decoded).decode("ascii") != value:
+        raise ValidationError(field_name, "must use canonical padded base64")
+    if len(decoded) > MAX_TOOL_CONTENT_ITEM_BYTES:
+        raise ValidationError(field_name, "decoded content exceeds bound")
+    return value
+
+
+def _validated_absolute_uri(value: object, field_name: str) -> str:
+    text = _tool_text(value, field_name, 4_096)
+    parsed = urlsplit(text)
+    if not parsed.scheme or parsed.fragment or urlunsplit(parsed) != text:
+        raise ValidationError(field_name, "must be a canonical absolute URI without fragment")
+    return text
+
+
+def tool_content_value(content: ToolContent) -> dict[str, JsonValue]:
+    if isinstance(content, ToolTextContent):
+        return {"type": "text", "text": content.text}
+    if isinstance(content, ToolImageContent):
+        return {"type": "image", "data": content.data_base64, "mimeType": content.mime_type}
+    if isinstance(content, ToolAudioContent):
+        return {"type": "audio", "data": content.data_base64, "mimeType": content.mime_type}
+    if isinstance(content, ToolResourceLinkContent):
+        return {"type": "resource_link", "uri": content.uri, "name": content.name, "mimeType": content.mime_type}
+    if isinstance(content, ToolEmbeddedTextResourceContent):
+        return {"type": "resource", "resource": {"uri": content.uri, "text": content.text, "mimeType": content.mime_type}}
+    if isinstance(content, ToolEmbeddedBlobResourceContent):
+        return {"type": "resource", "resource": {"uri": content.uri, "blob": content.blob_base64, "mimeType": content.mime_type}}
+    raise ValidationError("content", "uses an unsupported Tool content type")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ToolResult:
+    content: tuple[ToolContent, ...]
+    is_error: bool = False
+    structured_content_json: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        content = tuple(self.content)
+        if len(content) > MAX_TOOL_RESULT_ITEMS or any(
+            not isinstance(item, (ToolTextContent, ToolImageContent, ToolAudioContent, ToolResourceLinkContent, ToolEmbeddedTextResourceContent, ToolEmbeddedBlobResourceContent))
+            for item in content
+        ):
+            raise ValidationError("content", "contains invalid or too many items")
+        if type(self.is_error) is not bool:
+            raise ValidationError("is_error", "must be a boolean")
+        if self.structured_content_json is not None:
+            canonical = canonicalize_tool_json(
+                self.structured_content_json,
+                maximum_bytes=MAX_TOOL_RESULT_BYTES,
+                require_object=True,
+            )
+            if canonical != self.structured_content_json:
+                raise ValidationError("structured_content_json", "must use canonical JSON")
+        object.__setattr__(self, "content", content)
+        if self.byte_count > MAX_TOOL_RESULT_BYTES:
+            raise ValidationError("result", "canonical result exceeds byte bound")
+
+    @property
+    def canonical_json(self) -> str:
+        value: dict[str, object] = {
+            "content": [tool_content_value(item) for item in self.content],
+            "isError": self.is_error,
+            "structuredContent": (
+                None if self.structured_content_json is None else json.loads(self.structured_content_json)
+            ),
+        }
+        return _authority_canonical_json(value)
+
+    @property
+    def result_sha256(self) -> str:
+        return hashlib.sha256(self.canonical_json.encode("utf-8")).hexdigest()
+
+    @property
+    def byte_count(self) -> int:
+        return len(self.canonical_json.encode("utf-8"))
+
+    @property
+    def item_count(self) -> int:
+        return len(self.content)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolInvocation:
+    invocation_schema_version: int
+    invocation_id: str
+    operation_task_id: str
+    operation_task_version: int
+    project_id: str
+    stable_principal_binding_id: str
+    principal_binding_hmac_key_id: str
+    principal_binding_hmac_sha256: str
+    execution_target_id: str
+    workspace_root_sha256: str
+    adapter_id: ToolAdapterId
+    tool_name: str
+    effect: ToolEffect
+    arguments_sha256: str
+    arguments_byte_count: int
+    arguments_item_count: int
+    request_sha256: str
+    tool_binding_sha256: str
+    required_grants_json: str
+    required_grants_sha256: str
+    required_grants_count: int
+    deadline_at: str
+    prepared_expires_at: str
+    retry_of_invocation_id: str | None
+    prepare_authorization_id: str
+    prepare_authorization_sha256: str
+    prepare_admission_id: str
+    prepare_admission_sha256: str
+    prepare_capability_lease_family_id: str
+    prepare_capability_lease_version_id: str
+    prepare_capability_lease_version: int
+    prepare_capability_lease_sha256: str
+    prepare_current_head_ordinal: int
+    prepare_current_head_transition_id: str
+    prepare_current_head_transition_sha256: str
+    dispatch_authorization_id: str | None
+    dispatch_authorization_sha256: str | None
+    dispatch_admission_id: str | None
+    dispatch_admission_sha256: str | None
+    dispatch_capability_lease_family_id: str | None
+    dispatch_capability_lease_version_id: str | None
+    dispatch_capability_lease_version: int | None
+    dispatch_capability_lease_sha256: str | None
+    dispatch_current_head_ordinal: int | None
+    dispatch_current_head_transition_id: str | None
+    dispatch_current_head_transition_sha256: str | None
+    state: ToolInvocationState
+    state_version: int
+    created_at: str
+    updated_at: str
+    dispatched_at: str | None
+    terminal_at: str | None
+    actor: str
+    trace_id: str
+    current_transition_ordinal: int
+
+    def __post_init__(self) -> None:
+        if self.invocation_schema_version != TOOL_INVOCATION_SCHEMA_VERSION:
+            raise ValidationError("invocation_schema_version", "must equal 1")
+        _tool_uuid(self.invocation_id, "invocation_id")
+        _tool_uuid(self.operation_task_id, "operation_task_id")
+        _tool_integer(self.operation_task_version, "operation_task_version", 0)
+        _tool_text(self.project_id, "project_id", MAX_PROJECT_ID_BYTES)
+        _tool_text(self.stable_principal_binding_id, "stable_principal_binding_id", MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES)
+        _authority_token(self.principal_binding_hmac_key_id, "principal_binding_hmac_key_id", MAX_PRINCIPAL_HMAC_KEY_ID_BYTES)
+        _tool_sha(self.principal_binding_hmac_sha256, "principal_binding_hmac_sha256")
+        _authority_token(self.execution_target_id, "execution_target_id", MAX_EXECUTION_TARGET_ID_BYTES)
+        _tool_sha(self.workspace_root_sha256, "workspace_root_sha256")
+        adapter = _tool_enum(self.adapter_id, ToolAdapterId, "adapter_id")
+        effect = _tool_enum(self.effect, ToolEffect, "effect")
+        state = _tool_enum(self.state, ToolInvocationState, "state")
+        object.__setattr__(self, "adapter_id", adapter)
+        object.__setattr__(self, "effect", effect)
+        object.__setattr__(self, "state", state)
+        _tool_text(self.tool_name, "tool_name", MAX_TOOL_NAME_BYTES)
+        _tool_sha(self.arguments_sha256, "arguments_sha256")
+        _tool_integer(self.arguments_byte_count, "arguments_byte_count", 2, MAX_TOOL_ARGUMENT_BYTES)
+        _tool_integer(self.arguments_item_count, "arguments_item_count", 1, MAX_TOOL_ARGUMENT_VALUES)
+        _tool_sha(self.request_sha256, "request_sha256")
+        _tool_sha(self.tool_binding_sha256, "tool_binding_sha256")
+        parsed_grants = json.loads(canonicalize_tool_json(self.required_grants_json, maximum_bytes=MAX_TASK_CAPABILITY_GRANTS_JSON_BYTES))
+        try:
+            grants = tuple(
+                TaskCapabilityGrant(
+                    capability=value["capability"],
+                    resource_kind=value["resource_kind"],
+                    resource_identity_digest=value["resource_identity_digest"],
+                )
+                for value in parsed_grants
+            )
+        except (KeyError, TypeError) as exc:
+            raise ValidationError("required_grants_json", "must be a canonical grant array") from exc
+        _, canonical, digest, count = task_capability_grant_facts(grants, require_nonempty=True)
+        if (canonical, digest, count) != (self.required_grants_json, self.required_grants_sha256, self.required_grants_count):
+            raise ValidationError("required_grants", "projection facts do not match")
+        expected_request = tool_request_sha256(
+            invocation_id=self.invocation_id,
+            operation_task_id=self.operation_task_id,
+            operation_task_version=self.operation_task_version,
+            project_id=self.project_id,
+            stable_principal_binding_id=self.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.principal_binding_hmac_sha256,
+            execution_target_id=self.execution_target_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+            adapter_id=adapter,
+            tool_name=self.tool_name,
+            effect=effect,
+            arguments_sha256=self.arguments_sha256,
+            arguments_byte_count=self.arguments_byte_count,
+            arguments_item_count=self.arguments_item_count,
+            tool_binding_sha256=self.tool_binding_sha256,
+            required_grants_sha256=self.required_grants_sha256,
+            required_grants_count=self.required_grants_count,
+            deadline_at=self.deadline_at,
+            retry_of_invocation_id=self.retry_of_invocation_id,
+        )
+        if expected_request != self.request_sha256:
+            raise ValidationError("request_sha256", "does not match request semantics")
+        deadline = _tool_timestamp_datetime(self.deadline_at, "deadline_at")
+        prepared_expires = _tool_timestamp_datetime(self.prepared_expires_at, "prepared_expires_at")
+        created = _tool_timestamp_datetime(self.created_at, "created_at")
+        updated = _tool_timestamp_datetime(self.updated_at, "updated_at")
+        if not created <= prepared_expires <= deadline or (prepared_expires - created).total_seconds() > PREPARED_TTL_SECONDS:
+            raise ValidationError("prepared_expires_at", "violates fixed prepared TTL bound")
+        if self.retry_of_invocation_id is not None:
+            _tool_uuid(self.retry_of_invocation_id, "retry_of_invocation_id")
+        for name in (
+            "prepare_authorization_id", "prepare_admission_id",
+            "prepare_capability_lease_family_id", "prepare_capability_lease_version_id",
+            "prepare_current_head_transition_id",
+        ):
+            _tool_uuid(getattr(self, name), name)
+        for name in (
+            "prepare_authorization_sha256", "prepare_admission_sha256",
+            "prepare_capability_lease_sha256", "prepare_current_head_transition_sha256",
+        ):
+            _tool_sha(getattr(self, name), name)
+        _tool_integer(self.prepare_capability_lease_version, "prepare_capability_lease_version", 1)
+        _tool_integer(self.prepare_current_head_ordinal, "prepare_current_head_ordinal", 0)
+        dispatch_names = (
+            "dispatch_authorization_id", "dispatch_authorization_sha256",
+            "dispatch_admission_id", "dispatch_admission_sha256",
+            "dispatch_capability_lease_family_id", "dispatch_capability_lease_version_id",
+            "dispatch_capability_lease_version", "dispatch_capability_lease_sha256",
+            "dispatch_current_head_ordinal", "dispatch_current_head_transition_id",
+            "dispatch_current_head_transition_sha256",
+        )
+        dispatch_present = tuple(getattr(self, name) is not None for name in dispatch_names)
+        if any(dispatch_present) and not all(dispatch_present):
+            raise ValidationError("dispatch_authorization", "dispatch projection must be all-null or all-present")
+        if all(dispatch_present):
+            for name in ("dispatch_authorization_id", "dispatch_admission_id", "dispatch_capability_lease_family_id", "dispatch_capability_lease_version_id", "dispatch_current_head_transition_id"):
+                _tool_uuid(getattr(self, name), name)
+            for name in ("dispatch_authorization_sha256", "dispatch_admission_sha256", "dispatch_capability_lease_sha256", "dispatch_current_head_transition_sha256"):
+                _tool_sha(getattr(self, name), name)
+            _tool_integer(self.dispatch_capability_lease_version, "dispatch_capability_lease_version", 1)
+            _tool_integer(self.dispatch_current_head_ordinal, "dispatch_current_head_ordinal", 0)
+        _tool_integer(self.state_version, "state_version", 0, 2)
+        _tool_integer(self.current_transition_ordinal, "current_transition_ordinal", 0, 2)
+        if self.state_version != self.current_transition_ordinal:
+            raise ValidationError("state_version", "must equal transition ordinal")
+        dispatched = None if self.dispatched_at is None else _tool_timestamp_datetime(self.dispatched_at, "dispatched_at")
+        terminal = None if self.terminal_at is None else _tool_timestamp_datetime(self.terminal_at, "terminal_at")
+        if state is ToolInvocationState.PREPARED:
+            if self.state_version != 0 or all(dispatch_present) or dispatched is not None or terminal is not None or updated != created:
+                raise ValidationError("state", "prepared projection is inconsistent")
+        elif state is ToolInvocationState.DISPATCHING:
+            if self.state_version != 1 or not all(dispatch_present) or dispatched is None or terminal is not None or updated != dispatched:
+                raise ValidationError("state", "dispatching projection is inconsistent")
+        elif state in _TOOL_PREDISPATCH_TERMINAL_STATES:
+            if self.state_version != 1 or all(dispatch_present) or dispatched is not None or terminal is None or updated != terminal:
+                raise ValidationError("state", "pre-dispatch terminal projection is inconsistent")
+        else:
+            if self.state_version != 2 or not all(dispatch_present) or dispatched is None or terminal is None or updated != terminal or terminal < dispatched:
+                raise ValidationError("state", "post-dispatch terminal projection is inconsistent")
+        _tool_text(self.actor, "actor", MAX_TOOL_ACTOR_BYTES)
+        _tool_text(self.trace_id, "trace_id", MAX_TOOL_TRACE_ID_BYTES)
+
+    @property
+    def resolved_tool_effect(self) -> ToolEffect:
+        return self.effect
+
+
+def tool_transition_sha256(
+    *,
+    transition_id: str,
+    invocation_id: str,
+    operation_task_id: str,
+    ordinal: int,
+    from_state: ToolInvocationState | str | None,
+    to_state: ToolInvocationState | str,
+    reason: ToolTransitionReason | str,
+    dispatch_proof: AdapterDispatchProof | str | None,
+    authorization_id: str | None,
+    authorization_sha256: str | None,
+    admission_id: str | None,
+    admission_sha256: str | None,
+    occurred_at: str,
+    claim_source_now: str | None,
+    claim_high_water_before: str | None,
+    claim_effective_at: str | None,
+    claim_high_water_after: str | None,
+    claim_authority_time_version: int | None,
+    actor: str,
+    trace_id: str,
+    previous_transition_sha256: str | None,
+    outcome_sha256: str | None,
+) -> str:
+    source = None if from_state is None else _tool_enum(from_state, ToolInvocationState, "from_state")
+    destination = _tool_enum(to_state, ToolInvocationState, "to_state")
+    transition_reason = _tool_enum(reason, ToolTransitionReason, "reason")
+    proof = None if dispatch_proof is None else _tool_enum(dispatch_proof, AdapterDispatchProof, "dispatch_proof")
+    auth_group = (authorization_id, authorization_sha256, admission_id, admission_sha256)
+    if any(value is not None for value in auth_group) and not all(value is not None for value in auth_group):
+        raise ValidationError("authorization_id", "authorization/admission group must be complete")
+    if authorization_id is not None:
+        _tool_uuid(authorization_id, "authorization_id")
+        _tool_sha(authorization_sha256, "authorization_sha256")
+        _tool_uuid(admission_id, "admission_id")
+        _tool_sha(admission_sha256, "admission_sha256")
+    claim_group = (
+        claim_source_now,
+        claim_high_water_before,
+        claim_effective_at,
+        claim_high_water_after,
+        claim_authority_time_version,
+    )
+    if any(value is not None for value in claim_group) and not all(value is not None for value in claim_group):
+        raise ValidationError("claim_source_now", "claim-time group must be complete")
+    if claim_source_now is not None:
+        AuthorityTime(
+            source_now=cast(str, claim_source_now),
+            authority_time_high_water_before=cast(str, claim_high_water_before),
+            effective_authority_at=cast(str, claim_effective_at),
+            authority_time_high_water_after=cast(str, claim_high_water_after),
+            authority_time_version=cast(int, claim_authority_time_version),
+        )
+    if previous_transition_sha256 is not None:
+        _tool_sha(previous_transition_sha256, "previous_transition_sha256")
+    if outcome_sha256 is not None:
+        _tool_sha(outcome_sha256, "outcome_sha256")
+    return _authority_digest(
+        "harness.gateway.tool.transition.v1",
+        transition_id=_tool_uuid(transition_id, "transition_id"),
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        ordinal=_tool_integer(ordinal, "ordinal", 0, 2),
+        from_state=None if source is None else source.value,
+        to_state=destination.value,
+        reason=transition_reason.value,
+        dispatch_proof=None if proof is None else proof.value,
+        authorization_id=authorization_id,
+        authorization_sha256=authorization_sha256,
+        admission_id=admission_id,
+        admission_sha256=admission_sha256,
+        occurred_at=_tool_timestamp(occurred_at, "occurred_at"),
+        claim_source_now=claim_source_now,
+        claim_high_water_before=claim_high_water_before,
+        claim_effective_at=claim_effective_at,
+        claim_high_water_after=claim_high_water_after,
+        claim_authority_time_version=claim_authority_time_version,
+        actor=_tool_text(actor, "actor", MAX_TOOL_ACTOR_BYTES),
+        trace_id=_tool_text(trace_id, "trace_id", MAX_TOOL_TRACE_ID_BYTES),
+        previous_transition_sha256=previous_transition_sha256,
+        outcome_sha256=outcome_sha256,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ToolTransition:
+    transition_schema_version: int
+    transition_id: str
+    invocation_id: str
+    operation_task_id: str
+    ordinal: int
+    from_state: ToolInvocationState | None
+    to_state: ToolInvocationState
+    reason: ToolTransitionReason
+    dispatch_proof: AdapterDispatchProof | None
+    authorization_id: str | None
+    authorization_sha256: str | None
+    admission_id: str | None
+    admission_sha256: str | None
+    occurred_at: str
+    claim_source_now: str | None
+    claim_high_water_before: str | None
+    claim_effective_at: str | None
+    claim_high_water_after: str | None
+    claim_authority_time_version: int | None
+    actor: str
+    trace_id: str
+    harness_event_id: str
+    parent_event_id: str | None
+    previous_transition_sha256: str | None
+    outcome_sha256: str | None
+    transition_sha256: str
+
+    def __post_init__(self) -> None:
+        if self.transition_schema_version != TOOL_TRANSITION_SCHEMA_VERSION:
+            raise ValidationError("transition_schema_version", "must equal 1")
+        if self.ordinal == 0:
+            if self.from_state is not None or self.parent_event_id is not None or self.previous_transition_sha256 is not None:
+                raise ValidationError("ordinal", "ordinal zero has no predecessor")
+        elif self.parent_event_id is None or self.previous_transition_sha256 is None:
+            raise ValidationError("parent_event_id", "later transitions require the preceding Tool event")
+        _tool_uuid(self.harness_event_id, "harness_event_id")
+        if self.parent_event_id is not None:
+            _tool_uuid(self.parent_event_id, "parent_event_id")
+        expected = tool_transition_sha256(
+            transition_id=self.transition_id,
+            invocation_id=self.invocation_id,
+            operation_task_id=self.operation_task_id,
+            ordinal=self.ordinal,
+            from_state=self.from_state,
+            to_state=self.to_state,
+            reason=self.reason,
+            dispatch_proof=self.dispatch_proof,
+            authorization_id=self.authorization_id,
+            authorization_sha256=self.authorization_sha256,
+            admission_id=self.admission_id,
+            admission_sha256=self.admission_sha256,
+            occurred_at=self.occurred_at,
+            claim_source_now=self.claim_source_now,
+            claim_high_water_before=self.claim_high_water_before,
+            claim_effective_at=self.claim_effective_at,
+            claim_high_water_after=self.claim_high_water_after,
+            claim_authority_time_version=self.claim_authority_time_version,
+            actor=self.actor,
+            trace_id=self.trace_id,
+            previous_transition_sha256=self.previous_transition_sha256,
+            outcome_sha256=self.outcome_sha256,
+        )
+        _tool_sha(self.transition_sha256, "transition_sha256")
+        if expected != self.transition_sha256:
+            raise ValidationError("transition_sha256", "does not match transition")
+        state = _tool_enum(self.to_state, ToolInvocationState, "to_state")
+        if (state in _TOOL_TERMINAL_STATES) != (self.outcome_sha256 is not None):
+            raise ValidationError("outcome_sha256", "must be present exactly for terminal transitions")
+
+
+def tool_outcome_sha256(
+    *,
+    invocation_id: str,
+    operation_task_id: str,
+    terminal_transition_id: str,
+    dispatch_claim_id: str | None,
+    dispatch_claim_sha256: str | None,
+    terminal_state: ToolInvocationState | str,
+    result_schema_version: int | None,
+    digest_kind: ToolOutcomeDigestKind | str,
+    failure_code: ToolFailureCode | str | None,
+    tool_is_error: bool | None,
+    complete_response_sha256: str | None,
+    complete_response_byte_count: int | None,
+    complete_response_item_count: int | None,
+    untrusted_fragment_sha256: str | None,
+    untrusted_fragment_byte_count: int | None,
+    protocol_code: int | None,
+    unknown_reason: ToolUnknownReason | str | None,
+    http_status_class: int | None,
+    upstream_session_id_sha256: str | None,
+    json_rpc_id_sha256: str | None,
+    adapter_id: ToolAdapterId | str,
+    completed_at: str,
+) -> str:
+    state = _tool_enum(terminal_state, ToolInvocationState, "terminal_state")
+    if state not in _TOOL_TERMINAL_STATES:
+        raise ValidationError("terminal_state", "must be terminal")
+    kind = _tool_enum(digest_kind, ToolOutcomeDigestKind, "digest_kind")
+    failure = None if failure_code is None else _tool_enum(failure_code, ToolFailureCode, "failure_code")
+    unknown = None if unknown_reason is None else _tool_enum(unknown_reason, ToolUnknownReason, "unknown_reason")
+    adapter = _tool_enum(adapter_id, ToolAdapterId, "adapter_id")
+    claim_group = (dispatch_claim_id, dispatch_claim_sha256)
+    if any(value is not None for value in claim_group) and not all(value is not None for value in claim_group):
+        raise ValidationError("dispatch_claim_id", "claim identity must be paired")
+    if dispatch_claim_id is not None:
+        _tool_uuid(dispatch_claim_id, "dispatch_claim_id")
+        _tool_sha(dispatch_claim_sha256, "dispatch_claim_sha256")
+    if state is ToolInvocationState.OUTCOME_UNKNOWN:
+        if unknown is None or failure is not _TOOL_UNKNOWN_FAILURE_MATRIX[unknown]:
+            raise ValidationError(
+                "unknown_reason",
+                "outcome_unknown requires its exact finite failure-code pair",
+            )
+    elif unknown is not None:
+        raise ValidationError(
+            "unknown_reason",
+            "is allowed only for outcome_unknown",
+        )
+    result_group = (complete_response_sha256, complete_response_byte_count, complete_response_item_count, tool_is_error)
+    if kind is ToolOutcomeDigestKind.NORMALIZED_RESULT:
+        if not all(value is not None for value in result_group) or result_schema_version != 1:
+            raise ValidationError("complete_response_sha256", "normalized result needs complete facts")
+    elif any(value is not None for value in result_group):
+        raise ValidationError("complete_response_sha256", "non-result outcome cannot carry result facts")
+    for value, name in ((complete_response_sha256, "complete_response_sha256"), (untrusted_fragment_sha256, "untrusted_fragment_sha256"), (upstream_session_id_sha256, "upstream_session_id_sha256"), (json_rpc_id_sha256, "json_rpc_id_sha256")):
+        if value is not None:
+            _tool_sha(value, name)
+    return _authority_digest(
+        "harness.gateway.tool.outcome.v1",
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        terminal_transition_id=_tool_uuid(terminal_transition_id, "terminal_transition_id"),
+        dispatch_claim_id=dispatch_claim_id,
+        dispatch_claim_sha256=dispatch_claim_sha256,
+        terminal_state=state.value,
+        result_schema_version=result_schema_version,
+        digest_kind=kind.value,
+        failure_code=None if failure is None else failure.value,
+        tool_is_error=tool_is_error,
+        complete_response_sha256=complete_response_sha256,
+        complete_response_byte_count=complete_response_byte_count,
+        complete_response_item_count=complete_response_item_count,
+        untrusted_fragment_sha256=untrusted_fragment_sha256,
+        untrusted_fragment_byte_count=untrusted_fragment_byte_count,
+        protocol_code=protocol_code,
+        unknown_reason=None if unknown is None else unknown.value,
+        http_status_class=http_status_class,
+        upstream_session_id_sha256=upstream_session_id_sha256,
+        json_rpc_id_sha256=json_rpc_id_sha256,
+        adapter_id=adapter.value,
+        completed_at=_tool_timestamp(completed_at, "completed_at"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ToolOutcome:
+    outcome_schema_version: int
+    invocation_id: str
+    operation_task_id: str
+    terminal_transition_id: str
+    dispatch_claim_id: str | None
+    dispatch_claim_sha256: str | None
+    terminal_state: ToolInvocationState
+    result_schema_version: int | None
+    digest_kind: ToolOutcomeDigestKind
+    failure_code: ToolFailureCode | None
+    tool_is_error: bool | None
+    complete_response_sha256: str | None
+    complete_response_byte_count: int | None
+    complete_response_item_count: int | None
+    untrusted_fragment_sha256: str | None
+    untrusted_fragment_byte_count: int | None
+    protocol_code: int | None
+    unknown_reason: ToolUnknownReason | None
+    http_status_class: int | None
+    upstream_session_id_sha256: str | None
+    json_rpc_id_sha256: str | None
+    adapter_id: ToolAdapterId
+    completed_at: str
+    outcome_sha256: str
+
+    def __post_init__(self) -> None:
+        if self.outcome_schema_version != TOOL_OUTCOME_SCHEMA_VERSION:
+            raise ValidationError("outcome_schema_version", "must equal 1")
+        expected = tool_outcome_sha256(
+            invocation_id=self.invocation_id,
+            operation_task_id=self.operation_task_id,
+            terminal_transition_id=self.terminal_transition_id,
+            dispatch_claim_id=self.dispatch_claim_id,
+            dispatch_claim_sha256=self.dispatch_claim_sha256,
+            terminal_state=self.terminal_state,
+            result_schema_version=self.result_schema_version,
+            digest_kind=self.digest_kind,
+            failure_code=self.failure_code,
+            tool_is_error=self.tool_is_error,
+            complete_response_sha256=self.complete_response_sha256,
+            complete_response_byte_count=self.complete_response_byte_count,
+            complete_response_item_count=self.complete_response_item_count,
+            untrusted_fragment_sha256=self.untrusted_fragment_sha256,
+            untrusted_fragment_byte_count=self.untrusted_fragment_byte_count,
+            protocol_code=self.protocol_code,
+            unknown_reason=self.unknown_reason,
+            http_status_class=self.http_status_class,
+            upstream_session_id_sha256=self.upstream_session_id_sha256,
+            json_rpc_id_sha256=self.json_rpc_id_sha256,
+            adapter_id=self.adapter_id,
+            completed_at=self.completed_at,
+        )
+        _tool_sha(self.outcome_sha256, "outcome_sha256")
+        if expected != self.outcome_sha256:
+            raise ValidationError("outcome_sha256", "does not match outcome")
+
+
+def dispatch_claim_sha256(
+    *,
+    claim_id: str,
+    invocation_id: str,
+    worker_instance_hmac_sha256: str,
+    nonce_sha256: str,
+    claim_seconds: int,
+    claimed_at: str,
+    dispatch_claim_expires_at: str,
+    dispatch_transition_id: str,
+    dispatch_transition_sha256: str,
+) -> str:
+    claimed = _tool_timestamp_datetime(claimed_at, "claimed_at")
+    expires = _tool_timestamp_datetime(dispatch_claim_expires_at, "dispatch_claim_expires_at")
+    seconds = _tool_integer(claim_seconds, "claim_seconds", 1, MAX_DISPATCH_CLAIM_SECONDS)
+    if expires != claimed + timedelta(seconds=seconds):
+        raise ValidationError(
+            "dispatch_claim_expires_at",
+            "must equal claimed_at plus claim_seconds",
+        )
+    return _authority_digest(
+        "harness.gateway.tool.dispatch-claim.v1",
+        claim_id=_tool_uuid(claim_id, "claim_id"),
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        worker_instance_hmac_sha256=_tool_sha(worker_instance_hmac_sha256, "worker_instance_hmac_sha256"),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+        claim_seconds=seconds,
+        claimed_at=claimed_at,
+        dispatch_claim_expires_at=dispatch_claim_expires_at,
+        dispatch_transition_id=_tool_uuid(dispatch_transition_id, "dispatch_transition_id"),
+        dispatch_transition_sha256=_tool_sha(dispatch_transition_sha256, "dispatch_transition_sha256"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchClaim:
+    claim_id: str
+    invocation_id: str
+    worker_instance_hmac_sha256: str
+    nonce_sha256: str
+    claim_seconds: int
+    claimed_at: str
+    dispatch_claim_expires_at: str
+    dispatch_transition_id: str
+    dispatch_transition_sha256: str
+    claim_sha256: str
+    released_at: str | None = None
+    release_kind: DispatchClaimReleaseKind | None = None
+    release_transition_id: str | None = None
+    release_transition_sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        expected = dispatch_claim_sha256(
+            claim_id=self.claim_id,
+            invocation_id=self.invocation_id,
+            worker_instance_hmac_sha256=self.worker_instance_hmac_sha256,
+            nonce_sha256=self.nonce_sha256,
+            claim_seconds=self.claim_seconds,
+            claimed_at=self.claimed_at,
+            dispatch_claim_expires_at=self.dispatch_claim_expires_at,
+            dispatch_transition_id=self.dispatch_transition_id,
+            dispatch_transition_sha256=self.dispatch_transition_sha256,
+        )
+        _tool_sha(self.claim_sha256, "claim_sha256")
+        if expected != self.claim_sha256:
+            raise ValidationError("claim_sha256", "does not match claim")
+        release_group = (self.released_at, self.release_kind, self.release_transition_id, self.release_transition_sha256)
+        if any(value is not None for value in release_group) and not all(value is not None for value in release_group):
+            raise ValidationError("released_at", "release fields must be all-null or all-present")
+        if self.released_at is not None:
+            _tool_timestamp(self.released_at, "released_at")
+            object.__setattr__(self, "release_kind", _tool_enum(self.release_kind, DispatchClaimReleaseKind, "release_kind"))
+            _tool_uuid(self.release_transition_id, "release_transition_id")
+            _tool_sha(self.release_transition_sha256, "release_transition_sha256")
+
+    def owns_at(self, effective_at: str) -> bool:
+        return self.released_at is None and _tool_timestamp_datetime(effective_at, "effective_at") < _tool_timestamp_datetime(self.dispatch_claim_expires_at, "dispatch_claim_expires_at")
+
+
+def validate_tool_transition_outcome(
+    transition: ToolTransition, outcome: ToolOutcome | None
+) -> None:
+    terminal = transition.to_state in _TOOL_TERMINAL_STATES
+    if terminal != (outcome is not None):
+        raise ValidationError("outcome", "must be present exactly for terminal transition")
+    if outcome is not None and (
+        outcome.invocation_id != transition.invocation_id
+        or outcome.operation_task_id != transition.operation_task_id
+        or outcome.terminal_transition_id != transition.transition_id
+        or outcome.terminal_state != transition.to_state
+        or outcome.completed_at != transition.occurred_at
+        or outcome.outcome_sha256 != transition.outcome_sha256
+    ):
+        raise ValidationError("outcome", "does not match terminal transition")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDispatchResponse:
+    invocation: ToolInvocation
+    outcome: ToolOutcome | None
+    result_available: bool
+    result: ToolResult | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.invocation, ToolInvocation):
+            raise ValidationError("invocation", "must be a ToolInvocation")
+        if type(self.result_available) is not bool:
+            raise ValidationError("result_available", "must be a boolean")
+        terminal = self.invocation.state in _TOOL_TERMINAL_STATES
+        if not terminal:
+            if self.outcome is not None or self.result_available or self.result is not None:
+                raise ValidationError("response", "nonterminal receipt cannot expose an outcome")
+            return
+        if not isinstance(self.outcome, ToolOutcome):
+            raise ValidationError("outcome", "terminal receipt requires an outcome")
+        if (
+            self.outcome.invocation_id != self.invocation.invocation_id
+            or self.outcome.operation_task_id != self.invocation.operation_task_id
+            or self.outcome.terminal_state is not self.invocation.state
+            or self.outcome.completed_at != self.invocation.terminal_at
+        ):
+            raise ValidationError("outcome", "does not match invocation")
+        if not self.result_available:
+            if self.result is not None:
+                raise ValidationError("result", "must be absent when unavailable")
+            return
+        if self.invocation.state not in {ToolInvocationState.SUCCEEDED, ToolInvocationState.TOOL_ERROR} or not isinstance(self.result, ToolResult):
+            raise ValidationError("result", "only complete results may be exposed")
+        if (
+            self.outcome.digest_kind is not ToolOutcomeDigestKind.NORMALIZED_RESULT
+            or self.result.result_sha256 != self.outcome.complete_response_sha256
+            or self.result.byte_count != self.outcome.complete_response_byte_count
+            or self.result.item_count != self.outcome.complete_response_item_count
+            or self.result.is_error != self.outcome.tool_is_error
+        ):
+            raise ValidationError("result", "does not match durable outcome facts")
+
+
+# ---------------------------------------------------------------------------
+# Authority evidence and lifecycle value objects
+# ---------------------------------------------------------------------------
+
+def authority_evidence_id_sha256(
+    *,
+    provider_id: str,
+    provider_key_id: str,
+    action: AuthorityAction | str,
+    lease_family_id: str,
+    expected_head_transition_sha256: str,
+    project_id: str,
+    operation_task_id: str,
+    stable_principal_binding_id: str,
+    principal_binding_hmac_key_id: str,
+    principal_binding_hmac_sha256: str,
+    execution_target_id: str,
+    workspace_root_sha256: str,
+    proposed_grants_sha256: str,
+    proposed_grants_count: int,
+    evidence_issued_at: str,
+    evidence_expires_at: str,
+    nonce_sha256: str,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.authority.evidence-id.v1",
+        provider_id=_tool_text(provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES),
+        provider_key_id=_tool_text(provider_key_id, "provider_key_id", MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES),
+        action=_tool_enum(action, AuthorityAction, "action").value,
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        expected_head_transition_sha256=_tool_sha(expected_head_transition_sha256, "expected_head_transition_sha256"),
+        project_id=_tool_text(project_id, "project_id", MAX_PROJECT_ID_BYTES),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        stable_principal_binding_id=_tool_text(stable_principal_binding_id, "stable_principal_binding_id", MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES),
+        principal_binding_hmac_key_id=_authority_token(principal_binding_hmac_key_id, "principal_binding_hmac_key_id", MAX_PRINCIPAL_HMAC_KEY_ID_BYTES),
+        principal_binding_hmac_sha256=_tool_sha(principal_binding_hmac_sha256, "principal_binding_hmac_sha256"),
+        execution_target_id=_authority_token(execution_target_id, "execution_target_id", MAX_EXECUTION_TARGET_ID_BYTES),
+        workspace_root_sha256=_tool_sha(workspace_root_sha256, "workspace_root_sha256"),
+        proposed_grants_sha256=_tool_sha(proposed_grants_sha256, "proposed_grants_sha256"),
+        proposed_grants_count=_tool_integer(proposed_grants_count, "proposed_grants_count", 0, MAX_TASK_CAPABILITY_GRANTS),
+        evidence_issued_at=_tool_timestamp(evidence_issued_at, "evidence_issued_at"),
+        evidence_expires_at=_tool_timestamp(evidence_expires_at, "evidence_expires_at"),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+    )
+
+
+def authority_evidence_comparison_sha256(
+    *,
+    provider_id: str,
+    provider_key_id: str,
+    evidence_id_sha256: str,
+    nonce_sha256: str,
+    presented_bytes_sha256: str,
+    action: AuthorityAction | str,
+    lease_family_id: str,
+    expected_head_transition_sha256: str,
+    project_id: str,
+    operation_task_id: str,
+    stable_principal_binding_id: str,
+    principal_binding_hmac_key_id: str,
+    principal_binding_hmac_sha256: str,
+    execution_target_id: str,
+    workspace_root_sha256: str,
+    proposed_grants_sha256: str,
+    proposed_grants_count: int,
+    evidence_issued_at: str,
+    evidence_expires_at: str,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.authority.evidence-comparison.v1",
+        provider_id=provider_id,
+        provider_key_id=provider_key_id,
+        evidence_id_sha256=_tool_sha(evidence_id_sha256, "evidence_id_sha256"),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+        presented_bytes_sha256=_tool_sha(presented_bytes_sha256, "presented_bytes_sha256"),
+        action=_tool_enum(action, AuthorityAction, "action").value,
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        expected_head_transition_sha256=_tool_sha(expected_head_transition_sha256, "expected_head_transition_sha256"),
+        project_id=project_id,
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        stable_principal_binding_id=stable_principal_binding_id,
+        principal_binding_hmac_key_id=principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=_tool_sha(principal_binding_hmac_sha256, "principal_binding_hmac_sha256"),
+        execution_target_id=execution_target_id,
+        workspace_root_sha256=_tool_sha(workspace_root_sha256, "workspace_root_sha256"),
+        proposed_grants_sha256=_tool_sha(proposed_grants_sha256, "proposed_grants_sha256"),
+        proposed_grants_count=_tool_integer(proposed_grants_count, "proposed_grants_count", 0, MAX_TASK_CAPABILITY_GRANTS),
+        evidence_issued_at=_tool_timestamp(evidence_issued_at, "evidence_issued_at"),
+        evidence_expires_at=_tool_timestamp(evidence_expires_at, "evidence_expires_at"),
+    )
+
+
+def presented_authority_evidence_sha256(presented_bytes: bytes) -> str:
+    if not isinstance(presented_bytes, bytes) or not presented_bytes:
+        raise ValidationError("presented_bytes", "must be nonempty bytes")
+    if len(presented_bytes) > MAX_AUTHORITY_AUDIT_PAYLOAD_BYTES:
+        raise ValidationError("presented_bytes", "exceeds its bound")
+    return hashlib.sha256(presented_bytes).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityEvidence:
+    provider_id: str
+    provider_key_id: str
+    receipt_id: str
+    action: AuthorityAction
+    lease_family_id: str
+    expected_head_transition_sha256: str
+    binding: AuthorityBinding
+    proposed_grants: tuple[TaskCapabilityGrant, ...]
+    evidence_issued_at: str
+    evidence_expires_at: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+    presented_bytes_sha256: str
+    presented_receipt_sha256: str
+    presented_comparison_sha256: str
+    external_reference: str | None = None
+
+    def __post_init__(self) -> None:
+        action = _tool_enum(self.action, AuthorityAction, "action")
+        object.__setattr__(self, "action", action)
+        _tool_text(self.provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES)
+        _tool_text(self.provider_key_id, "provider_key_id", MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES)
+        _tool_uuid(self.receipt_id, "receipt_id")
+        _tool_uuid(self.lease_family_id, "lease_family_id")
+        _tool_sha(self.expected_head_transition_sha256, "expected_head_transition_sha256")
+        if not isinstance(self.binding, AuthorityBinding):
+            raise ValidationError("binding", "must be AuthorityBinding")
+        grants, _, proposed_sha, count = task_capability_grant_facts(self.proposed_grants)
+        object.__setattr__(self, "proposed_grants", grants)
+        expected_id = authority_evidence_id_sha256(
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            action=action,
+            lease_family_id=self.lease_family_id,
+            expected_head_transition_sha256=self.expected_head_transition_sha256,
+            project_id=self.binding.project_id,
+            operation_task_id=self.binding.operation_task_id,
+            stable_principal_binding_id=self.binding.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.binding.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.binding.principal_binding_hmac_sha256,
+            execution_target_id=self.binding.execution_target_id,
+            workspace_root_sha256=self.binding.workspace_root_sha256,
+            proposed_grants_sha256=proposed_sha,
+            proposed_grants_count=count,
+            evidence_issued_at=self.evidence_issued_at,
+            evidence_expires_at=self.evidence_expires_at,
+            nonce_sha256=self.nonce_sha256,
+        )
+        _tool_sha(self.evidence_id_sha256, "evidence_id_sha256")
+        if expected_id != self.evidence_id_sha256:
+            raise ValidationError("evidence_id_sha256", "does not match evidence identity")
+        expected_comparison = authority_evidence_comparison_sha256(
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            evidence_id_sha256=self.evidence_id_sha256,
+            nonce_sha256=self.nonce_sha256,
+            presented_bytes_sha256=self.presented_bytes_sha256,
+            action=action,
+            lease_family_id=self.lease_family_id,
+            expected_head_transition_sha256=self.expected_head_transition_sha256,
+            project_id=self.binding.project_id,
+            operation_task_id=self.binding.operation_task_id,
+            stable_principal_binding_id=self.binding.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.binding.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.binding.principal_binding_hmac_sha256,
+            execution_target_id=self.binding.execution_target_id,
+            workspace_root_sha256=self.binding.workspace_root_sha256,
+            proposed_grants_sha256=proposed_sha,
+            proposed_grants_count=count,
+            evidence_issued_at=self.evidence_issued_at,
+            evidence_expires_at=self.evidence_expires_at,
+        )
+        _tool_sha(self.presented_bytes_sha256, "presented_bytes_sha256")
+        _tool_sha(self.presented_receipt_sha256, "presented_receipt_sha256")
+        _tool_sha(self.nonce_sha256, "nonce_sha256")
+        _tool_sha(self.presented_comparison_sha256, "presented_comparison_sha256")
+        if expected_comparison != self.presented_comparison_sha256:
+            raise ValidationError("presented_comparison_sha256", "does not match evidence comparison")
+        issued = _authority_datetime(self.evidence_issued_at, "evidence_issued_at")
+        expires = _authority_datetime(self.evidence_expires_at, "evidence_expires_at")
+        if issued >= expires:
+            raise ValidationError("evidence_expires_at", "must follow evidence_issued_at")
+        if self.external_reference is not None:
+            _tool_text(self.external_reference, "external_reference", MAX_AUTHORITY_RECEIPT_REFERENCE_BYTES)
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityChangeRequest:
+    evidence: AuthorityEvidence
+    actor: str
+    trace_id: str
+    effective_authority_at: str
+    current_head: AuthorityHeadSnapshot | None
+    current_lease: TaskCapabilityLease | None
+    requested_lease_expires_at: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.evidence, AuthorityEvidence):
+            raise ValidationError("evidence", "must be AuthorityEvidence")
+        _tool_text(self.actor, "actor", MAX_TOOL_ACTOR_BYTES)
+        _tool_text(self.trace_id, "trace_id", MAX_TOOL_TRACE_ID_BYTES)
+        _tool_timestamp(self.effective_authority_at, "effective_authority_at")
+        if self.current_head is None and self.current_lease is not None:
+            raise ValidationError("current_lease", "cannot exist without current_head")
+        if self.evidence.action in {
+            AuthorityAction.ISSUE,
+            AuthorityAction.REPLACE,
+            AuthorityAction.GRANT,
+            AuthorityAction.RESTRICT,
+            AuthorityAction.RENEW,
+            AuthorityAction.REISSUE,
+        }:
+            if self.requested_lease_expires_at is None:
+                raise ValidationError(
+                    "requested_lease_expires_at",
+                    "version-creating actions require a result expiry",
+                )
+            effective = _authority_datetime(
+                self.effective_authority_at, "effective_authority_at"
+            )
+            expires = _authority_datetime(
+                self.requested_lease_expires_at, "requested_lease_expires_at"
+            )
+            if not effective < expires <= effective + timedelta(
+                seconds=MAX_TASK_CAPABILITY_LEASE_SECONDS
+            ):
+                raise ValidationError(
+                    "requested_lease_expires_at", "violates the lease window"
+                )
+        elif self.evidence.action is AuthorityAction.REVOKE:
+            if self.requested_lease_expires_at is not None:
+                raise ValidationError(
+                    "requested_lease_expires_at", "revoke has no result expiry"
+                )
+        else:
+            raise ValidationError(
+                "evidence.action", "observe_expiry is not user evidence"
+            )
+
+
+def _authority_grant_digest_members(
+    prefix: str, grants: Iterable[TaskCapabilityGrant]
+) -> tuple[tuple[TaskCapabilityGrant, ...], dict[str, object]]:
+    values, canonical, digest, count = task_capability_grant_facts(grants)
+    return values, {
+        f"{prefix}_grants_json": json.loads(canonical),
+        f"{prefix}_grants_sha256": digest,
+        f"{prefix}_grants_count": count,
+    }
+
+
+def authority_head_snapshot_facts(
+    head: AuthorityHeadSnapshot | None,
+) -> tuple[str, str]:
+    """Return the canonical expected-head JSON and its absence-aware digest."""
+
+    if head is None:
+        return "null", EXPECTED_EMPTY_HEAD_SHA256
+    if not isinstance(head, AuthorityHeadSnapshot):
+        raise ValidationError("head", "must be AuthorityHeadSnapshot or null")
+    return _authority_canonical_json(head.canonical_value), head.head_sha256
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityHeadResultIntent:
+    """Cycle-free result-head commitment used by lifecycle transitions."""
+
+    head_kind: AuthorityHeadKind
+    selected_lease_version_id: str
+    selected_lease_sha256: str
+    selected_lease_version: int
+    head_ordinal: int
+    head_transition_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "head_kind",
+            _tool_enum(self.head_kind, AuthorityHeadKind, "head_kind"),
+        )
+        _tool_uuid(self.selected_lease_version_id, "selected_lease_version_id")
+        _tool_sha(self.selected_lease_sha256, "selected_lease_sha256")
+        _tool_integer(self.selected_lease_version, "selected_lease_version", 1)
+        _tool_integer(self.head_ordinal, "head_ordinal", 0)
+        _tool_uuid(self.head_transition_id, "head_transition_id")
+
+    @property
+    def canonical_value(self) -> dict[str, object]:
+        return {
+            "head_kind": self.head_kind.value,
+            "selected_lease_version_id": self.selected_lease_version_id,
+            "selected_lease_sha256": self.selected_lease_sha256,
+            "selected_lease_version": self.selected_lease_version,
+            "head_ordinal": self.head_ordinal,
+            "head_transition_id": self.head_transition_id,
+        }
+
+    @property
+    def canonical_json(self) -> str:
+        return _authority_canonical_json(self.canonical_value)
+
+    @property
+    def result_head_sha256(self) -> str:
+        return _authority_digest(
+            "harness.gateway.authority.head-result-intent.v1",
+            **self.canonical_value,
+        )
+
+
+def compute_authority_receipt_sha256(
+    *,
+    receipt_id: str,
+    provider_id: str,
+    provider_key_id: str,
+    action: AuthorityAction | str,
+    lease_family_id: str,
+    expected_head_transition_sha256: str,
+    binding: AuthorityBinding,
+    prior_selected_grants: Iterable[TaskCapabilityGrant],
+    prior_effective_grants: Iterable[TaskCapabilityGrant],
+    result_selected_grants: Iterable[TaskCapabilityGrant],
+    result_effective_grants: Iterable[TaskCapabilityGrant],
+    proposed_grants: Iterable[TaskCapabilityGrant],
+    old_lease_sha256: str | None,
+    new_lease_sha256: str | None,
+    result_selected_lease_sha256: str,
+    authority_time: AuthorityTime,
+    evidence_issued_at: str,
+    evidence_expires_at: str,
+    evidence_id_sha256: str,
+    nonce_sha256: str,
+    presented_bytes_sha256: str,
+    evidence_comparison_sha256: str,
+    consumption_outcome: str,
+    authority_transition_id: str,
+    authority_audit_event_id: str,
+    external_reference: str | None,
+) -> str:
+    if not isinstance(binding, AuthorityBinding):
+        raise ValidationError("binding", "must be AuthorityBinding")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    members: dict[str, object] = {}
+    for prefix, values in (
+        ("prior_selected", prior_selected_grants),
+        ("prior_effective", prior_effective_grants),
+        ("result_selected", result_selected_grants),
+        ("result_effective", result_effective_grants),
+        ("proposed", proposed_grants),
+    ):
+        _, facts = _authority_grant_digest_members(prefix, values)
+        members.update(facts)
+    if old_lease_sha256 is not None:
+        _tool_sha(old_lease_sha256, "old_lease_sha256")
+    if new_lease_sha256 is not None:
+        _tool_sha(new_lease_sha256, "new_lease_sha256")
+    if external_reference is not None:
+        _tool_text(
+            external_reference,
+            "external_reference",
+            MAX_AUTHORITY_RECEIPT_REFERENCE_BYTES,
+        )
+    return _authority_digest(
+        "harness.gateway.authority.receipt.v1",
+        receipt_id=_tool_uuid(receipt_id, "receipt_id"),
+        provider_id=_tool_text(
+            provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        provider_key_id=_tool_text(
+            provider_key_id, "provider_key_id", MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES
+        ),
+        action=_tool_enum(action, AuthorityAction, "action").value,
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        expected_head_transition_sha256=_tool_sha(
+            expected_head_transition_sha256,
+            "expected_head_transition_sha256",
+        ),
+        project_id=binding.project_id,
+        operation_task_id=binding.operation_task_id,
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        principal_binding_hmac_key_id=binding.principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=binding.principal_binding_hmac_sha256,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        **members,
+        old_lease_sha256=old_lease_sha256,
+        new_lease_sha256=new_lease_sha256,
+        result_selected_lease_sha256=_tool_sha(
+            result_selected_lease_sha256, "result_selected_lease_sha256"
+        ),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=authority_time.authority_time_high_water_before,
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=authority_time.authority_time_high_water_after,
+        authority_time_version=authority_time.authority_time_version,
+        evidence_issued_at=_tool_timestamp(evidence_issued_at, "evidence_issued_at"),
+        evidence_expires_at=_tool_timestamp(
+            evidence_expires_at, "evidence_expires_at"
+        ),
+        evidence_id_sha256=_tool_sha(evidence_id_sha256, "evidence_id_sha256"),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+        presented_bytes_sha256=_tool_sha(
+            presented_bytes_sha256, "presented_bytes_sha256"
+        ),
+        evidence_comparison_sha256=_tool_sha(
+            evidence_comparison_sha256, "evidence_comparison_sha256"
+        ),
+        consumption_outcome=consumption_outcome,
+        authority_transition_id=_tool_uuid(
+            authority_transition_id, "authority_transition_id"
+        ),
+        authority_audit_event_id=_tool_uuid(
+            authority_audit_event_id, "authority_audit_event_id"
+        ),
+        external_reference=external_reference,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityReceipt:
+    receipt_id: str
+    provider_id: str
+    provider_key_id: str
+    action: AuthorityAction
+    lease_family_id: str
+    expected_head_transition_sha256: str
+    binding: AuthorityBinding
+    prior_selected_grants: tuple[TaskCapabilityGrant, ...]
+    prior_effective_grants: tuple[TaskCapabilityGrant, ...]
+    result_selected_grants: tuple[TaskCapabilityGrant, ...]
+    result_effective_grants: tuple[TaskCapabilityGrant, ...]
+    proposed_grants: tuple[TaskCapabilityGrant, ...]
+    old_lease_sha256: str | None
+    new_lease_sha256: str | None
+    result_selected_lease_sha256: str
+    authority_time: AuthorityTime
+    evidence_issued_at: str
+    evidence_expires_at: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+    presented_bytes_sha256: str
+    evidence_comparison_sha256: str
+    authority_transition_id: str
+    authority_audit_event_id: str
+    receipt_sha256: str
+    consumption_outcome: str = "accepted_once"
+    external_reference: str | None = None
+
+    def __post_init__(self) -> None:
+        action = _tool_enum(self.action, AuthorityAction, "action")
+        object.__setattr__(self, "action", action)
+        if action is AuthorityAction.OBSERVE_EXPIRY:
+            raise ValidationError("action", "expiry observations are not receipts")
+        if not isinstance(self.binding, AuthorityBinding):
+            raise ValidationError("binding", "must be AuthorityBinding")
+        for name in (
+            "prior_selected_grants",
+            "prior_effective_grants",
+            "result_selected_grants",
+            "result_effective_grants",
+            "proposed_grants",
+        ):
+            values = tuple(getattr(self, name))
+            canonicalize_task_capability_grants(values)
+            object.__setattr__(self, name, values)
+        if self.consumption_outcome != "accepted_once":
+            raise ValidationError(
+                "consumption_outcome", "must be exactly accepted_once"
+            )
+        self._validate_action_matrix()
+        expected = compute_authority_receipt_sha256(
+            receipt_id=self.receipt_id,
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            action=action,
+            lease_family_id=self.lease_family_id,
+            expected_head_transition_sha256=self.expected_head_transition_sha256,
+            binding=self.binding,
+            prior_selected_grants=self.prior_selected_grants,
+            prior_effective_grants=self.prior_effective_grants,
+            result_selected_grants=self.result_selected_grants,
+            result_effective_grants=self.result_effective_grants,
+            proposed_grants=self.proposed_grants,
+            old_lease_sha256=self.old_lease_sha256,
+            new_lease_sha256=self.new_lease_sha256,
+            result_selected_lease_sha256=self.result_selected_lease_sha256,
+            authority_time=self.authority_time,
+            evidence_issued_at=self.evidence_issued_at,
+            evidence_expires_at=self.evidence_expires_at,
+            evidence_id_sha256=self.evidence_id_sha256,
+            nonce_sha256=self.nonce_sha256,
+            presented_bytes_sha256=self.presented_bytes_sha256,
+            evidence_comparison_sha256=self.evidence_comparison_sha256,
+            consumption_outcome=self.consumption_outcome,
+            authority_transition_id=self.authority_transition_id,
+            authority_audit_event_id=self.authority_audit_event_id,
+            external_reference=self.external_reference,
+        )
+        _tool_sha(self.receipt_sha256, "receipt_sha256")
+        if expected != self.receipt_sha256:
+            raise ValidationError("receipt_sha256", "does not match receipt")
+        issued = _authority_datetime(self.evidence_issued_at, "evidence_issued_at")
+        expires = _authority_datetime(self.evidence_expires_at, "evidence_expires_at")
+        effective = _authority_datetime(
+            self.authority_time.effective_authority_at, "effective_authority_at"
+        )
+        if not issued <= effective < expires:
+            raise ValidationError("evidence_expires_at", "evidence is not effective")
+
+    def _validate_action_matrix(self) -> None:
+        prior_selected = self.prior_selected_grants
+        prior_effective = self.prior_effective_grants
+        result_selected = self.result_selected_grants
+        result_effective = self.result_effective_grants
+        proposed = self.proposed_grants
+        if self.action is AuthorityAction.ISSUE:
+            valid = (
+                self.old_lease_sha256 is None
+                and self.new_lease_sha256 is not None
+                and not prior_selected
+                and not prior_effective
+                and bool(result_selected)
+                and result_effective == result_selected
+                and proposed == result_selected
+                and self.expected_head_transition_sha256
+                == EXPECTED_EMPTY_HEAD_SHA256
+            )
+        elif self.action in {
+            AuthorityAction.REPLACE,
+            AuthorityAction.GRANT,
+            AuthorityAction.RESTRICT,
+            AuthorityAction.RENEW,
+        }:
+            valid = (
+                self.old_lease_sha256 is not None
+                and self.new_lease_sha256 is not None
+                and bool(prior_selected)
+                and prior_effective == prior_selected
+                and bool(result_selected)
+                and result_effective == result_selected
+                and proposed == result_selected
+            )
+        elif self.action is AuthorityAction.REISSUE:
+            valid = (
+                self.old_lease_sha256 is not None
+                and self.new_lease_sha256 is not None
+                and bool(prior_selected)
+                and not prior_effective
+                and bool(result_selected)
+                and result_effective == result_selected
+                and proposed == result_selected
+            )
+        else:  # revoke
+            valid = (
+                self.old_lease_sha256 is not None
+                and self.new_lease_sha256 is None
+                and bool(prior_selected)
+                and prior_effective in {prior_selected, ()}
+                and result_selected == prior_selected
+                and not result_effective
+                and not proposed
+                and self.result_selected_lease_sha256 == self.old_lease_sha256
+            )
+        if not valid:
+            raise ValidationError("action", "violates the receipt action matrix")
+
+
+def compute_authority_transition_sha256(
+    *,
+    transition_id: str,
+    lease_family_id: str,
+    operation_task_id: str,
+    head_ordinal: int,
+    from_head_kind: AuthorityHeadKind | str | None,
+    to_head_kind: AuthorityHeadKind | str,
+    action: AuthorityAction | str,
+    expected_head: AuthorityHeadSnapshot | None,
+    result_head: AuthorityHeadResultIntent,
+    selected_lease_version_id: str,
+    selected_lease_sha256: str,
+    receipt_id: str | None,
+    receipt_sha256: str | None,
+    expiry_observation_id: str | None,
+    expiry_observation_sha256: str | None,
+    authority_time: AuthorityTime,
+    actor: str,
+    trace_id: str,
+    event_id: str,
+    previous_sha256: str | None,
+) -> str:
+    if not isinstance(result_head, AuthorityHeadResultIntent):
+        raise ValidationError("result_head", "must be AuthorityHeadResultIntent")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    expected_json, expected_sha = authority_head_snapshot_facts(expected_head)
+    from_kind = (
+        None
+        if from_head_kind is None
+        else _tool_enum(from_head_kind, AuthorityHeadKind, "from_head_kind").value
+    )
+    for value, name in (
+        (receipt_id, "receipt_id"),
+        (expiry_observation_id, "expiry_observation_id"),
+    ):
+        if value is not None:
+            _tool_uuid(value, name)
+    for value, name in (
+        (receipt_sha256, "receipt_sha256"),
+        (expiry_observation_sha256, "expiry_observation_sha256"),
+        (previous_sha256, "previous_sha256"),
+    ):
+        if value is not None:
+            _tool_sha(value, name)
+    return _authority_digest(
+        "harness.gateway.authority.transition.v1",
+        transition_id=_tool_uuid(transition_id, "transition_id"),
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        head_ordinal=_tool_integer(head_ordinal, "head_ordinal", 0),
+        from_head_kind=from_kind,
+        to_head_kind=_tool_enum(
+            to_head_kind, AuthorityHeadKind, "to_head_kind"
+        ).value,
+        action=_tool_enum(action, AuthorityAction, "action").value,
+        expected_head_json=json.loads(expected_json),
+        expected_head_sha256=expected_sha,
+        result_head_json=json.loads(result_head.canonical_json),
+        result_head_sha256=result_head.result_head_sha256,
+        selected_lease_version_id=_tool_uuid(
+            selected_lease_version_id, "selected_lease_version_id"
+        ),
+        selected_lease_sha256=_tool_sha(
+            selected_lease_sha256, "selected_lease_sha256"
+        ),
+        receipt_id=receipt_id,
+        receipt_sha256=receipt_sha256,
+        expiry_observation_id=expiry_observation_id,
+        expiry_observation_sha256=expiry_observation_sha256,
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=authority_time.authority_time_high_water_before,
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=authority_time.authority_time_high_water_after,
+        authority_time_version=authority_time.authority_time_version,
+        actor=_tool_text(actor, "actor", MAX_TOOL_ACTOR_BYTES),
+        trace_id=_tool_text(trace_id, "trace_id", MAX_TOOL_TRACE_ID_BYTES),
+        event_id=_tool_uuid(event_id, "event_id"),
+        previous_sha256=previous_sha256,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityTransition:
+    transition_id: str
+    lease_family_id: str
+    operation_task_id: str
+    head_ordinal: int
+    from_head_kind: AuthorityHeadKind | None
+    to_head_kind: AuthorityHeadKind
+    action: AuthorityAction
+    expected_head: AuthorityHeadSnapshot | None
+    result_head: AuthorityHeadResultIntent
+    selected_lease_version_id: str
+    selected_lease_sha256: str
+    receipt_id: str | None
+    receipt_sha256: str | None
+    expiry_observation_id: str | None
+    expiry_observation_sha256: str | None
+    authority_time: AuthorityTime
+    actor: str
+    trace_id: str
+    event_id: str
+    previous_sha256: str | None
+    transition_sha256: str
+
+    def __post_init__(self) -> None:
+        action = _tool_enum(self.action, AuthorityAction, "action")
+        to_kind = _tool_enum(self.to_head_kind, AuthorityHeadKind, "to_head_kind")
+        from_kind = (
+            None
+            if self.from_head_kind is None
+            else _tool_enum(
+                self.from_head_kind, AuthorityHeadKind, "from_head_kind"
+            )
+        )
+        object.__setattr__(self, "action", action)
+        object.__setattr__(self, "to_head_kind", to_kind)
+        object.__setattr__(self, "from_head_kind", from_kind)
+        if not isinstance(self.result_head, AuthorityHeadResultIntent):
+            raise ValidationError("result_head", "must be AuthorityHeadResultIntent")
+        if self.result_head.head_transition_id != self.transition_id:
+            raise ValidationError("result_head", "must use this transition identity")
+        if (
+            self.result_head.head_kind is not to_kind
+            or self.result_head.head_ordinal != self.head_ordinal
+            or self.result_head.selected_lease_version_id
+            != self.selected_lease_version_id
+            or self.result_head.selected_lease_sha256 != self.selected_lease_sha256
+        ):
+            raise ValidationError("result_head", "does not match transition projection")
+        if self.expected_head is None:
+            if action is not AuthorityAction.ISSUE or from_kind is not None or self.head_ordinal != 0:
+                raise ValidationError("expected_head", "absence is valid only for issue")
+        else:
+            if (
+                not isinstance(self.expected_head, AuthorityHeadSnapshot)
+                or action is AuthorityAction.ISSUE
+                or from_kind is not self.expected_head.head_kind
+                or self.head_ordinal != self.expected_head.head_ordinal + 1
+            ):
+                raise ValidationError("expected_head", "does not match prior head")
+        if (self.previous_sha256 is None) != (self.head_ordinal == 0):
+            raise ValidationError("previous_sha256", "must match head ordinal")
+        receipt_pair = (self.receipt_id, self.receipt_sha256)
+        expiry_pair = (self.expiry_observation_id, self.expiry_observation_sha256)
+        if any(value is None for value in receipt_pair) != all(
+            value is None for value in receipt_pair
+        ):
+            raise ValidationError("receipt_id", "receipt pair must be all-null or present")
+        if any(value is None for value in expiry_pair) != all(
+            value is None for value in expiry_pair
+        ):
+            raise ValidationError(
+                "expiry_observation_id", "expiry pair must be all-null or present"
+            )
+        if (self.receipt_id is None) == (self.expiry_observation_id is None):
+            raise ValidationError("receipt_id", "requires exact receipt/expiry XOR")
+        if (action is AuthorityAction.OBSERVE_EXPIRY) != (self.receipt_id is None):
+            raise ValidationError("action", "must match receipt/expiry source")
+        expected_to = (
+            AuthorityHeadKind.EXPIRED_OBSERVED
+            if action is AuthorityAction.OBSERVE_EXPIRY
+            else AuthorityHeadKind.REVOKED
+            if action is AuthorityAction.REVOKE
+            else AuthorityHeadKind.ACTIVE
+        )
+        if to_kind is not expected_to:
+            raise ValidationError("to_head_kind", "does not match action")
+        expected = compute_authority_transition_sha256(
+            transition_id=self.transition_id,
+            lease_family_id=self.lease_family_id,
+            operation_task_id=self.operation_task_id,
+            head_ordinal=self.head_ordinal,
+            from_head_kind=from_kind,
+            to_head_kind=to_kind,
+            action=action,
+            expected_head=self.expected_head,
+            result_head=self.result_head,
+            selected_lease_version_id=self.selected_lease_version_id,
+            selected_lease_sha256=self.selected_lease_sha256,
+            receipt_id=self.receipt_id,
+            receipt_sha256=self.receipt_sha256,
+            expiry_observation_id=self.expiry_observation_id,
+            expiry_observation_sha256=self.expiry_observation_sha256,
+            authority_time=self.authority_time,
+            actor=self.actor,
+            trace_id=self.trace_id,
+            event_id=self.event_id,
+            previous_sha256=self.previous_sha256,
+        )
+        _tool_sha(self.transition_sha256, "transition_sha256")
+        if expected != self.transition_sha256:
+            raise ValidationError("transition_sha256", "does not match transition")
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityLifecycleBundle:
+    """Fully linked rows for one successful user-evidence lifecycle transaction."""
+
+    receipt: AuthorityReceipt
+    lease: TaskCapabilityLease | None
+    transition: AuthorityTransition
+    result_head: AuthorityHeadSnapshot
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.receipt, AuthorityReceipt):
+            raise ValidationError("receipt", "must be AuthorityReceipt")
+        if self.lease is not None and not isinstance(self.lease, TaskCapabilityLease):
+            raise ValidationError("lease", "must be TaskCapabilityLease or null")
+        if not isinstance(self.transition, AuthorityTransition):
+            raise ValidationError("transition", "must be AuthorityTransition")
+        if not isinstance(self.result_head, AuthorityHeadSnapshot):
+            raise ValidationError("result_head", "must be AuthorityHeadSnapshot")
+        if (
+            self.transition.receipt_id != self.receipt.receipt_id
+            or self.transition.receipt_sha256 != self.receipt.receipt_sha256
+            or self.transition.transition_id != self.receipt.authority_transition_id
+            or self.transition.lease_family_id != self.receipt.lease_family_id
+            or self.transition.operation_task_id != self.receipt.binding.operation_task_id
+            or self.transition.authority_time != self.receipt.authority_time
+            or self.result_head.head_transition_id != self.transition.transition_id
+            or self.result_head.head_transition_sha256
+            != self.transition.transition_sha256
+            or self.result_head.head_kind is not self.transition.to_head_kind
+            or self.result_head.head_ordinal != self.transition.head_ordinal
+            or self.result_head.selected_lease_version_id
+            != self.transition.selected_lease_version_id
+            or self.result_head.selected_lease_sha256
+            != self.transition.selected_lease_sha256
+        ):
+            raise ValidationError("lifecycle_bundle", "contains cross-row drift")
+        if self.receipt.action is AuthorityAction.REVOKE:
+            if self.lease is not None:
+                raise ValidationError("lease", "revoke creates no lease version")
+        else:
+            if self.lease is None:
+                raise ValidationError("lease", "version action requires a lease")
+            if (
+                self.lease.receipt_id != self.receipt.receipt_id
+                or self.lease.lease_family_id != self.receipt.lease_family_id
+                or self.lease.lease_sha256 != self.receipt.new_lease_sha256
+                or self.lease.lease_version_id
+                != self.transition.selected_lease_version_id
+                or self.lease.lease_sha256 != self.transition.selected_lease_sha256
+                or self.lease.binding != self.receipt.binding
+                or self.lease.grants != self.receipt.result_selected_grants
+                or self.lease.issued_at
+                != self.receipt.authority_time.effective_authority_at
+            ):
+                raise ValidationError("lease", "does not match lifecycle rows")
+
+
+def compute_authority_expiry_observation_sha256(
+    *,
+    observation_id: str,
+    lease_family_id: str,
+    operation_task_id: str,
+    expected_head: AuthorityHeadSnapshot,
+    result_head: AuthorityHeadResultIntent,
+    prior_selected_grants: Iterable[TaskCapabilityGrant],
+    prior_effective_grants: Iterable[TaskCapabilityGrant],
+    result_selected_grants: Iterable[TaskCapabilityGrant],
+    result_effective_grants: Iterable[TaskCapabilityGrant],
+    expired_lease_sha256: str,
+    authority_time: AuthorityTime,
+    observation_ordinal: int,
+    previous_sha256: str | None,
+    authority_transition_id: str,
+    authority_audit_event_id: str,
+) -> str:
+    if not isinstance(expected_head, AuthorityHeadSnapshot):
+        raise ValidationError("expected_head", "must be AuthorityHeadSnapshot")
+    if not isinstance(result_head, AuthorityHeadResultIntent):
+        raise ValidationError("result_head", "must be AuthorityHeadResultIntent")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    expected_json, expected_sha = authority_head_snapshot_facts(expected_head)
+    members: dict[str, object] = {}
+    for prefix, values in (
+        ("prior_selected", prior_selected_grants),
+        ("prior_effective", prior_effective_grants),
+        ("result_selected", result_selected_grants),
+        ("result_effective", result_effective_grants),
+    ):
+        _, facts = _authority_grant_digest_members(prefix, values)
+        members.update(facts)
+    if previous_sha256 is not None:
+        _tool_sha(previous_sha256, "previous_sha256")
+    return _authority_digest(
+        "harness.gateway.authority.expiry-observation.v1",
+        observation_id=_tool_uuid(observation_id, "observation_id"),
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        expected_head_json=json.loads(expected_json),
+        expected_head_sha256=expected_sha,
+        result_head_json=json.loads(result_head.canonical_json),
+        result_head_sha256=result_head.result_head_sha256,
+        **members,
+        expired_lease_sha256=_tool_sha(
+            expired_lease_sha256, "expired_lease_sha256"
+        ),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=authority_time.authority_time_high_water_before,
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=authority_time.authority_time_high_water_after,
+        authority_time_version=authority_time.authority_time_version,
+        observation_ordinal=_tool_integer(
+            observation_ordinal, "observation_ordinal", 0
+        ),
+        previous_sha256=previous_sha256,
+        authority_transition_id=_tool_uuid(
+            authority_transition_id, "authority_transition_id"
+        ),
+        authority_audit_event_id=_tool_uuid(
+            authority_audit_event_id, "authority_audit_event_id"
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityExpiryObservation:
+    observation_id: str
+    lease_family_id: str
+    operation_task_id: str
+    expected_head: AuthorityHeadSnapshot
+    result_head: AuthorityHeadResultIntent
+    prior_selected_grants: tuple[TaskCapabilityGrant, ...]
+    prior_effective_grants: tuple[TaskCapabilityGrant, ...]
+    result_selected_grants: tuple[TaskCapabilityGrant, ...]
+    result_effective_grants: tuple[TaskCapabilityGrant, ...]
+    expired_lease_sha256: str
+    authority_time: AuthorityTime
+    observation_ordinal: int
+    previous_sha256: str | None
+    authority_transition_id: str
+    authority_audit_event_id: str
+    observation_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.expected_head, AuthorityHeadSnapshot):
+            raise ValidationError("expected_head", "must be AuthorityHeadSnapshot")
+        if not isinstance(self.result_head, AuthorityHeadResultIntent):
+            raise ValidationError("result_head", "must be AuthorityHeadResultIntent")
+        for name in (
+            "prior_selected_grants",
+            "prior_effective_grants",
+            "result_selected_grants",
+            "result_effective_grants",
+        ):
+            values = tuple(getattr(self, name))
+            canonicalize_task_capability_grants(values)
+            object.__setattr__(self, name, values)
+        if (
+            self.expected_head.head_kind is not AuthorityHeadKind.ACTIVE
+            or self.result_head.head_kind is not AuthorityHeadKind.EXPIRED_OBSERVED
+            or self.result_head.head_ordinal != self.expected_head.head_ordinal + 1
+            or self.result_head.head_transition_id != self.authority_transition_id
+            or self.result_head.selected_lease_version_id
+            != self.expected_head.selected_lease_version_id
+            or self.result_head.selected_lease_sha256
+            != self.expected_head.selected_lease_sha256
+            or self.expired_lease_sha256 != self.expected_head.selected_lease_sha256
+            or not self.prior_selected_grants
+            or self.prior_effective_grants
+            or self.result_selected_grants != self.prior_selected_grants
+            or self.result_effective_grants
+        ):
+            raise ValidationError("expiry_observation", "violates expiry matrix")
+        ordinal = _tool_integer(
+            self.observation_ordinal, "observation_ordinal", 0
+        )
+        if (self.previous_sha256 is None) != (ordinal == 0):
+            raise ValidationError("previous_sha256", "must match observation ordinal")
+        expected = compute_authority_expiry_observation_sha256(
+            observation_id=self.observation_id,
+            lease_family_id=self.lease_family_id,
+            operation_task_id=self.operation_task_id,
+            expected_head=self.expected_head,
+            result_head=self.result_head,
+            prior_selected_grants=self.prior_selected_grants,
+            prior_effective_grants=self.prior_effective_grants,
+            result_selected_grants=self.result_selected_grants,
+            result_effective_grants=self.result_effective_grants,
+            expired_lease_sha256=self.expired_lease_sha256,
+            authority_time=self.authority_time,
+            observation_ordinal=ordinal,
+            previous_sha256=self.previous_sha256,
+            authority_transition_id=self.authority_transition_id,
+            authority_audit_event_id=self.authority_audit_event_id,
+        )
+        _tool_sha(self.observation_sha256, "observation_sha256")
+        if expected != self.observation_sha256:
+            raise ValidationError(
+                "observation_sha256", "does not match expiry observation"
+            )
+
+
+def compute_authority_evidence_observation_sha256(
+    *,
+    observation_id: str,
+    evidence: AuthorityEvidence,
+    original_match_domain: AuthorityEvidenceOriginalMatchDomain | str,
+    original_record_kind: AuthorityEvidenceOriginalRecordKind | str,
+    original_receipt_id: str | None,
+    original_observation_id: str | None,
+    original_comparison_sha256: str,
+    observation_kind: AuthorityEvidenceObservationKind | str,
+    authority_time: AuthorityTime,
+    evidence_ordinal: int,
+    previous_sha256: str | None,
+    linked_block_audit_id: str | None,
+    event_id: str,
+) -> str:
+    if not isinstance(evidence, AuthorityEvidence):
+        raise ValidationError("evidence", "must be AuthorityEvidence")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    _, _, proposed_sha, proposed_count = task_capability_grant_facts(
+        evidence.proposed_grants
+    )
+    for value, name in (
+        (original_receipt_id, "original_receipt_id"),
+        (original_observation_id, "original_observation_id"),
+        (linked_block_audit_id, "linked_block_audit_id"),
+    ):
+        if value is not None:
+            _tool_uuid(value, name)
+    if previous_sha256 is not None:
+        _tool_sha(previous_sha256, "previous_sha256")
+    return _authority_digest(
+        "harness.gateway.authority.evidence-observation.v1",
+        observation_id=_tool_uuid(observation_id, "observation_id"),
+        evidence_id_sha256=evidence.evidence_id_sha256,
+        nonce_sha256=evidence.nonce_sha256,
+        provider_id=evidence.provider_id,
+        provider_key_id=evidence.provider_key_id,
+        presented_bytes_sha256=evidence.presented_bytes_sha256,
+        action=evidence.action.value,
+        lease_family_id=evidence.lease_family_id,
+        project_id=evidence.binding.project_id,
+        operation_task_id=evidence.binding.operation_task_id,
+        stable_principal_binding_id=evidence.binding.stable_principal_binding_id,
+        execution_target_id=evidence.binding.execution_target_id,
+        workspace_root_sha256=evidence.binding.workspace_root_sha256,
+        expected_head_transition_sha256=evidence.expected_head_transition_sha256,
+        presented_comparison_sha256=evidence.presented_comparison_sha256,
+        original_match_domain=_tool_enum(
+            original_match_domain,
+            AuthorityEvidenceOriginalMatchDomain,
+            "original_match_domain",
+        ).value,
+        original_record_kind=_tool_enum(
+            original_record_kind,
+            AuthorityEvidenceOriginalRecordKind,
+            "original_record_kind",
+        ).value,
+        original_receipt_id=original_receipt_id,
+        original_observation_id=original_observation_id,
+        original_comparison_sha256=_tool_sha(
+            original_comparison_sha256, "original_comparison_sha256"
+        ),
+        proposed_grants_sha256=proposed_sha,
+        proposed_grants_count=proposed_count,
+        evidence_issued_at=evidence.evidence_issued_at,
+        evidence_expires_at=evidence.evidence_expires_at,
+        principal_binding_hmac_key_id=evidence.binding.principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=evidence.binding.principal_binding_hmac_sha256,
+        observation_kind=_tool_enum(
+            observation_kind,
+            AuthorityEvidenceObservationKind,
+            "observation_kind",
+        ).value,
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=authority_time.authority_time_high_water_before,
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=authority_time.authority_time_high_water_after,
+        authority_time_version=authority_time.authority_time_version,
+        evidence_ordinal=_tool_integer(evidence_ordinal, "evidence_ordinal", 0),
+        previous_sha256=previous_sha256,
+        linked_block_audit_id=linked_block_audit_id,
+        event_id=_tool_uuid(event_id, "event_id"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityEvidenceObservation:
+    observation_id: str
+    evidence: AuthorityEvidence
+    original_match_domain: AuthorityEvidenceOriginalMatchDomain
+    original_record_kind: AuthorityEvidenceOriginalRecordKind
+    original_receipt_id: str | None
+    original_observation_id: str | None
+    original_comparison_sha256: str
+    observation_kind: AuthorityEvidenceObservationKind
+    authority_time: AuthorityTime
+    evidence_ordinal: int
+    previous_sha256: str | None
+    linked_block_audit_id: str | None
+    event_id: str
+    observation_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.evidence, AuthorityEvidence):
+            raise ValidationError("evidence", "must be AuthorityEvidence")
+        domain = _tool_enum(
+            self.original_match_domain,
+            AuthorityEvidenceOriginalMatchDomain,
+            "original_match_domain",
+        )
+        record = _tool_enum(
+            self.original_record_kind,
+            AuthorityEvidenceOriginalRecordKind,
+            "original_record_kind",
+        )
+        kind = _tool_enum(
+            self.observation_kind,
+            AuthorityEvidenceObservationKind,
+            "observation_kind",
+        )
+        object.__setattr__(self, "original_match_domain", domain)
+        object.__setattr__(self, "original_record_kind", record)
+        object.__setattr__(self, "observation_kind", kind)
+        ordinal = _tool_integer(self.evidence_ordinal, "evidence_ordinal", 0)
+        if (self.previous_sha256 is None) != (ordinal == 0):
+            raise ValidationError("previous_sha256", "must match evidence ordinal")
+        links = (self.original_receipt_id, self.original_observation_id)
+        if kind is AuthorityEvidenceObservationKind.REJECTED_ORIGINAL:
+            valid = (
+                domain is AuthorityEvidenceOriginalMatchDomain.SELF
+                and record is AuthorityEvidenceOriginalRecordKind.SELF
+                and ordinal == 0
+                and links == (None, None)
+                and self.original_comparison_sha256
+                == self.evidence.presented_comparison_sha256
+                and self.linked_block_audit_id is not None
+            )
+        else:
+            valid_link = (
+                record is AuthorityEvidenceOriginalRecordKind.RECEIPT
+                and self.original_receipt_id is not None
+                and self.original_observation_id is None
+            ) or (
+                record
+                is AuthorityEvidenceOriginalRecordKind.REJECTED_ORIGINAL_OBSERVATION
+                and self.original_receipt_id is None
+                and self.original_observation_id is not None
+            )
+            if kind is AuthorityEvidenceObservationKind.IDEMPOTENT_DUPLICATE:
+                valid = (
+                    valid_link
+                    and domain is AuthorityEvidenceOriginalMatchDomain.EVIDENCE_ID
+                    and self.original_comparison_sha256
+                    == self.evidence.presented_comparison_sha256
+                    and self.linked_block_audit_id is None
+                )
+            elif kind is AuthorityEvidenceObservationKind.CONFLICTING_REUSE:
+                valid = (
+                    valid_link
+                    and domain is AuthorityEvidenceOriginalMatchDomain.EVIDENCE_ID
+                    and self.original_comparison_sha256
+                    != self.evidence.presented_comparison_sha256
+                    and self.linked_block_audit_id is not None
+                )
+            else:
+                valid = (
+                    valid_link
+                    and domain
+                    is AuthorityEvidenceOriginalMatchDomain.PROVIDER_KEY_NONCE
+                    and self.linked_block_audit_id is not None
+                )
+        if not valid:
+            raise ValidationError(
+                "observation_kind", "violates evidence observation matrix"
+            )
+        expected = compute_authority_evidence_observation_sha256(
+            observation_id=self.observation_id,
+            evidence=self.evidence,
+            original_match_domain=domain,
+            original_record_kind=record,
+            original_receipt_id=self.original_receipt_id,
+            original_observation_id=self.original_observation_id,
+            original_comparison_sha256=self.original_comparison_sha256,
+            observation_kind=kind,
+            authority_time=self.authority_time,
+            evidence_ordinal=ordinal,
+            previous_sha256=self.previous_sha256,
+            linked_block_audit_id=self.linked_block_audit_id,
+            event_id=self.event_id,
+        )
+        _tool_sha(self.observation_sha256, "observation_sha256")
+        if expected != self.observation_sha256:
+            raise ValidationError(
+                "observation_sha256", "does not match evidence observation"
+            )
+
+
+def compute_trusted_principal_binding_equality_sha256(
+    *,
+    lease_family_id: str,
+    binding: AuthorityBinding,
+    old_provider_id: str,
+    old_provider_key_id: str,
+    old_principal_binding_hmac_key_id: str,
+    old_principal_binding_hmac_sha256: str,
+    new_provider_id: str,
+    new_provider_key_id: str,
+    new_principal_binding_hmac_key_id: str,
+    new_principal_binding_hmac_sha256: str,
+    current_head: AuthorityHeadSnapshot,
+) -> str:
+    if not isinstance(binding, AuthorityBinding):
+        raise ValidationError("binding", "must be AuthorityBinding")
+    if not isinstance(current_head, AuthorityHeadSnapshot):
+        raise ValidationError("current_head", "must be AuthorityHeadSnapshot")
+    return _authority_digest(
+        "harness.gateway.authority.principal-binding-equality.v1",
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        project_id=binding.project_id,
+        operation_task_id=binding.operation_task_id,
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        old_provider_id=_tool_text(
+            old_provider_id, "old_provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        old_provider_key_id=_tool_text(
+            old_provider_key_id,
+            "old_provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        old_principal_binding_hmac_key_id=_authority_token(
+            old_principal_binding_hmac_key_id,
+            "old_principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        old_principal_binding_hmac_sha256=_tool_sha(
+            old_principal_binding_hmac_sha256,
+            "old_principal_binding_hmac_sha256",
+        ),
+        new_provider_id=_tool_text(
+            new_provider_id, "new_provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        new_provider_key_id=_tool_text(
+            new_provider_key_id,
+            "new_provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        new_principal_binding_hmac_key_id=_authority_token(
+            new_principal_binding_hmac_key_id,
+            "new_principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        new_principal_binding_hmac_sha256=_tool_sha(
+            new_principal_binding_hmac_sha256,
+            "new_principal_binding_hmac_sha256",
+        ),
+        current_head_sha256=current_head.head_sha256,
+        current_head_transition_sha256=current_head.head_transition_sha256,
+    )
+
+
+def compute_principal_binding_observation_sha256(
+    *,
+    observation_id: str,
+    lease_family_id: str,
+    binding: AuthorityBinding,
+    old_provider_id: str,
+    old_provider_key_id: str,
+    old_principal_binding_hmac_key_id: str,
+    old_principal_binding_hmac_sha256: str,
+    new_provider_id: str,
+    new_provider_key_id: str,
+    new_principal_binding_hmac_key_id: str,
+    new_principal_binding_hmac_sha256: str,
+    trusted_equality_evidence_sha256: str,
+    current_head: AuthorityHeadSnapshot,
+    authority_time: AuthorityTime,
+    actor: str,
+    trace_id: str,
+    observation_ordinal: int,
+    previous_sha256: str | None,
+    event_id: str,
+) -> str:
+    if not isinstance(binding, AuthorityBinding):
+        raise ValidationError("binding", "must be AuthorityBinding")
+    if not isinstance(current_head, AuthorityHeadSnapshot):
+        raise ValidationError("current_head", "must be AuthorityHeadSnapshot")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    current_head_json, current_head_sha = authority_head_snapshot_facts(current_head)
+    if previous_sha256 is not None:
+        _tool_sha(previous_sha256, "previous_sha256")
+    return _authority_digest(
+        "harness.gateway.authority.principal-binding-observation.v1",
+        observation_id=_tool_uuid(observation_id, "observation_id"),
+        lease_family_id=_tool_uuid(lease_family_id, "lease_family_id"),
+        project_id=binding.project_id,
+        operation_task_id=binding.operation_task_id,
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        old_provider_id=_tool_text(
+            old_provider_id, "old_provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        old_provider_key_id=_tool_text(
+            old_provider_key_id,
+            "old_provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        old_principal_binding_hmac_key_id=_authority_token(
+            old_principal_binding_hmac_key_id,
+            "old_principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        old_principal_binding_hmac_sha256=_tool_sha(
+            old_principal_binding_hmac_sha256,
+            "old_principal_binding_hmac_sha256",
+        ),
+        new_provider_id=_tool_text(
+            new_provider_id, "new_provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        new_provider_key_id=_tool_text(
+            new_provider_key_id,
+            "new_provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        new_principal_binding_hmac_key_id=_authority_token(
+            new_principal_binding_hmac_key_id,
+            "new_principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        new_principal_binding_hmac_sha256=_tool_sha(
+            new_principal_binding_hmac_sha256,
+            "new_principal_binding_hmac_sha256",
+        ),
+        trusted_equality_evidence_sha256=_tool_sha(
+            trusted_equality_evidence_sha256,
+            "trusted_equality_evidence_sha256",
+        ),
+        current_head_json=json.loads(current_head_json),
+        current_head_sha256=current_head_sha,
+        current_head_ordinal=current_head.head_ordinal,
+        current_head_transition_id=current_head.head_transition_id,
+        current_head_transition_sha256=current_head.head_transition_sha256,
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=authority_time.authority_time_high_water_before,
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=authority_time.authority_time_high_water_after,
+        authority_time_version=authority_time.authority_time_version,
+        actor=_tool_text(actor, "actor", MAX_TOOL_ACTOR_BYTES),
+        trace_id=_tool_text(trace_id, "trace_id", MAX_TOOL_TRACE_ID_BYTES),
+        observation_ordinal=_tool_integer(
+            observation_ordinal, "observation_ordinal", 0
+        ),
+        previous_sha256=previous_sha256,
+        event_id=_tool_uuid(event_id, "event_id"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PrincipalBindingRotationEvidence:
+    """Provider-verified intent for one authority-neutral binding rotation.
+
+    Storage owns the trusted clock, current-history reload, ordinal, event, and
+    durable observation digest.  This value carries only the signed CAS target
+    and equality claim that crossed the trusted provider boundary.
+    """
+
+    observation_id: str
+    lease_family_id: str
+    binding: AuthorityBinding
+    old_provider_id: str
+    old_provider_key_id: str
+    old_principal_binding_hmac_key_id: str
+    old_principal_binding_hmac_sha256: str
+    new_provider_id: str
+    new_provider_key_id: str
+    new_principal_binding_hmac_key_id: str
+    new_principal_binding_hmac_sha256: str
+    expected_current_head: AuthorityHeadSnapshot
+    trusted_equality_claim_sha256: str
+    evidence_issued_at: str
+    evidence_expires_at: str
+    nonce_sha256: str
+    presented_bytes_sha256: str
+
+    def __post_init__(self) -> None:
+        _tool_uuid(self.observation_id, "observation_id")
+        _tool_uuid(self.lease_family_id, "lease_family_id")
+        if not isinstance(self.binding, AuthorityBinding):
+            raise ValidationError("binding", "must be AuthorityBinding")
+        if not isinstance(self.expected_current_head, AuthorityHeadSnapshot):
+            raise ValidationError(
+                "expected_current_head", "must be AuthorityHeadSnapshot"
+            )
+        if (
+            self.binding.principal_binding_hmac_key_id
+            != self.new_principal_binding_hmac_key_id
+            or self.binding.principal_binding_hmac_sha256
+            != self.new_principal_binding_hmac_sha256
+        ):
+            raise ValidationError(
+                "binding", "must carry the new principal HMAC projection"
+            )
+        expected = compute_trusted_principal_binding_equality_sha256(
+            lease_family_id=self.lease_family_id,
+            binding=self.binding,
+            old_provider_id=self.old_provider_id,
+            old_provider_key_id=self.old_provider_key_id,
+            old_principal_binding_hmac_key_id=(
+                self.old_principal_binding_hmac_key_id
+            ),
+            old_principal_binding_hmac_sha256=(
+                self.old_principal_binding_hmac_sha256
+            ),
+            new_provider_id=self.new_provider_id,
+            new_provider_key_id=self.new_provider_key_id,
+            new_principal_binding_hmac_key_id=(
+                self.new_principal_binding_hmac_key_id
+            ),
+            new_principal_binding_hmac_sha256=(
+                self.new_principal_binding_hmac_sha256
+            ),
+            current_head=self.expected_current_head,
+        )
+        _tool_sha(
+            self.trusted_equality_claim_sha256,
+            "trusted_equality_claim_sha256",
+        )
+        if self.trusted_equality_claim_sha256 != expected:
+            raise ValidationError(
+                "trusted_equality_claim_sha256",
+                "does not match the signed equality projection",
+            )
+        if (
+            self.old_provider_id,
+            self.old_provider_key_id,
+            self.old_principal_binding_hmac_key_id,
+            self.old_principal_binding_hmac_sha256,
+        ) == (
+            self.new_provider_id,
+            self.new_provider_key_id,
+            self.new_principal_binding_hmac_key_id,
+            self.new_principal_binding_hmac_sha256,
+        ):
+            raise ValidationError("rotation", "must change a provider or HMAC fact")
+        issued = _authority_datetime(self.evidence_issued_at, "evidence_issued_at")
+        expires = _authority_datetime(
+            self.evidence_expires_at, "evidence_expires_at"
+        )
+        if issued >= expires:
+            raise ValidationError(
+                "evidence_expires_at", "must follow evidence_issued_at"
+            )
+        _tool_sha(self.nonce_sha256, "nonce_sha256")
+        _tool_sha(self.presented_bytes_sha256, "presented_bytes_sha256")
+
+
+@dataclass(frozen=True, slots=True)
+class PrincipalBindingObservation:
+    observation_id: str
+    lease_family_id: str
+    binding: AuthorityBinding
+    old_provider_id: str
+    old_provider_key_id: str
+    old_principal_binding_hmac_key_id: str
+    old_principal_binding_hmac_sha256: str
+    new_provider_id: str
+    new_provider_key_id: str
+    new_principal_binding_hmac_key_id: str
+    new_principal_binding_hmac_sha256: str
+    trusted_equality_evidence_sha256: str
+    current_head: AuthorityHeadSnapshot
+    authority_time: AuthorityTime
+    actor: str
+    trace_id: str
+    observation_ordinal: int
+    previous_sha256: str | None
+    event_id: str
+    observation_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.binding, AuthorityBinding):
+            raise ValidationError("binding", "must be AuthorityBinding")
+        if not isinstance(self.current_head, AuthorityHeadSnapshot):
+            raise ValidationError("current_head", "must be AuthorityHeadSnapshot")
+        ordinal = _tool_integer(
+            self.observation_ordinal, "observation_ordinal", 0
+        )
+        if (self.previous_sha256 is None) != (ordinal == 0):
+            raise ValidationError("previous_sha256", "must match observation ordinal")
+        trusted = compute_trusted_principal_binding_equality_sha256(
+            lease_family_id=self.lease_family_id,
+            binding=self.binding,
+            old_provider_id=self.old_provider_id,
+            old_provider_key_id=self.old_provider_key_id,
+            old_principal_binding_hmac_key_id=self.old_principal_binding_hmac_key_id,
+            old_principal_binding_hmac_sha256=self.old_principal_binding_hmac_sha256,
+            new_provider_id=self.new_provider_id,
+            new_provider_key_id=self.new_provider_key_id,
+            new_principal_binding_hmac_key_id=self.new_principal_binding_hmac_key_id,
+            new_principal_binding_hmac_sha256=self.new_principal_binding_hmac_sha256,
+            current_head=self.current_head,
+        )
+        _tool_sha(
+            self.trusted_equality_evidence_sha256,
+            "trusted_equality_evidence_sha256",
+        )
+        if trusted != self.trusted_equality_evidence_sha256:
+            raise ValidationError(
+                "trusted_equality_evidence_sha256", "does not match binding equality"
+            )
+        expected = compute_principal_binding_observation_sha256(
+            observation_id=self.observation_id,
+            lease_family_id=self.lease_family_id,
+            binding=self.binding,
+            old_provider_id=self.old_provider_id,
+            old_provider_key_id=self.old_provider_key_id,
+            old_principal_binding_hmac_key_id=self.old_principal_binding_hmac_key_id,
+            old_principal_binding_hmac_sha256=self.old_principal_binding_hmac_sha256,
+            new_provider_id=self.new_provider_id,
+            new_provider_key_id=self.new_provider_key_id,
+            new_principal_binding_hmac_key_id=self.new_principal_binding_hmac_key_id,
+            new_principal_binding_hmac_sha256=self.new_principal_binding_hmac_sha256,
+            trusted_equality_evidence_sha256=self.trusted_equality_evidence_sha256,
+            current_head=self.current_head,
+            authority_time=self.authority_time,
+            actor=self.actor,
+            trace_id=self.trace_id,
+            observation_ordinal=ordinal,
+            previous_sha256=self.previous_sha256,
+            event_id=self.event_id,
+        )
+        _tool_sha(self.observation_sha256, "observation_sha256")
+        if expected != self.observation_sha256:
+            raise ValidationError(
+                "observation_sha256", "does not match principal observation"
+            )
+
+
+def authority_identifier_sha256(
+    identifier_kind: AuthorityIdentifierKind | str, identifier_text: str
+) -> str:
+    kind = _tool_enum(identifier_kind, AuthorityIdentifierKind, "identifier_kind")
+    if kind in {
+        AuthorityIdentifierKind.TOOL_INVOCATION,
+        AuthorityIdentifierKind.AUTHORITY_RECEIPT,
+    }:
+        text = _tool_uuid(identifier_text, "identifier_text")
+    else:
+        maximum = {
+            AuthorityIdentifierKind.PROJECT: MAX_PROJECT_ID_BYTES,
+            AuthorityIdentifierKind.STABLE_PRINCIPAL_BINDING: MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES,
+            AuthorityIdentifierKind.PROVIDER: MAX_AUTHORITY_PROVIDER_ID_BYTES,
+            AuthorityIdentifierKind.PROVIDER_KEY: MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+            AuthorityIdentifierKind.UPSTREAM_SESSION: MAX_AUTHORITY_RECEIPT_REFERENCE_BYTES,
+            AuthorityIdentifierKind.JSON_RPC: MAX_AUTHORITY_RECEIPT_REFERENCE_BYTES,
+        }[kind]
+        text = _tool_text(identifier_text, "identifier_text", maximum)
+    return _authority_digest(
+        "harness.gateway.identifier.v1",
+        identifier_kind=kind.value,
+        identifier_text=text,
+    )
+
+
+def authority_block_grants_sha256(
+    grants: Iterable[TaskCapabilityGrant], *, missing: bool = False
+) -> tuple[str, int]:
+    values = tuple(grants)
+    canonical = canonicalize_task_capability_grants(values)
+    # This is one of the registry's explicit input-only raw-byte digests.
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return digest, len(values)
+
+
+def authority_block_presented_receipt_sha256(receipt_envelope: object) -> str:
+    canonical = canonicalize_tool_json(
+        receipt_envelope,
+        maximum_bytes=MAX_AUTHORITY_AUDIT_PAYLOAD_BYTES,
+        require_object=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def compute_authority_block_binding_sha256(
+    *,
+    project_sha256: str,
+    operation_task_sha256: str,
+    stable_principal_binding_sha256: str,
+    execution_target_sha256: str,
+    workspace_root_sha256: str,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.authority.block-binding.v1",
+        project_sha256=_tool_sha(project_sha256, "project_sha256"),
+        operation_task_sha256=_tool_sha(
+            operation_task_sha256, "operation_task_sha256"
+        ),
+        stable_principal_binding_sha256=_tool_sha(
+            stable_principal_binding_sha256,
+            "stable_principal_binding_sha256",
+        ),
+        execution_target_sha256=_tool_sha(
+            execution_target_sha256, "execution_target_sha256"
+        ),
+        workspace_root_sha256=_tool_sha(
+            workspace_root_sha256, "workspace_root_sha256"
+        ),
+    )
+
+
+def authority_block_window_start(effective_authority_at: str) -> str:
+    value = _authority_datetime(effective_authority_at, "effective_authority_at")
+    floored = value.replace(second=0, microsecond=0)
+    return floored.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def compute_authority_block_aggregation_key_sha256(
+    *,
+    record_kind: AuthorityBlockRecordKind | str,
+    public_reason: ToolAuthorizationPublicReason | str,
+    internal_reason: ToolAuthorizationInternalReason | str,
+    binding_sha256: str,
+    invocation_id_sha256: str | None,
+    request_sha256: str | None,
+    tool_binding_sha256: str | None,
+    required_grants_sha256: str | None,
+    required_grants_count: int | None,
+    missing_grants_sha256: str | None,
+    missing_grants_count: int | None,
+    authority_action: AuthorityAction | str | None,
+    provider_id_sha256: str | None,
+    provider_key_id_sha256: str | None,
+    expected_head_transition_sha256: str | None,
+    receipt_id_sha256: str | None,
+    presented_receipt_sha256: str | None,
+    evidence_id_sha256: str | None,
+    nonce_sha256: str | None,
+    evidence_observation_sha256: str | None,
+) -> str:
+    def optional_sha(value: str | None, name: str) -> str | None:
+        return None if value is None else _tool_sha(value, name)
+
+    def optional_count(value: int | None, name: str) -> int | None:
+        return (
+            None
+            if value is None
+            else _tool_integer(value, name, 0, MAX_TASK_CAPABILITY_GRANTS)
+        )
+
+    return _authority_digest(
+        "harness.gateway.authority.block-aggregation-key.v1",
+        record_kind=_tool_enum(
+            record_kind, AuthorityBlockRecordKind, "record_kind"
+        ).value,
+        public_reason=_tool_enum(
+            public_reason, ToolAuthorizationPublicReason, "public_reason"
+        ).value,
+        internal_reason=_tool_enum(
+            internal_reason, ToolAuthorizationInternalReason, "internal_reason"
+        ).value,
+        binding_sha256=_tool_sha(binding_sha256, "binding_sha256"),
+        invocation_id_sha256=optional_sha(
+            invocation_id_sha256, "invocation_id_sha256"
+        ),
+        request_sha256=optional_sha(request_sha256, "request_sha256"),
+        tool_binding_sha256=optional_sha(
+            tool_binding_sha256, "tool_binding_sha256"
+        ),
+        required_grants_sha256=optional_sha(
+            required_grants_sha256, "required_grants_sha256"
+        ),
+        required_grants_count=optional_count(
+            required_grants_count, "required_grants_count"
+        ),
+        missing_grants_sha256=optional_sha(
+            missing_grants_sha256, "missing_grants_sha256"
+        ),
+        missing_grants_count=optional_count(
+            missing_grants_count, "missing_grants_count"
+        ),
+        authority_action=(
+            None
+            if authority_action is None
+            else _tool_enum(authority_action, AuthorityAction, "authority_action").value
+        ),
+        provider_id_sha256=optional_sha(
+            provider_id_sha256, "provider_id_sha256"
+        ),
+        provider_key_id_sha256=optional_sha(
+            provider_key_id_sha256, "provider_key_id_sha256"
+        ),
+        expected_head_transition_sha256=optional_sha(
+            expected_head_transition_sha256,
+            "expected_head_transition_sha256",
+        ),
+        receipt_id_sha256=optional_sha(receipt_id_sha256, "receipt_id_sha256"),
+        presented_receipt_sha256=optional_sha(
+            presented_receipt_sha256, "presented_receipt_sha256"
+        ),
+        evidence_id_sha256=optional_sha(
+            evidence_id_sha256, "evidence_id_sha256"
+        ),
+        nonce_sha256=optional_sha(nonce_sha256, "nonce_sha256"),
+        evidence_observation_sha256=optional_sha(
+            evidence_observation_sha256, "evidence_observation_sha256"
+        ),
+    )
+
+
+def compute_authority_block_audit_sha256(
+    *,
+    audit_id: str,
+    record_kind: AuthorityBlockRecordKind | str,
+    record_shape: AuthorityBlockRecordShape | str,
+    window_start: str,
+    aggregation_key_sha256: str,
+    aggregation_ordinal: int,
+    public_reason: ToolAuthorizationPublicReason | str,
+    internal_reason: ToolAuthorizationInternalReason | str,
+    project_sha256: str,
+    operation_task_sha256: str,
+    stable_principal_binding_sha256: str,
+    execution_target_sha256: str,
+    workspace_root_sha256: str,
+    binding_sha256: str,
+    authority_time: AuthorityTime,
+    previous_sha256: str | None,
+    occurrence_count: int,
+    invocation_id_sha256: str | None,
+    request_sha256: str | None,
+    tool_binding_sha256: str | None,
+    required_grants_sha256: str | None,
+    required_grants_count: int | None,
+    missing_grants_sha256: str | None,
+    missing_grants_count: int | None,
+    authority_action: AuthorityAction | str | None,
+    provider_id_sha256: str | None,
+    provider_key_id_sha256: str | None,
+    expected_head_transition_sha256: str | None,
+    receipt_id_sha256: str | None,
+    presented_receipt_sha256: str | None,
+    evidence_id_sha256: str | None,
+    nonce_sha256: str | None,
+    evidence_observation_sha256: str | None,
+    created_at: str,
+    event_id: str,
+) -> str:
+    def optional_sha(value: str | None, name: str) -> str | None:
+        return None if value is None else _tool_sha(value, name)
+
+    return _authority_digest(
+        "harness.gateway.authority.block-audit.v1",
+        audit_id=_tool_uuid(audit_id, "audit_id"),
+        record_kind=_tool_enum(
+            record_kind, AuthorityBlockRecordKind, "record_kind"
+        ).value,
+        record_shape=_tool_enum(
+            record_shape, AuthorityBlockRecordShape, "record_shape"
+        ).value,
+        window_start=_tool_timestamp(window_start, "window_start"),
+        aggregation_key_sha256=_tool_sha(
+            aggregation_key_sha256, "aggregation_key_sha256"
+        ),
+        aggregation_ordinal=_tool_integer(
+            aggregation_ordinal, "aggregation_ordinal", 0
+        ),
+        public_reason=_tool_enum(
+            public_reason, ToolAuthorizationPublicReason, "public_reason"
+        ).value,
+        internal_reason=_tool_enum(
+            internal_reason, ToolAuthorizationInternalReason, "internal_reason"
+        ).value,
+        project_sha256=_tool_sha(project_sha256, "project_sha256"),
+        operation_task_sha256=_tool_sha(
+            operation_task_sha256, "operation_task_sha256"
+        ),
+        stable_principal_binding_sha256=_tool_sha(
+            stable_principal_binding_sha256,
+            "stable_principal_binding_sha256",
+        ),
+        execution_target_sha256=_tool_sha(
+            execution_target_sha256, "execution_target_sha256"
+        ),
+        workspace_root_sha256=_tool_sha(
+            workspace_root_sha256, "workspace_root_sha256"
+        ),
+        binding_sha256=_tool_sha(binding_sha256, "binding_sha256"),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=authority_time.authority_time_high_water_before,
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=authority_time.authority_time_high_water_after,
+        authority_time_version=authority_time.authority_time_version,
+        previous_sha256=optional_sha(previous_sha256, "previous_sha256"),
+        occurrence_count=_tool_integer(
+            occurrence_count,
+            "occurrence_count",
+            1,
+            MAX_AUTHORITY_BLOCK_DUPLICATES_PER_DELTA,
+        ),
+        invocation_id_sha256=optional_sha(
+            invocation_id_sha256, "invocation_id_sha256"
+        ),
+        request_sha256=optional_sha(request_sha256, "request_sha256"),
+        tool_binding_sha256=optional_sha(
+            tool_binding_sha256, "tool_binding_sha256"
+        ),
+        required_grants_sha256=optional_sha(
+            required_grants_sha256, "required_grants_sha256"
+        ),
+        required_grants_count=required_grants_count,
+        missing_grants_sha256=optional_sha(
+            missing_grants_sha256, "missing_grants_sha256"
+        ),
+        missing_grants_count=missing_grants_count,
+        authority_action=(
+            None
+            if authority_action is None
+            else _tool_enum(authority_action, AuthorityAction, "authority_action").value
+        ),
+        provider_id_sha256=optional_sha(
+            provider_id_sha256, "provider_id_sha256"
+        ),
+        provider_key_id_sha256=optional_sha(
+            provider_key_id_sha256, "provider_key_id_sha256"
+        ),
+        expected_head_transition_sha256=optional_sha(
+            expected_head_transition_sha256,
+            "expected_head_transition_sha256",
+        ),
+        receipt_id_sha256=optional_sha(receipt_id_sha256, "receipt_id_sha256"),
+        presented_receipt_sha256=optional_sha(
+            presented_receipt_sha256, "presented_receipt_sha256"
+        ),
+        evidence_id_sha256=optional_sha(
+            evidence_id_sha256, "evidence_id_sha256"
+        ),
+        nonce_sha256=optional_sha(nonce_sha256, "nonce_sha256"),
+        evidence_observation_sha256=optional_sha(
+            evidence_observation_sha256, "evidence_observation_sha256"
+        ),
+        created_at=_tool_timestamp(created_at, "created_at"),
+        event_id=_tool_uuid(event_id, "event_id"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorityBlockAudit:
+    audit_id: str
+    record_kind: AuthorityBlockRecordKind
+    record_shape: AuthorityBlockRecordShape
+    window_start: str
+    aggregation_key_sha256: str
+    aggregation_ordinal: int
+    public_reason: ToolAuthorizationPublicReason
+    internal_reason: ToolAuthorizationInternalReason
+    project_sha256: str
+    operation_task_sha256: str
+    stable_principal_binding_sha256: str
+    execution_target_sha256: str
+    workspace_root_sha256: str
+    binding_sha256: str
+    authority_time: AuthorityTime
+    previous_sha256: str | None
+    occurrence_count: int
+    invocation_id_sha256: str | None
+    request_sha256: str | None
+    tool_binding_sha256: str | None
+    required_grants_sha256: str | None
+    required_grants_count: int | None
+    missing_grants_sha256: str | None
+    missing_grants_count: int | None
+    authority_action: AuthorityAction | None
+    provider_id_sha256: str | None
+    provider_key_id_sha256: str | None
+    expected_head_transition_sha256: str | None
+    receipt_id_sha256: str | None
+    presented_receipt_sha256: str | None
+    evidence_id_sha256: str | None
+    nonce_sha256: str | None
+    evidence_observation_sha256: str | None
+    created_at: str
+    event_id: str
+    record_sha256: str
+
+    def __post_init__(self) -> None:
+        kind = _tool_enum(self.record_kind, AuthorityBlockRecordKind, "record_kind")
+        shape = _tool_enum(self.record_shape, AuthorityBlockRecordShape, "record_shape")
+        public = _tool_enum(
+            self.public_reason, ToolAuthorizationPublicReason, "public_reason"
+        )
+        internal = _tool_enum(
+            self.internal_reason, ToolAuthorizationInternalReason, "internal_reason"
+        )
+        object.__setattr__(self, "record_kind", kind)
+        object.__setattr__(self, "record_shape", shape)
+        object.__setattr__(self, "public_reason", public)
+        object.__setattr__(self, "internal_reason", internal)
+        if not isinstance(self.authority_time, AuthorityTime):
+            raise ValidationError("authority_time", "must be AuthorityTime")
+        if self.window_start != authority_block_window_start(
+            self.authority_time.effective_authority_at
+        ) or self.created_at != self.authority_time.effective_authority_at:
+            raise ValidationError("window_start", "must match effective authority time")
+        ordinal = _tool_integer(
+            self.aggregation_ordinal, "aggregation_ordinal", 0
+        )
+        count = _tool_integer(
+            self.occurrence_count,
+            "occurrence_count",
+            1,
+            MAX_AUTHORITY_BLOCK_DUPLICATES_PER_DELTA,
+        )
+        if shape is AuthorityBlockRecordShape.FULL:
+            shape_valid = ordinal == 0 and self.previous_sha256 is None and count == 1
+        elif shape is AuthorityBlockRecordShape.DELTA:
+            shape_valid = (
+                1 <= ordinal <= MAX_AUTHORITY_BLOCK_DELTAS_PER_KEY_PER_WINDOW
+                and self.previous_sha256 is not None
+            )
+        else:
+            shape_valid = (
+                1
+                <= ordinal
+                <= MAX_AUTHORITY_BLOCK_DELTAS_PER_KEY_PER_WINDOW + 1
+                and self.previous_sha256 is not None
+                and count == 1
+            )
+        if not shape_valid:
+            raise ValidationError("record_shape", "violates aggregation chain shape")
+        self._validate_record_matrix(kind, shape, public, internal)
+        binding_digest = compute_authority_block_binding_sha256(
+            project_sha256=self.project_sha256,
+            operation_task_sha256=self.operation_task_sha256,
+            stable_principal_binding_sha256=self.stable_principal_binding_sha256,
+            execution_target_sha256=self.execution_target_sha256,
+            workspace_root_sha256=self.workspace_root_sha256,
+        )
+        if binding_digest != self.binding_sha256:
+            raise ValidationError("binding_sha256", "does not match digest components")
+        aggregation = compute_authority_block_aggregation_key_sha256(
+            record_kind=kind,
+            public_reason=public,
+            internal_reason=internal,
+            binding_sha256=self.binding_sha256,
+            invocation_id_sha256=self.invocation_id_sha256,
+            request_sha256=self.request_sha256,
+            tool_binding_sha256=self.tool_binding_sha256,
+            required_grants_sha256=self.required_grants_sha256,
+            required_grants_count=self.required_grants_count,
+            missing_grants_sha256=self.missing_grants_sha256,
+            missing_grants_count=self.missing_grants_count,
+            authority_action=self.authority_action,
+            provider_id_sha256=self.provider_id_sha256,
+            provider_key_id_sha256=self.provider_key_id_sha256,
+            expected_head_transition_sha256=self.expected_head_transition_sha256,
+            receipt_id_sha256=self.receipt_id_sha256,
+            presented_receipt_sha256=self.presented_receipt_sha256,
+            evidence_id_sha256=self.evidence_id_sha256,
+            nonce_sha256=self.nonce_sha256,
+            evidence_observation_sha256=self.evidence_observation_sha256,
+        )
+        if aggregation != self.aggregation_key_sha256:
+            raise ValidationError(
+                "aggregation_key_sha256", "does not match typed denial identity"
+            )
+        expected = compute_authority_block_audit_sha256(
+            audit_id=self.audit_id,
+            record_kind=kind,
+            record_shape=shape,
+            window_start=self.window_start,
+            aggregation_key_sha256=self.aggregation_key_sha256,
+            aggregation_ordinal=ordinal,
+            public_reason=public,
+            internal_reason=internal,
+            project_sha256=self.project_sha256,
+            operation_task_sha256=self.operation_task_sha256,
+            stable_principal_binding_sha256=self.stable_principal_binding_sha256,
+            execution_target_sha256=self.execution_target_sha256,
+            workspace_root_sha256=self.workspace_root_sha256,
+            binding_sha256=self.binding_sha256,
+            authority_time=self.authority_time,
+            previous_sha256=self.previous_sha256,
+            occurrence_count=count,
+            invocation_id_sha256=self.invocation_id_sha256,
+            request_sha256=self.request_sha256,
+            tool_binding_sha256=self.tool_binding_sha256,
+            required_grants_sha256=self.required_grants_sha256,
+            required_grants_count=self.required_grants_count,
+            missing_grants_sha256=self.missing_grants_sha256,
+            missing_grants_count=self.missing_grants_count,
+            authority_action=self.authority_action,
+            provider_id_sha256=self.provider_id_sha256,
+            provider_key_id_sha256=self.provider_key_id_sha256,
+            expected_head_transition_sha256=self.expected_head_transition_sha256,
+            receipt_id_sha256=self.receipt_id_sha256,
+            presented_receipt_sha256=self.presented_receipt_sha256,
+            evidence_id_sha256=self.evidence_id_sha256,
+            nonce_sha256=self.nonce_sha256,
+            evidence_observation_sha256=self.evidence_observation_sha256,
+            created_at=self.created_at,
+            event_id=self.event_id,
+        )
+        _tool_sha(self.record_sha256, "record_sha256")
+        if expected != self.record_sha256:
+            raise ValidationError("record_sha256", "does not match authority block")
+
+    def _validate_record_matrix(
+        self,
+        kind: AuthorityBlockRecordKind,
+        shape: AuthorityBlockRecordShape,
+        public: ToolAuthorizationPublicReason,
+        internal: ToolAuthorizationInternalReason,
+    ) -> None:
+        pair = (public, internal)
+        tool_pairs = {
+            (
+                ToolAuthorizationPublicReason.CAPABILITY_REQUIRED,
+                ToolAuthorizationInternalReason.GRANT_MISSING,
+            ),
+            (
+                ToolAuthorizationPublicReason.OPERATION_UNAVAILABLE,
+                ToolAuthorizationInternalReason.FUTURE_ACTIVATION,
+            ),
+            *{
+                (ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE, reason)
+                for reason in {
+                    ToolAuthorizationInternalReason.MISSING_FAMILY_OR_HEAD,
+                    ToolAuthorizationInternalReason.UNTRUSTED_CLOCK,
+                    ToolAuthorizationInternalReason.AUDIT_FAILURE,
+                    ToolAuthorizationInternalReason.QUOTA,
+                }
+            },
+        }
+        authority_pairs = {
+            *{
+                (ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE, reason)
+                for reason in {
+                    ToolAuthorizationInternalReason.EXPIRED,
+                    ToolAuthorizationInternalReason.REVOKED,
+                    ToolAuthorizationInternalReason.BINDING_MISMATCH,
+                    ToolAuthorizationInternalReason.AMBIGUOUS_HEAD,
+                    ToolAuthorizationInternalReason.QUOTA,
+                    ToolAuthorizationInternalReason.EVIDENCE_REPLAY,
+                }
+            }
+        }
+        if kind is AuthorityBlockRecordKind.TOOL_AUTHORIZATION_DENIAL:
+            mandatory = (
+                self.invocation_id_sha256,
+                self.request_sha256,
+                self.tool_binding_sha256,
+                self.required_grants_sha256,
+                self.required_grants_count,
+            )
+            authority_fields = (
+                self.authority_action,
+                self.provider_id_sha256,
+                self.provider_key_id_sha256,
+                self.expected_head_transition_sha256,
+                self.receipt_id_sha256,
+                self.presented_receipt_sha256,
+                self.evidence_id_sha256,
+                self.nonce_sha256,
+                self.evidence_observation_sha256,
+            )
+            missing_present = (
+                self.missing_grants_sha256 is not None
+                and self.missing_grants_count is not None
+                and self.missing_grants_count > 0
+            )
+            valid = (
+                pair in tool_pairs
+                and all(value is not None for value in mandatory)
+                and all(value is None for value in authority_fields)
+                and (
+                    missing_present
+                    if public is ToolAuthorizationPublicReason.CAPABILITY_REQUIRED
+                    else self.missing_grants_sha256 is None
+                    and self.missing_grants_count is None
+                )
+            )
+        else:
+            mandatory = (
+                self.authority_action,
+                self.provider_id_sha256,
+                self.provider_key_id_sha256,
+                self.expected_head_transition_sha256,
+                self.receipt_id_sha256,
+                self.presented_receipt_sha256,
+                self.evidence_id_sha256,
+                self.nonce_sha256,
+            )
+            tool_fields = (
+                self.invocation_id_sha256,
+                self.request_sha256,
+                self.tool_binding_sha256,
+                self.required_grants_sha256,
+                self.required_grants_count,
+                self.missing_grants_sha256,
+                self.missing_grants_count,
+            )
+            valid = (
+                pair in authority_pairs
+                and all(value is not None for value in mandatory)
+                and all(value is None for value in tool_fields)
+                and (
+                    self.evidence_observation_sha256 is not None
+                    if internal is ToolAuthorizationInternalReason.EVIDENCE_REPLAY
+                    else True
+                )
+            )
+        nonaggregating = internal in {
+            ToolAuthorizationInternalReason.FUTURE_ACTIVATION,
+            ToolAuthorizationInternalReason.EVIDENCE_REPLAY,
+        }
+        if nonaggregating and shape is not AuthorityBlockRecordShape.FULL:
+            valid = False
+        if not valid:
+            raise ValidationError("record_kind", "violates denial record matrix")
+
+
+# ---------------------------------------------------------------------------
+# Replacement-E1 containment contracts
+# ---------------------------------------------------------------------------
+
+CONTAINMENT_REQUEST_SCHEMA_VERSION = 1
+CONTAINMENT_ATTEMPT_SCHEMA_VERSION = 1
+
+
+class ContainmentTriggerKind(str, Enum):
+    KILL_SWITCH = "kill_switch"
+    AUTHORITY_GRANT_LOSS = "authority_grant_loss"
+    AUTHORITY_TIME_EXPIRED = "authority_time_expired"
+    DISPATCH_CLAIM_EXPIRED = "dispatch_claim_expired"
+    RESTART_ORPHAN = "restart_orphan"
+
+
+class ContainmentSourceFactKind(str, Enum):
+    KILL_SWITCH_STATE = "kill_switch_state"
+    AUTHORITY_TRANSITION = "authority_transition"
+    AUTHORITY_EXPIRY_OBSERVATION = "authority_expiry_observation"
+    SELECTED_HEAD_EXPIRY_PROOF = "selected_head_expiry_proof"
+    TOOL_TRANSITION = "tool_transition"
+    RESTART_SCAN = "restart_scan"
+
+
+class ContainmentAttemptState(str, Enum):
+    ALREADY_TERMINAL = "already_terminal"
+    CONFIRMED_STOPPED = "confirmed_stopped"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
+
+_CONTAINMENT_TRIGGER_SOURCES: dict[
+    ContainmentTriggerKind, frozenset[ContainmentSourceFactKind]
+] = {
+    ContainmentTriggerKind.KILL_SWITCH: frozenset(
+        {ContainmentSourceFactKind.KILL_SWITCH_STATE}
+    ),
+    ContainmentTriggerKind.AUTHORITY_GRANT_LOSS: frozenset(
+        {ContainmentSourceFactKind.AUTHORITY_TRANSITION}
+    ),
+    ContainmentTriggerKind.AUTHORITY_TIME_EXPIRED: frozenset(
+        {
+            ContainmentSourceFactKind.AUTHORITY_EXPIRY_OBSERVATION,
+            ContainmentSourceFactKind.SELECTED_HEAD_EXPIRY_PROOF,
+        }
+    ),
+    ContainmentTriggerKind.DISPATCH_CLAIM_EXPIRED: frozenset(
+        {ContainmentSourceFactKind.TOOL_TRANSITION}
+    ),
+    ContainmentTriggerKind.RESTART_ORPHAN: frozenset(
+        {ContainmentSourceFactKind.RESTART_SCAN}
+    ),
+}
+
+
+def compute_containment_head_evidence_sha256(
+    *,
+    current_head_kind: AuthorityHeadKind | str,
+    current_head_ordinal: int,
+    current_head_transition_id: str,
+    current_head_transition_sha256: str,
+    capability_lease_family_id: str,
+    capability_lease_version_id: str,
+    capability_lease_sha256: str,
+    required_grants_sha256: str,
+    required_grants_count: int,
+    source_fact_kind: ContainmentSourceFactKind | str,
+    source_fact_id: str,
+    source_fact_sha256: str,
+    authority_time_version: int,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.containment.head.v1",
+        current_head_kind=_tool_enum(
+            current_head_kind, AuthorityHeadKind, "current_head_kind"
+        ).value,
+        current_head_ordinal=_tool_integer(
+            current_head_ordinal, "current_head_ordinal", 0
+        ),
+        current_head_transition_id=_tool_uuid(
+            current_head_transition_id, "current_head_transition_id"
+        ),
+        current_head_transition_sha256=_tool_sha(
+            current_head_transition_sha256, "current_head_transition_sha256"
+        ),
+        capability_lease_family_id=_tool_uuid(
+            capability_lease_family_id, "capability_lease_family_id"
+        ),
+        capability_lease_version_id=_tool_uuid(
+            capability_lease_version_id, "capability_lease_version_id"
+        ),
+        capability_lease_sha256=_tool_sha(
+            capability_lease_sha256, "capability_lease_sha256"
+        ),
+        required_grants_sha256=_tool_sha(
+            required_grants_sha256, "required_grants_sha256"
+        ),
+        required_grants_count=_tool_integer(
+            required_grants_count, "required_grants_count", 1,
+            MAX_TASK_CAPABILITY_GRANTS,
+        ),
+        source_fact_kind=_tool_enum(
+            source_fact_kind, ContainmentSourceFactKind, "source_fact_kind"
+        ).value,
+        source_fact_id=_tool_uuid(source_fact_id, "source_fact_id"),
+        source_fact_sha256=_tool_sha(source_fact_sha256, "source_fact_sha256"),
+        authority_time_version=_tool_integer(
+            authority_time_version, "authority_time_version", 1
+        ),
+    )
+
+
+def compute_containment_trigger_sha256(
+    *,
+    trigger_kind: ContainmentTriggerKind | str,
+    source_fact_kind: ContainmentSourceFactKind | str,
+    source_fact_id: str,
+    source_fact_sha256: str,
+    operation_id: str,
+    dispatch_claim_id: str,
+    dispatch_claim_sha256: str,
+    current_head_transition_id: str,
+    current_head_transition_sha256: str,
+    authority_time_version: int,
+) -> str:
+    trigger = _tool_enum(trigger_kind, ContainmentTriggerKind, "trigger_kind")
+    source = _tool_enum(
+        source_fact_kind, ContainmentSourceFactKind, "source_fact_kind"
+    )
+    if source not in _CONTAINMENT_TRIGGER_SOURCES[trigger]:
+        raise ValidationError("source_fact_kind", "does not match trigger_kind")
+    return _authority_digest(
+        "harness.gateway.containment.trigger.v1",
+        trigger_kind=trigger.value,
+        source_fact_kind=source.value,
+        source_fact_id=_tool_uuid(source_fact_id, "source_fact_id"),
+        source_fact_sha256=_tool_sha(source_fact_sha256, "source_fact_sha256"),
+        operation_id=_tool_uuid(operation_id, "operation_id"),
+        dispatch_claim_id=_tool_uuid(dispatch_claim_id, "dispatch_claim_id"),
+        dispatch_claim_sha256=_tool_sha(
+            dispatch_claim_sha256, "dispatch_claim_sha256"
+        ),
+        current_head_transition_id=_tool_uuid(
+            current_head_transition_id, "current_head_transition_id"
+        ),
+        current_head_transition_sha256=_tool_sha(
+            current_head_transition_sha256, "current_head_transition_sha256"
+        ),
+        authority_time_version=_tool_integer(
+            authority_time_version, "authority_time_version", 1
+        ),
+    )
+
+
+def compute_containment_selected_head_expiry_proof_sha256(
+    *,
+    source_fact_id: str,
+    operation_id: str,
+    capability_lease_family_id: str,
+    capability_lease_version_id: str,
+    capability_lease_sha256: str,
+    current_head_kind: AuthorityHeadKind | str,
+    current_head_ordinal: int,
+    current_head_transition_id: str,
+    current_head_transition_sha256: str,
+    authority_time: AuthorityTime,
+) -> str:
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    return _authority_digest(
+        "harness.gateway.containment.selected-head-expiry-proof.v1",
+        source_fact_id=_tool_uuid(source_fact_id, "source_fact_id"),
+        operation_id=_tool_uuid(operation_id, "operation_id"),
+        capability_lease_family_id=_tool_uuid(
+            capability_lease_family_id, "capability_lease_family_id"
+        ),
+        capability_lease_version_id=_tool_uuid(
+            capability_lease_version_id, "capability_lease_version_id"
+        ),
+        capability_lease_sha256=_tool_sha(
+            capability_lease_sha256, "capability_lease_sha256"
+        ),
+        current_head_kind=_tool_enum(
+            current_head_kind, AuthorityHeadKind, "current_head_kind"
+        ).value,
+        current_head_ordinal=_tool_integer(
+            current_head_ordinal, "current_head_ordinal", 0
+        ),
+        current_head_transition_id=_tool_uuid(
+            current_head_transition_id, "current_head_transition_id"
+        ),
+        current_head_transition_sha256=_tool_sha(
+            current_head_transition_sha256, "current_head_transition_sha256"
+        ),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=(
+            authority_time.authority_time_high_water_before
+        ),
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=(
+            authority_time.authority_time_high_water_after
+        ),
+        authority_time_version=authority_time.authority_time_version,
+    )
+
+
+def compute_containment_restart_scan_sha256(
+    *,
+    invocation_id: str,
+    operation_state: ToolInvocationState | str,
+    operation_state_version: int,
+    operation_transition_id: str,
+    operation_transition_sha256: str,
+    dispatch_claim_id: str,
+    dispatch_claim_sha256: str,
+    dispatch_claim_expires_at: str,
+    stable_principal_binding_id: str,
+    principal_binding_hmac_key_id: str,
+    principal_binding_hmac_sha256: str,
+    capability_lease_family_id: str,
+    capability_lease_version_id: str,
+    capability_lease_sha256: str,
+    current_head_transition_id: str,
+    current_head_transition_sha256: str,
+    source_now: str,
+    authority_time_version: int,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.containment.restart-scan.v1",
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        operation_state=_tool_enum(
+            operation_state, ToolInvocationState, "operation_state"
+        ).value,
+        operation_state_version=_tool_integer(
+            operation_state_version, "operation_state_version", 0
+        ),
+        operation_transition_id=_tool_uuid(
+            operation_transition_id, "operation_transition_id"
+        ),
+        operation_transition_sha256=_tool_sha(
+            operation_transition_sha256, "operation_transition_sha256"
+        ),
+        dispatch_claim_id=_tool_uuid(dispatch_claim_id, "dispatch_claim_id"),
+        dispatch_claim_sha256=_tool_sha(
+            dispatch_claim_sha256, "dispatch_claim_sha256"
+        ),
+        dispatch_claim_expires_at=_tool_timestamp(
+            dispatch_claim_expires_at, "dispatch_claim_expires_at"
+        ),
+        stable_principal_binding_id=_tool_text(
+            stable_principal_binding_id,
+            "stable_principal_binding_id",
+            MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES,
+        ),
+        principal_binding_hmac_key_id=_authority_token(
+            principal_binding_hmac_key_id,
+            "principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        principal_binding_hmac_sha256=_tool_sha(
+            principal_binding_hmac_sha256, "principal_binding_hmac_sha256"
+        ),
+        capability_lease_family_id=_tool_uuid(
+            capability_lease_family_id, "capability_lease_family_id"
+        ),
+        capability_lease_version_id=_tool_uuid(
+            capability_lease_version_id, "capability_lease_version_id"
+        ),
+        capability_lease_sha256=_tool_sha(
+            capability_lease_sha256, "capability_lease_sha256"
+        ),
+        current_head_transition_id=_tool_uuid(
+            current_head_transition_id, "current_head_transition_id"
+        ),
+        current_head_transition_sha256=_tool_sha(
+            current_head_transition_sha256, "current_head_transition_sha256"
+        ),
+        source_now=_tool_timestamp(source_now, "source_now"),
+        authority_time_version=_tool_integer(
+            authority_time_version, "authority_time_version", 1
+        ),
+    )
+
+
+def compute_containment_request_sha256(
+    *,
+    request_id: str,
+    operation_id: str,
+    operation_state: ToolInvocationState | str,
+    operation_state_version: int,
+    operation_transition_id: str,
+    operation_transition_sha256: str,
+    project_id: str,
+    operation_task_id: str,
+    operation_task_version: int,
+    stable_principal_binding_id: str,
+    principal_binding_hmac_key_id: str,
+    principal_binding_hmac_sha256: str,
+    execution_target_id: str,
+    workspace_root_sha256: str,
+    dispatch_claim_id: str,
+    dispatch_claim_sha256: str,
+    dispatch_claim_expires_at: str,
+    capability_lease_family_id: str,
+    capability_lease_version_id: str,
+    capability_lease_sha256: str,
+    current_head_kind: AuthorityHeadKind | str,
+    current_head_ordinal: int,
+    current_head_transition_id: str,
+    current_head_transition_sha256: str,
+    required_grants_sha256: str,
+    required_grants_count: int,
+    trigger_kind: ContainmentTriggerKind | str,
+    source_fact_kind: ContainmentSourceFactKind | str,
+    source_fact_id: str,
+    source_fact_sha256: str,
+    trigger_sha256: str,
+    head_evidence_sha256: str,
+    authority_time: AuthorityTime,
+    requested_at: str,
+) -> str:
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    trigger = _tool_enum(trigger_kind, ContainmentTriggerKind, "trigger_kind")
+    source = _tool_enum(
+        source_fact_kind, ContainmentSourceFactKind, "source_fact_kind"
+    )
+    if source not in _CONTAINMENT_TRIGGER_SOURCES[trigger]:
+        raise ValidationError("source_fact_kind", "does not match trigger_kind")
+    return _authority_digest(
+        "harness.gateway.containment.request.v1",
+        request_id=_tool_uuid(request_id, "request_id"),
+        operation_kind="tool_invocation",
+        operation_id=_tool_uuid(operation_id, "operation_id"),
+        operation_state=_tool_enum(
+            operation_state, ToolInvocationState, "operation_state"
+        ).value,
+        operation_state_version=_tool_integer(
+            operation_state_version, "operation_state_version", 0
+        ),
+        operation_transition_id=_tool_uuid(
+            operation_transition_id, "operation_transition_id"
+        ),
+        operation_transition_sha256=_tool_sha(
+            operation_transition_sha256, "operation_transition_sha256"
+        ),
+        project_id=_tool_text(project_id, "project_id", MAX_PROJECT_ID_BYTES),
+        operation_task_id=_tool_uuid(operation_task_id, "operation_task_id"),
+        operation_task_version=_tool_integer(
+            operation_task_version, "operation_task_version", 0
+        ),
+        stable_principal_binding_id=_tool_text(
+            stable_principal_binding_id,
+            "stable_principal_binding_id",
+            MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES,
+        ),
+        principal_binding_hmac_key_id=_authority_token(
+            principal_binding_hmac_key_id,
+            "principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        principal_binding_hmac_sha256=_tool_sha(
+            principal_binding_hmac_sha256, "principal_binding_hmac_sha256"
+        ),
+        execution_target_id=_authority_token(
+            execution_target_id, "execution_target_id", MAX_EXECUTION_TARGET_ID_BYTES
+        ),
+        workspace_root_sha256=_tool_sha(
+            workspace_root_sha256, "workspace_root_sha256"
+        ),
+        dispatch_claim_id=_tool_uuid(dispatch_claim_id, "dispatch_claim_id"),
+        dispatch_claim_sha256=_tool_sha(
+            dispatch_claim_sha256, "dispatch_claim_sha256"
+        ),
+        dispatch_claim_expires_at=_tool_timestamp(
+            dispatch_claim_expires_at, "dispatch_claim_expires_at"
+        ),
+        capability_lease_family_id=_tool_uuid(
+            capability_lease_family_id, "capability_lease_family_id"
+        ),
+        capability_lease_version_id=_tool_uuid(
+            capability_lease_version_id, "capability_lease_version_id"
+        ),
+        capability_lease_sha256=_tool_sha(
+            capability_lease_sha256, "capability_lease_sha256"
+        ),
+        current_head_kind=_tool_enum(
+            current_head_kind, AuthorityHeadKind, "current_head_kind"
+        ).value,
+        current_head_ordinal=_tool_integer(
+            current_head_ordinal, "current_head_ordinal", 0
+        ),
+        current_head_transition_id=_tool_uuid(
+            current_head_transition_id, "current_head_transition_id"
+        ),
+        current_head_transition_sha256=_tool_sha(
+            current_head_transition_sha256, "current_head_transition_sha256"
+        ),
+        required_grants_sha256=_tool_sha(
+            required_grants_sha256, "required_grants_sha256"
+        ),
+        required_grants_count=_tool_integer(
+            required_grants_count, "required_grants_count", 1,
+            MAX_TASK_CAPABILITY_GRANTS,
+        ),
+        trigger_kind=trigger.value,
+        source_fact_kind=source.value,
+        source_fact_id=_tool_uuid(source_fact_id, "source_fact_id"),
+        source_fact_sha256=_tool_sha(source_fact_sha256, "source_fact_sha256"),
+        trigger_sha256=_tool_sha(trigger_sha256, "trigger_sha256"),
+        head_evidence_sha256=_tool_sha(
+            head_evidence_sha256, "head_evidence_sha256"
+        ),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=(
+            authority_time.authority_time_high_water_before
+        ),
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=(
+            authority_time.authority_time_high_water_after
+        ),
+        authority_time_version=authority_time.authority_time_version,
+        requested_at=_tool_timestamp(requested_at, "requested_at"),
+    )
+
+
+def compute_containment_outcome_sha256(
+    *,
+    attempt_id: str,
+    request_id: str,
+    request_sha256: str,
+    operation_id: str,
+    dispatch_claim_id: str,
+    dispatch_claim_sha256: str,
+    state: ContainmentAttemptState | str,
+    attempted_at: str,
+    backend_attempt_claim_sha256: str | None,
+    terminal_transition_id: str | None,
+    terminal_outcome_sha256: str | None,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.containment.outcome.v1",
+        attempt_id=_tool_uuid(attempt_id, "attempt_id"),
+        request_id=_tool_uuid(request_id, "request_id"),
+        request_sha256=_tool_sha(request_sha256, "request_sha256"),
+        operation_id=_tool_uuid(operation_id, "operation_id"),
+        dispatch_claim_id=_tool_uuid(dispatch_claim_id, "dispatch_claim_id"),
+        dispatch_claim_sha256=_tool_sha(
+            dispatch_claim_sha256, "dispatch_claim_sha256"
+        ),
+        state=_tool_enum(state, ContainmentAttemptState, "state").value,
+        attempted_at=_tool_timestamp(attempted_at, "attempted_at"),
+        backend_attempt_claim_sha256=(
+            None
+            if backend_attempt_claim_sha256 is None
+            else _tool_sha(
+                backend_attempt_claim_sha256, "backend_attempt_claim_sha256"
+            )
+        ),
+        terminal_transition_id=(
+            None
+            if terminal_transition_id is None
+            else _tool_uuid(terminal_transition_id, "terminal_transition_id")
+        ),
+        terminal_outcome_sha256=(
+            None
+            if terminal_outcome_sha256 is None
+            else _tool_sha(terminal_outcome_sha256, "terminal_outcome_sha256")
+        ),
+    )
+
+
+def compute_containment_attempt_sha256(
+    *,
+    attempt_id: str,
+    request_id: str,
+    request_sha256: str,
+    operation_id: str,
+    dispatch_claim_id: str,
+    dispatch_claim_sha256: str,
+    attempt_ordinal: int,
+    backend_attempt_claim_sha256: str | None,
+    state: ContainmentAttemptState | str,
+    attempted_at: str,
+    terminal_transition_id: str | None,
+    terminal_outcome_sha256: str | None,
+    outcome_sha256: str,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.containment.attempt.v1",
+        attempt_id=_tool_uuid(attempt_id, "attempt_id"),
+        request_id=_tool_uuid(request_id, "request_id"),
+        request_sha256=_tool_sha(request_sha256, "request_sha256"),
+        operation_id=_tool_uuid(operation_id, "operation_id"),
+        dispatch_claim_id=_tool_uuid(dispatch_claim_id, "dispatch_claim_id"),
+        dispatch_claim_sha256=_tool_sha(
+            dispatch_claim_sha256, "dispatch_claim_sha256"
+        ),
+        attempt_ordinal=_tool_integer(attempt_ordinal, "attempt_ordinal", 0, 0),
+        backend_attempt_claim_sha256=(
+            None
+            if backend_attempt_claim_sha256 is None
+            else _tool_sha(
+                backend_attempt_claim_sha256, "backend_attempt_claim_sha256"
+            )
+        ),
+        state=_tool_enum(state, ContainmentAttemptState, "state").value,
+        attempted_at=_tool_timestamp(attempted_at, "attempted_at"),
+        terminal_transition_id=(
+            None
+            if terminal_transition_id is None
+            else _tool_uuid(terminal_transition_id, "terminal_transition_id")
+        ),
+        terminal_outcome_sha256=(
+            None
+            if terminal_outcome_sha256 is None
+            else _tool_sha(terminal_outcome_sha256, "terminal_outcome_sha256")
+        ),
+        outcome_sha256=_tool_sha(outcome_sha256, "outcome_sha256"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ContainmentRequest:
+    request_id: str
+    request_sequence: int
+    operation_id: str
+    operation_state: ToolInvocationState
+    operation_state_version: int
+    operation_transition_id: str
+    operation_transition_sha256: str
+    project_id: str
+    operation_task_id: str
+    operation_task_version: int
+    stable_principal_binding_id: str
+    principal_binding_hmac_key_id: str
+    principal_binding_hmac_sha256: str
+    execution_target_id: str
+    workspace_root_sha256: str
+    dispatch_claim_id: str
+    dispatch_claim_sha256: str
+    dispatch_claim_expires_at: str
+    capability_lease_family_id: str
+    capability_lease_version_id: str
+    capability_lease_sha256: str
+    current_head_kind: AuthorityHeadKind
+    current_head_ordinal: int
+    current_head_transition_id: str
+    current_head_transition_sha256: str
+    required_grants: tuple[TaskCapabilityGrant, ...]
+    trigger_kind: ContainmentTriggerKind
+    source_fact_kind: ContainmentSourceFactKind
+    source_fact_id: str
+    source_fact_sha256: str
+    trigger_sha256: str
+    head_evidence_sha256: str
+    authority_time: AuthorityTime
+    requested_at: str
+    event_id: str
+    event_sequence: int
+    previous_request_sha256: str | None
+    request_sha256: str
+    request_schema_version: int = CONTAINMENT_REQUEST_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.request_schema_version != CONTAINMENT_REQUEST_SCHEMA_VERSION:
+            raise ValidationError("request_schema_version", "must equal 1")
+        state = _tool_enum(self.operation_state, ToolInvocationState, "operation_state")
+        head_kind = _tool_enum(
+            self.current_head_kind, AuthorityHeadKind, "current_head_kind"
+        )
+        trigger = _tool_enum(
+            self.trigger_kind, ContainmentTriggerKind, "trigger_kind"
+        )
+        source = _tool_enum(
+            self.source_fact_kind, ContainmentSourceFactKind, "source_fact_kind"
+        )
+        object.__setattr__(self, "operation_state", state)
+        object.__setattr__(self, "current_head_kind", head_kind)
+        object.__setattr__(self, "trigger_kind", trigger)
+        object.__setattr__(self, "source_fact_kind", source)
+        if trigger is ContainmentTriggerKind.KILL_SWITCH:
+            raise ValidationError("trigger_kind", "kill_switch has no E1 producer")
+        if source not in _CONTAINMENT_TRIGGER_SOURCES[trigger]:
+            raise ValidationError("source_fact_kind", "does not match trigger_kind")
+        if state in {
+            ToolInvocationState.PREPARED,
+            ToolInvocationState.REJECTED,
+            ToolInvocationState.CANCELLED,
+            ToolInvocationState.TIMED_OUT,
+        }:
+            raise ValidationError("operation_state", "has no dispatched execution")
+        if not isinstance(self.authority_time, AuthorityTime):
+            raise ValidationError("authority_time", "must be AuthorityTime")
+        if self.requested_at != self.authority_time.effective_authority_at:
+            raise ValidationError("requested_at", "must equal effective authority time")
+        _tool_integer(self.request_sequence, "request_sequence", 1)
+        _tool_integer(self.event_sequence, "event_sequence", 1)
+        _tool_uuid(self.event_id, "event_id")
+        if self.previous_request_sha256 is not None:
+            _tool_sha(self.previous_request_sha256, "previous_request_sha256")
+        grants = tuple(self.required_grants)
+        _, _, grants_sha, grants_count = task_capability_grant_facts(
+            grants, require_nonempty=True
+        )
+        object.__setattr__(self, "required_grants", grants)
+        expected_head = compute_containment_head_evidence_sha256(
+            current_head_kind=head_kind,
+            current_head_ordinal=self.current_head_ordinal,
+            current_head_transition_id=self.current_head_transition_id,
+            current_head_transition_sha256=self.current_head_transition_sha256,
+            capability_lease_family_id=self.capability_lease_family_id,
+            capability_lease_version_id=self.capability_lease_version_id,
+            capability_lease_sha256=self.capability_lease_sha256,
+            required_grants_sha256=grants_sha,
+            required_grants_count=grants_count,
+            source_fact_kind=source,
+            source_fact_id=self.source_fact_id,
+            source_fact_sha256=self.source_fact_sha256,
+            authority_time_version=self.authority_time.authority_time_version,
+        )
+        expected_trigger = compute_containment_trigger_sha256(
+            trigger_kind=trigger,
+            source_fact_kind=source,
+            source_fact_id=self.source_fact_id,
+            source_fact_sha256=self.source_fact_sha256,
+            operation_id=self.operation_id,
+            dispatch_claim_id=self.dispatch_claim_id,
+            dispatch_claim_sha256=self.dispatch_claim_sha256,
+            current_head_transition_id=self.current_head_transition_id,
+            current_head_transition_sha256=self.current_head_transition_sha256,
+            authority_time_version=self.authority_time.authority_time_version,
+        )
+        expected_request = compute_containment_request_sha256(
+            request_id=self.request_id,
+            operation_id=self.operation_id,
+            operation_state=state,
+            operation_state_version=self.operation_state_version,
+            operation_transition_id=self.operation_transition_id,
+            operation_transition_sha256=self.operation_transition_sha256,
+            project_id=self.project_id,
+            operation_task_id=self.operation_task_id,
+            operation_task_version=self.operation_task_version,
+            stable_principal_binding_id=self.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.principal_binding_hmac_sha256,
+            execution_target_id=self.execution_target_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+            dispatch_claim_id=self.dispatch_claim_id,
+            dispatch_claim_sha256=self.dispatch_claim_sha256,
+            dispatch_claim_expires_at=self.dispatch_claim_expires_at,
+            capability_lease_family_id=self.capability_lease_family_id,
+            capability_lease_version_id=self.capability_lease_version_id,
+            capability_lease_sha256=self.capability_lease_sha256,
+            current_head_kind=head_kind,
+            current_head_ordinal=self.current_head_ordinal,
+            current_head_transition_id=self.current_head_transition_id,
+            current_head_transition_sha256=self.current_head_transition_sha256,
+            required_grants_sha256=grants_sha,
+            required_grants_count=grants_count,
+            trigger_kind=trigger,
+            source_fact_kind=source,
+            source_fact_id=self.source_fact_id,
+            source_fact_sha256=self.source_fact_sha256,
+            trigger_sha256=self.trigger_sha256,
+            head_evidence_sha256=self.head_evidence_sha256,
+            authority_time=self.authority_time,
+            requested_at=self.requested_at,
+        )
+        if expected_head != self.head_evidence_sha256:
+            raise ValidationError("head_evidence_sha256", "does not match request")
+        if expected_trigger != self.trigger_sha256:
+            raise ValidationError("trigger_sha256", "does not match request")
+        if expected_request != self.request_sha256:
+            raise ValidationError("request_sha256", "does not match request")
+
+    @property
+    def required_grants_json(self) -> str:
+        return task_capability_grant_facts(
+            self.required_grants, require_nonempty=True
+        )[1]
+
+    @property
+    def required_grants_sha256(self) -> str:
+        return task_capability_grant_facts(
+            self.required_grants, require_nonempty=True
+        )[2]
+
+    @property
+    def required_grants_count(self) -> int:
+        return len(self.required_grants)
+
+
+@dataclass(frozen=True, slots=True)
+class ContainmentAttempt:
+    attempt_id: str
+    request_id: str
+    request_sha256: str
+    operation_id: str
+    dispatch_claim_id: str
+    dispatch_claim_sha256: str
+    backend_attempt_claim_sha256: str | None
+    state: ContainmentAttemptState
+    attempted_at: str
+    terminal_transition_id: str | None
+    terminal_outcome_sha256: str | None
+    outcome_sha256: str
+    attempt_sha256: str
+    attempt_ordinal: int = 0
+    attempt_schema_version: int = CONTAINMENT_ATTEMPT_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.attempt_schema_version != CONTAINMENT_ATTEMPT_SCHEMA_VERSION:
+            raise ValidationError("attempt_schema_version", "must equal 1")
+        state = _tool_enum(self.state, ContainmentAttemptState, "state")
+        object.__setattr__(self, "state", state)
+        _tool_integer(self.attempt_ordinal, "attempt_ordinal", 0, 0)
+        already_terminal = state is ContainmentAttemptState.ALREADY_TERMINAL
+        if already_terminal != (self.backend_attempt_claim_sha256 is None):
+            raise ValidationError("backend_attempt_claim_sha256", "violates state")
+        if already_terminal != (
+            self.terminal_transition_id is not None
+            and self.terminal_outcome_sha256 is not None
+        ):
+            raise ValidationError("terminal_transition_id", "violates state")
+        expected_outcome = compute_containment_outcome_sha256(
+            attempt_id=self.attempt_id,
+            request_id=self.request_id,
+            request_sha256=self.request_sha256,
+            operation_id=self.operation_id,
+            dispatch_claim_id=self.dispatch_claim_id,
+            dispatch_claim_sha256=self.dispatch_claim_sha256,
+            state=state,
+            attempted_at=self.attempted_at,
+            backend_attempt_claim_sha256=self.backend_attempt_claim_sha256,
+            terminal_transition_id=self.terminal_transition_id,
+            terminal_outcome_sha256=self.terminal_outcome_sha256,
+        )
+        expected_attempt = compute_containment_attempt_sha256(
+            attempt_id=self.attempt_id,
+            request_id=self.request_id,
+            request_sha256=self.request_sha256,
+            operation_id=self.operation_id,
+            dispatch_claim_id=self.dispatch_claim_id,
+            dispatch_claim_sha256=self.dispatch_claim_sha256,
+            attempt_ordinal=self.attempt_ordinal,
+            backend_attempt_claim_sha256=self.backend_attempt_claim_sha256,
+            state=state,
+            attempted_at=self.attempted_at,
+            terminal_transition_id=self.terminal_transition_id,
+            terminal_outcome_sha256=self.terminal_outcome_sha256,
+            outcome_sha256=self.outcome_sha256,
+        )
+        if expected_outcome != self.outcome_sha256:
+            raise ValidationError("outcome_sha256", "does not match attempt")
+        if expected_attempt != self.attempt_sha256:
+            raise ValidationError("attempt_sha256", "does not match attempt")

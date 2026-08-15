@@ -3,20 +3,135 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import keyword
 import os
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
 from typing import Callable, Iterator
 from uuid import UUID, uuid4
 
 from harness_gateway.core.contracts import (
+    AuthorityTime,
+    AuthorityBinding,
+    AuthorityAction,
+    AuthorityBlockAudit,
+    AuthorityBlockRecordKind,
+    AuthorityBlockRecordShape,
+    ContainmentAttempt,
+    ContainmentAttemptState,
+    ContainmentRequest,
+    ContainmentSourceFactKind,
+    ContainmentTriggerKind,
+    AuthorityEvidence,
+    AuthorityEvidenceObservation,
+    AuthorityEvidenceObservationKind,
+    AuthorityEvidenceOriginalMatchDomain,
+    AuthorityEvidenceOriginalRecordKind,
+    AuthorityExpiryObservation,
+    AuthorityHeadResultIntent,
+    AuthorityHeadKind,
+    AuthorityHeadSnapshot,
+    AuthorityLifecycleBundle,
+    AuthorityReceipt,
+    PrincipalBindingObservation,
+    PrincipalBindingRotationEvidence,
+    AuthorityResourceKind,
+    AuthorityTransition,
+    AuthorityIdentifierKind,
+    TaskCapability,
+    TaskCapabilityGrant,
+    TaskCapabilityLease,
+    TaskAuthorizationDecision,
+    AdmissionDecisionCode,
+    AuthorizationPhase,
+    ToolAdmissionBlock,
+    ToolAdmissionDecision,
+    ToolAdmissionEvidence,
+    AdapterDispatchProof,
+    DispatchClaim,
+    DispatchClaimReleaseKind,
+    ToolAdapterId,
+    ToolDispatchResponse,
+    ToolEffect,
+    ToolFailureCode,
+    ToolBinding,
+    ToolBrokerError,
+    ToolInvocation,
+    ToolInvocationRequest,
+    ToolInvocationState,
+    ToolOutcome,
+    ToolOutcomeDigestKind,
+    ToolResult,
+    ToolTransition,
+    ToolTransitionReason,
+    ToolUnknownReason,
+    ToolAuthorizationBlock,
+    ToolAuthorizationInternalReason,
+    ToolAuthorizationPublicReason,
+    _authority_digest,
+    capture_authority_time,
+    classify_authority_change,
+    compute_authority_receipt_sha256,
+    compute_authority_expiry_observation_sha256,
+    compute_authority_evidence_observation_sha256,
+    compute_authority_transition_sha256,
+    compute_principal_binding_observation_sha256,
+    compute_trusted_principal_binding_equality_sha256,
+    compute_task_capability_lease_sha256,
+    task_capability_grant_facts,
+    task_capability_grants_cover,
+    authority_head_snapshot_facts,
+    authority_evidence_id_sha256,
+    authority_evidence_comparison_sha256,
+    authority_block_grants_sha256,
+    authority_block_window_start,
+    authority_identifier_sha256,
+    compute_authority_block_aggregation_key_sha256,
+    compute_authority_block_audit_sha256,
+    compute_authority_block_binding_sha256,
+    compute_containment_attempt_sha256,
+    compute_containment_head_evidence_sha256,
+    compute_containment_outcome_sha256,
+    compute_containment_request_sha256,
+    compute_containment_restart_scan_sha256,
+    compute_containment_selected_head_expiry_proof_sha256,
+    compute_containment_trigger_sha256,
+    execution_target_resource_sha256,
+    operation_task_resource_sha256,
+    workspace_root_resource_sha256,
+    EXPECTED_EMPTY_HEAD_SHA256,
+    TOOL_INVOCATION_SCHEMA_VERSION,
+    TOOL_OUTCOME_SCHEMA_VERSION,
+    TOOL_RESULT_SCHEMA_VERSION,
+    TOOL_TRANSITION_SCHEMA_VERSION,
+    PREPARED_TTL_SECONDS,
+    DISPATCH_CLAIM_SECONDS,
+    MAX_PREPARED_PER_TASK,
+    MAX_GLOBAL_ADAPTER_CALLS,
+    MAX_TASK_ADAPTER_CALLS,
+    MAX_TOOL_INVOCATIONS_PER_TASK,
+    MAX_AUTHORITY_BLOCK_DELTAS_PER_KEY_PER_WINDOW,
+    MAX_AUTHORITY_BLOCK_UNIQUE_KEYS_PER_PRINCIPAL_TASK_WINDOW,
+    MAX_TOOL_AUTHORIZATION_DENIALS_PER_PRINCIPAL_TASK_WINDOW,
+    MAX_AUTHORITY_CHANGE_DENIALS_PER_PRINCIPAL_TASK_WINDOW,
+    MAX_AUTHORITY_BLOCK_ROWS_PER_WINDOW,
+    MAX_AUTHORITY_BLOCK_ROWS_GLOBAL,
+    MAX_AUTHORITY_BLOCK_RETENTION_SECONDS,
+    MAX_TOOL_RESULT_BYTES,
+    MAX_TOOL_RESULT_ITEMS,
+    dispatch_claim_sha256,
+    tool_argument_facts,
+    tool_outcome_sha256,
+    tool_request_sha256,
+    tool_transition_sha256,
+    validate_tool_transition_outcome,
     CODE_GRAPH_SCHEMA_VERSION,
     CODE_PARSER_PROFILE_PYTHON_AST_3_11_15_CANONICAL_V1,
     CODE_PARSER_RUNTIME_ID_CPYTHON_3_11_15,
@@ -188,7 +303,11 @@ from harness_gateway.core.contracts import (
     validate_skill_root_id,
     validate_skill_sha256,
 )
-from harness_gateway.core.events import canonicalize_event_payload, utc_timestamp
+from harness_gateway.core.events import (
+    canonicalize_event_payload,
+    canonicalize_tool_transition_event_payload,
+    utc_timestamp,
+)
 from harness_gateway.core.code_graph import (
     PreparedCodeGraph,
     prepare_code_graph,
@@ -235,6 +354,8 @@ _CODE_MIGRATION_VERSION = 5
 _CODE_MIGRATION_NAME = "0005_code_snapshots.sql"
 _CODE_GRAPH_MIGRATION_VERSION = 6
 _CODE_GRAPH_MIGRATION_NAME = "0006_code_graph.sql"
+_SCHEMA7_MIGRATION_VERSION = 7
+_SCHEMA7_MIGRATION_NAME = "0007_tool_invocations.sql"
 _MEMORY_FTS_PROBE_TABLE = "memory_fts5_capability_probe"
 _MEMORY_CREATED_EVENT = "memory.created"
 _MEMORY_UPDATED_EVENT = "memory.updated"
@@ -242,6 +363,42 @@ _SKILL_REGISTRY_BUILT_EVENT = "skill.registry_built"
 _RECOVERY_MANIFEST_CREATED_EVENT = "recovery.manifest_created"
 _CODE_SNAPSHOT_BUILT_EVENT = "code.snapshot_built"
 _CODE_GRAPH_BUILT_EVENT = "code.graph_built"
+_SCHEMA7_RESERVED_EVENT_TYPES = frozenset(
+    {
+        "authority.lifecycle_transitioned",
+        "authority.principal_binding_observed",
+        "authority.evidence_observed",
+        "authority.block_recorded",
+        "authority.containment_requested",
+        "tool.invocation_transitioned",
+    }
+)
+_SCHEMA7_TOOL_TERMINAL_STATES = frozenset(
+    {
+        ToolInvocationState.REJECTED,
+        ToolInvocationState.CANCELLED,
+        ToolInvocationState.TIMED_OUT,
+        ToolInvocationState.SUCCEEDED,
+        ToolInvocationState.TOOL_ERROR,
+        ToolInvocationState.PROTOCOL_ERROR,
+        ToolInvocationState.OUTCOME_UNKNOWN,
+    }
+)
+_SCHEMA7_TOOL_UNKNOWN_FAILURES = {
+    ToolUnknownReason.CRASH_AFTER_DISPATCH: ToolFailureCode.INTERNAL_BOUNDED_ERROR,
+    ToolUnknownReason.CONNECTION_LOST_AFTER_DISPATCH: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.RESPONSE_TIMEOUT: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.CANCEL_UNCONFIRMED: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.RESPONSE_MALFORMED_AFTER_DISPATCH: ToolFailureCode.RESPONSE_MALFORMED,
+    ToolUnknownReason.RESPONSE_OVERSIZE_AFTER_DISPATCH: ToolFailureCode.RESULT_TOO_LARGE,
+    ToolUnknownReason.UPSTREAM_AMBIGUOUS_ERROR: ToolFailureCode.PROTOCOL_ERROR,
+    ToolUnknownReason.SESSION_LOST_AFTER_DISPATCH: ToolFailureCode.SESSION_INVALID,
+    ToolUnknownReason.CATALOG_DRIFT_AFTER_DISPATCH: ToolFailureCode.CATALOG_DRIFT,
+    ToolUnknownReason.TERMINAL_PERSISTENCE_FAILED: ToolFailureCode.STORAGE_UNAVAILABLE,
+    ToolUnknownReason.DISPATCH_CLAIM_EXPIRED: ToolFailureCode.INTERNAL_BOUNDED_ERROR,
+    ToolUnknownReason.INPUT_REQUIRED_UNSUPPORTED: ToolFailureCode.INPUT_REQUIRED_UNSUPPORTED,
+}
+_SCHEMA7_MAX_TOOL_AUDIT_PAYLOAD_BYTES = 16_384
 
 _RECOVERY_REQUIRED_TABLE_NAMES = frozenset(
     {
@@ -1160,6 +1317,149 @@ _CODE_GRAPH_REQUIRED_FOREIGN_KEYS = {
     ),
 }
 
+_SCHEMA7_REQUIRED_TABLE_NAMES = frozenset(
+    {
+        "task_capability_lease_versions",
+        "task_capability_lease_heads",
+        "task_capability_transitions",
+        "authority_receipts",
+        "authority_expiry_observations",
+        "authority_evidence_observations",
+        "principal_binding_observations",
+        "authority_time_high_water",
+        "task_authorization_decisions",
+        "tool_admission_decisions",
+        "authority_block_audits",
+        "containment_requests",
+        "containment_attempts",
+        "tool_invocations",
+        "tool_invocation_transitions",
+        "tool_invocation_outcomes",
+        "tool_dispatch_claims",
+    }
+)
+_SCHEMA7_REQUIRED_INDEX_NAMES = frozenset(
+    {
+        "ux_task_capability_lease_versions_family_version",
+        "ux_task_capability_lease_versions_digest",
+        "ux_task_capability_lease_heads_binding",
+        "ux_task_capability_transitions_family_ordinal",
+        "ux_task_capability_transitions_event",
+        "ux_authority_receipts_evidence_identity",
+        "ux_authority_receipts_provider_key_nonce",
+        "ux_authority_receipts_transition",
+        "ux_authority_receipts_event",
+        "ux_authority_expiry_observations_family_ordinal",
+        "ux_authority_expiry_observations_transition",
+        "ux_authority_expiry_observations_event",
+        "ux_authority_evidence_observations_evidence_ordinal",
+        "ux_authority_evidence_observations_original_identity",
+        "ux_authority_evidence_observations_original_provider_key_nonce",
+        "ux_authority_evidence_observations_event",
+        "ux_principal_binding_observations_family_ordinal",
+        "ux_principal_binding_observations_event",
+        "idx_authority_block_audits_window_kind_binding",
+        "ux_authority_block_audits_aggregation_ordinal",
+        "ux_authority_block_audits_event",
+        "idx_authority_block_audits_global_sequence",
+        "ux_task_authorization_decisions_invocation_phase",
+        "ux_task_authorization_decisions_transition",
+        "ux_tool_admission_decisions_invocation_phase",
+        "ux_tool_admission_decisions_transition",
+        "ux_containment_requests_operation_claim",
+        "ux_containment_requests_event",
+        "idx_containment_requests_sequence",
+        "ux_containment_attempts_request",
+        "ux_containment_attempts_operation_claim",
+        "idx_tool_invocations_task_state_order",
+        "idx_tool_invocations_state_order",
+        "idx_tool_invocations_retry",
+        "ux_tool_invocations_task_mutating_root_nonterminal",
+        "ux_tool_invocation_transitions_invocation_ordinal",
+        "ux_tool_invocation_transitions_event",
+        "idx_tool_invocation_transitions_task_sequence",
+        "ux_tool_invocation_outcomes_transition",
+        "ux_tool_dispatch_claims_invocation",
+        "idx_tool_dispatch_claims_expiry",
+    }
+)
+_SCHEMA7_REQUIRED_TRIGGER_NAMES = frozenset(
+    {
+        "trg_task_capability_lease_versions_insert_guard",
+        "trg_task_capability_lease_versions_no_update",
+        "trg_task_capability_lease_versions_no_delete",
+        "trg_task_capability_lease_heads_insert_guard",
+        "trg_task_capability_lease_heads_update_cas",
+        "trg_task_capability_lease_heads_no_delete",
+        "trg_task_capability_transitions_insert_guard",
+        "trg_task_capability_transitions_no_update",
+        "trg_task_capability_transitions_no_delete",
+        "trg_authority_receipts_insert_guard",
+        "trg_authority_receipts_no_update",
+        "trg_authority_receipts_no_delete",
+        "trg_authority_expiry_observations_insert_guard",
+        "trg_authority_expiry_observations_no_update",
+        "trg_authority_expiry_observations_no_delete",
+        "trg_authority_evidence_observations_insert_guard",
+        "trg_authority_evidence_observations_no_update",
+        "trg_authority_evidence_observations_no_delete",
+        "trg_principal_binding_observations_insert_guard",
+        "trg_principal_binding_observations_no_update",
+        "trg_principal_binding_observations_no_delete",
+        "trg_authority_time_high_water_insert_guard",
+        "trg_authority_time_high_water_update_cas",
+        "trg_authority_time_high_water_no_delete",
+        "trg_task_authorization_decisions_insert_guard",
+        "trg_task_authorization_decisions_no_update",
+        "trg_task_authorization_decisions_no_delete",
+        "trg_tool_admission_decisions_insert_guard",
+        "trg_tool_admission_decisions_no_update",
+        "trg_tool_admission_decisions_no_delete",
+        "trg_authority_block_audits_insert_guard",
+        "trg_authority_block_audits_no_update",
+        "trg_authority_block_audits_no_delete",
+        "trg_containment_requests_insert_guard",
+        "trg_containment_requests_no_update",
+        "trg_containment_requests_no_delete",
+        "trg_containment_attempts_insert_guard",
+        "trg_containment_attempts_no_update",
+        "trg_containment_attempts_no_delete",
+        "trg_tool_invocations_insert_guard",
+        "trg_tool_invocations_update_cas",
+        "trg_tool_invocations_no_delete",
+        "trg_tool_invocation_transitions_insert_guard",
+        "trg_tool_invocation_transitions_no_update",
+        "trg_tool_invocation_transitions_no_delete",
+        "trg_tool_invocation_outcomes_insert_guard",
+        "trg_tool_invocation_outcomes_no_update",
+        "trg_tool_invocation_outcomes_no_delete",
+        "trg_tool_dispatch_claims_insert_guard",
+        "trg_tool_dispatch_claims_release_cas",
+        "trg_tool_dispatch_claims_no_delete",
+        "trg_harness_events_schema7_reserved_insert_guard",
+        "trg_authority_receipts_evidence_conflict",
+        "trg_authority_evidence_observations_evidence_conflict",
+        "trg_authority_receipts_nonce_conflict",
+        "trg_authority_evidence_observations_nonce_conflict",
+        "trg_authority_receipts_transition_event_parity",
+        "trg_authority_expiry_observations_transition_event_parity",
+        "trg_authority_evidence_observations_pair_parity",
+        "trg_principal_binding_observations_head_event_parity",
+        "trg_authority_block_audits_record_kind_matrix",
+        "trg_task_authorization_decisions_phase_parity",
+        "trg_tool_admission_decisions_phase_parity",
+        "trg_containment_requests_parent_parity",
+        "trg_containment_attempts_request_parity",
+        "trg_tool_invocation_transitions_parent_parity",
+        "trg_task_capability_transitions_receipt_expiry_after_insert",
+        "trg_tool_invocation_outcomes_parent_parity",
+        "trg_tool_dispatch_claims_release_parity",
+        "trg_tool_invocations_authorization_after_insert",
+        "trg_authority_block_audits_evidence_after_insert",
+    }
+)
+
+
 _SCHEMA_MIGRATIONS_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY CHECK (version > 0),
@@ -1189,12 +1489,41 @@ class _StoredSkillObservation:
     descriptor: SkillDescriptor
 
 
+class _AuthorityChangeRejected(Exception):
+    """Internal marker for one authenticated, auditable lifecycle rejection."""
+
+    def __init__(self, reason: ToolAuthorizationInternalReason) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+
+
 def _utc_timestamp() -> str:
     return (
         datetime.now(timezone.utc)
         .isoformat(timespec="microseconds")
         .replace("+00:00", "Z")
     )
+
+
+def _harness_add_seconds(value: object, seconds: object) -> str | None:
+    """Add integral seconds to one canonical fixed-microsecond UTC value."""
+
+    if type(value) is not str or type(seconds) is not int:
+        return None
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(
+            tzinfo=timezone.utc
+        )
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if parsed.strftime("%Y-%m-%dT%H:%M:%S.%fZ") != value:
+        return None
+    try:
+        return (parsed + timedelta(seconds=seconds)).strftime(
+            "%Y-%m-%dT%H:%M:%S.%fZ"
+        )
+    except (OverflowError, ValueError):
+        return None
 
 
 def _harness_sha256_utf8(value: object) -> str | None:
@@ -1233,6 +1562,15 @@ def _canonical_schema_sql(value: str) -> str:
     if canonical.endswith(";"):
         canonical = canonical[:-1].rstrip()
     return canonical
+
+
+def _schema_create_statement(value: str) -> str:
+    """Remove leading line comments before canonical CREATE inspection."""
+
+    lines = value.splitlines()
+    while lines and (not lines[0].strip() or lines[0].lstrip().startswith("--")):
+        lines.pop(0)
+    return _canonical_schema_sql("\n".join(lines))
 
 
 def _sql_statements(script: str) -> tuple[str, ...]:
@@ -1368,6 +1706,35 @@ def _code_graph_schema_definitions(script: str) -> dict[str, str]:
     return definitions
 
 
+def _schema7_schema_definitions(script: str) -> dict[str, str]:
+    """Extract the frozen 17/41/71 schema-7 CREATE inventory."""
+
+    required_names = (
+        _SCHEMA7_REQUIRED_TABLE_NAMES
+        | _SCHEMA7_REQUIRED_INDEX_NAMES
+        | _SCHEMA7_REQUIRED_TRIGGER_NAMES
+    )
+    definitions: dict[str, str] = {}
+    for statement in _sql_statements(script):
+        canonical = _schema_create_statement(statement)
+        if not canonical.upper().startswith("CREATE "):
+            raise MigrationError("schema-7 migration contains a non-CREATE statement")
+        match = _CODE_CREATE_SCHEMA_OBJECT_PATTERN.match(canonical)
+        if match is None:
+            raise MigrationError("schema-7 migration contains an unsupported CREATE statement")
+        name = match.group("name").lower()
+        if name not in required_names:
+            raise MigrationError(
+                f"schema-7 migration defines unexpected schema object: {name}"
+            )
+        if name in definitions:
+            raise MigrationError(f"schema-7 migration defines {name} more than once")
+        definitions[name] = canonical
+    if frozenset(definitions) != required_names:
+        raise MigrationError("schema-7 migration does not define the exact schema objects")
+    return definitions
+
+
 def _canonical_skill_json(value: object) -> str:
     return json.dumps(
         value,
@@ -1488,6 +1855,8 @@ class SQLiteStorage:
         self._skill_repository_ready = False
         self._code_snapshot_ready = False
         self._code_graph_ready = False
+        self._schema7_repository_ready = False
+        self._schema7_event_write_gate_active = False
         self._memory_failure_injector: Callable[[str], None] | None = None
         self._skill_failure_injector: Callable[[str], None] | None = None
 
@@ -1505,6 +1874,7 @@ class SQLiteStorage:
             self._skill_repository_ready = False
             self._code_snapshot_ready = False
             self._code_graph_ready = False
+            self._schema7_repository_ready = False
             if self._connection is None:
                 self._database_path.parent.mkdir(parents=True, exist_ok=True)
                 connection = sqlite3.connect(
@@ -1587,6 +1957,20 @@ class SQLiteStorage:
                 if code_graph_migration is not None
                 else None
             )
+            schema7_migration = next(
+                (
+                    migration
+                    for migration in migrations
+                    if migration.version == _SCHEMA7_MIGRATION_VERSION
+                    and migration.name == _SCHEMA7_MIGRATION_NAME
+                ),
+                None,
+            )
+            schema7_schema_definitions = (
+                _schema7_schema_definitions(schema7_migration.sql)
+                if schema7_migration is not None
+                else None
+            )
             code_graph_upgrade_data_version: int | None = None
             if (
                 code_schema_definitions is not None
@@ -1631,7 +2015,7 @@ class SQLiteStorage:
                         code_graph_upgrade_data_version = data_version_row[0]
             if memory_migration is not None:
                 self._probe_memory_fts5()
-            memory_migration_applied, skill_migration_applied, code_migration_applied, code_graph_migration_applied = (
+            memory_migration_applied, skill_migration_applied, code_migration_applied, code_graph_migration_applied, schema7_migration_applied = (
                 self._verify_and_apply_migrations(
                     migrations,
                     memory_schema_definitions,
@@ -1640,6 +2024,7 @@ class SQLiteStorage:
                     code_schema_definitions,
                     code_graph_schema_definitions,
                     code_graph_upgrade_data_version,
+                    schema7_schema_definitions,
                 )
             )
             if memory_schema_definitions is not None:
@@ -1675,6 +2060,14 @@ class SQLiteStorage:
                 self._code_snapshot_ready = True
             if code_graph_schema_definitions is not None:
                 self._code_graph_ready = True
+            if schema7_schema_definitions is not None:
+                if not schema7_migration_applied:
+                    with self._read_transaction() as transaction:
+                        self._verify_schema7_readiness(
+                            transaction,
+                            schema7_schema_definitions,
+                        )
+                self._schema7_repository_ready = True
         except (MigrationError, MemoryServiceError, StorageError, ValidationError):
             self.close()
             raise
@@ -1692,6 +2085,8 @@ class SQLiteStorage:
         self._skill_repository_ready = False
         self._code_snapshot_ready = False
         self._code_graph_ready = False
+        self._schema7_repository_ready = False
+        self._schema7_event_write_gate_active = False
         if connection is not None:
             connection.close()
 
@@ -1733,6 +2128,7771 @@ class SQLiteStorage:
             database_reachable=reachable,
             journal_mode=self.journal_mode(),
         )
+
+    def read_authority_time_high_water(self) -> tuple[str | None, int]:
+        """Return the exact persisted monotonic authority-time cursor."""
+
+        connection = self._require_schema7_ready()
+        try:
+            row = connection.execute(
+                """
+                SELECT high_water_at, version
+                FROM authority_time_high_water
+                WHERE singleton = 1
+                """
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise StorageError("authority high-water read failed") from exc
+        if row is None:
+            return None, 0
+        high_water = row["high_water_at"]
+        version = row["version"]
+        if type(high_water) is not str or type(version) is not int or version < 1:
+            raise StorageError("persisted authority high-water row is invalid")
+        if _harness_add_seconds(high_water, 0) != high_water:
+            raise StorageError("persisted authority high-water timestamp is invalid")
+        return high_water, version
+
+    @staticmethod
+    def _schema7_capture_authority_time(
+        connection: sqlite3.Connection,
+        source_now: str,
+    ) -> AuthorityTime:
+        row = connection.execute(
+            """
+            SELECT high_water_at, version
+            FROM authority_time_high_water
+            WHERE singleton = 1
+            """
+        ).fetchone()
+        if row is None:
+            return capture_authority_time(
+                source_now, high_water_before=None, previous_version=0
+            )
+        if type(row["high_water_at"]) is not str or type(row["version"]) is not int:
+            raise StorageError("authority high-water row is invalid")
+        return capture_authority_time(
+            source_now,
+            high_water_before=row["high_water_at"],
+            previous_version=row["version"],
+        )
+
+    @staticmethod
+    def _schema7_read_trusted_clock(
+        *,
+        trusted_clock: Callable[[], str] | None,
+        source_now: str | None,
+    ) -> str:
+        """Read an injected clock exactly once while the write lock is held."""
+
+        if trusted_clock is not None and source_now is not None:
+            raise ValidationError(
+                "trusted_clock", "cannot be combined with a source_now fixture"
+            )
+        if trusted_clock is None:
+            if source_now is None:
+                raise ValidationError(
+                    "trusted_clock", "requires a trusted clock callable"
+                )
+            return source_now
+        if not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+        try:
+            value = trusted_clock()
+        except Exception as exc:
+            raise StorageError("trusted authority clock is unavailable") from exc
+        if type(value) is not str:
+            raise ValidationError(
+                "trusted_clock", "must return one canonical timestamp"
+            )
+        return value
+
+    @staticmethod
+    def _schema7_require_authority_time(
+        connection: sqlite3.Connection,
+        authority_time: AuthorityTime,
+    ) -> None:
+        """Prove that one pre-captured trusted time owns the current write CAS.
+
+        The repository never calls a clock.  Its caller captures exactly one
+        source value, while this write transaction reconstructs the expected
+        clamp from the locked singleton row.  A concurrent authority commit
+        therefore turns the supplied time into an ordinary optimistic conflict
+        instead of allowing a stale positive decision to advance the mark.
+        """
+
+        if not isinstance(authority_time, AuthorityTime):
+            raise ValidationError("authority_time", "must be an AuthorityTime")
+        expected = SQLiteStorage._schema7_capture_authority_time(
+            connection, authority_time.source_now
+        )
+        if authority_time != expected:
+            raise StorageError(
+                "authority time no longer owns the current high-water version"
+            )
+
+    @staticmethod
+    def _schema7_advance_authority_time(
+        connection: sqlite3.Connection,
+        authority_time: AuthorityTime,
+        *,
+        last_fact_kind: str,
+        last_fact_id: str,
+        last_fact_sha256: str,
+    ) -> None:
+        """Advance the singleton mark after its deterministic primary fact."""
+
+        closed_kinds = {
+            "receipt",
+            "expiry_observation",
+            "authorization_decision",
+            "evidence_observation",
+            "principal_binding_observation",
+            "authority_block_audit",
+            "containment_request",
+            "tool_transition",
+        }
+        if last_fact_kind not in closed_kinds:
+            raise ValidationError("last_fact_kind", "must use a closed fact kind")
+        try:
+            canonical_id = str(UUID(last_fact_id))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValidationError("last_fact_id", "must be a canonical UUID") from exc
+        if canonical_id != last_fact_id:
+            raise ValidationError("last_fact_id", "must be a canonical UUID")
+        if not re.fullmatch(r"[0-9a-f]{64}", last_fact_sha256):
+            raise ValidationError("last_fact_sha256", "must be lowercase SHA-256")
+
+        if authority_time.authority_time_version == 1:
+            cursor = connection.execute(
+                """
+                INSERT INTO authority_time_high_water (
+                    singleton, high_water_schema_version, high_water_at,
+                    last_fact_kind, last_fact_id, last_fact_sha256, version
+                ) VALUES (1, 1, ?, ?, ?, ?, 1)
+                """,
+                (
+                    authority_time.authority_time_high_water_after,
+                    last_fact_kind,
+                    last_fact_id,
+                    last_fact_sha256,
+                ),
+            )
+        else:
+            cursor = connection.execute(
+                """
+                UPDATE authority_time_high_water
+                SET high_water_at = ?, last_fact_kind = ?, last_fact_id = ?,
+                    last_fact_sha256 = ?, version = ?
+                WHERE singleton = 1
+                  AND version = ?
+                  AND high_water_at = ?
+                """,
+                (
+                    authority_time.authority_time_high_water_after,
+                    last_fact_kind,
+                    last_fact_id,
+                    last_fact_sha256,
+                    authority_time.authority_time_version,
+                    authority_time.authority_time_version - 1,
+                    authority_time.authority_time_high_water_before,
+                ),
+            )
+        if cursor.rowcount != 1:
+            raise StorageError("authority high-water CAS lost")
+
+    @staticmethod
+    def _insert_task_authorization_decision(
+        connection: sqlite3.Connection,
+        decision: TaskAuthorizationDecision,
+    ) -> None:
+        """Insert a precomputed allow decision inside its Tool transaction."""
+
+        if not isinstance(decision, TaskAuthorizationDecision):
+            raise ValidationError("decision", "must be TaskAuthorizationDecision")
+        required, required_json, required_sha, required_count = (
+            task_capability_grant_facts(decision.required_grants, require_nonempty=True)
+        )
+        effective, effective_json, effective_sha, effective_count = (
+            task_capability_grant_facts(decision.effective_grants, require_nonempty=True)
+        )
+        del required, effective
+        connection.execute(
+            """
+            INSERT INTO task_authorization_decisions (
+                authorization_id, authorization_domain,
+                authorization_schema_version, authorization_phase,
+                invocation_id, request_sha256, operation_task_id,
+                operation_task_version, invocation_expected_state,
+                invocation_expected_version, invocation_authorized_state,
+                invocation_authorized_version, invocation_transition_id,
+                authorized_transition_intent_sha256,
+                stable_principal_binding_id, principal_binding_hmac_key_id,
+                principal_binding_hmac_sha256, execution_target_id,
+                workspace_root_sha256, capability_lease_family_id,
+                capability_lease_version_id, capability_lease_version,
+                capability_lease_sha256, current_head_ordinal,
+                current_head_transition_id, current_head_transition_sha256,
+                tool_binding_sha256, required_grants_json,
+                required_grants_sha256, required_grants_count,
+                effective_grants_json, effective_grants_sha256,
+                effective_grants_count, source_now,
+                authority_time_high_water_before, effective_authority_at,
+                authority_time_high_water_after, authority_time_version,
+                decision, authorization_sha256
+            ) VALUES (
+                ?, 'harness.gateway.authority.authorization.v1', 1, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'allow', ?
+            )
+            """,
+            (
+                decision.authorization_id,
+                decision.authorization_phase.value,
+                decision.invocation_id,
+                decision.request_sha256,
+                decision.operation_task_id,
+                decision.operation_task_version,
+                decision.invocation_expected_state,
+                decision.invocation_expected_version,
+                decision.invocation_authorized_state,
+                decision.invocation_authorized_version,
+                decision.invocation_transition_id,
+                decision.authorized_transition_intent_sha256,
+                decision.binding.stable_principal_binding_id,
+                decision.binding.principal_binding_hmac_key_id,
+                decision.binding.principal_binding_hmac_sha256,
+                decision.binding.execution_target_id,
+                decision.binding.workspace_root_sha256,
+                decision.lease.lease_family_id,
+                decision.lease.lease_version_id,
+                decision.lease.lease_version,
+                decision.lease.lease_sha256,
+                decision.head.head_ordinal,
+                decision.head.head_transition_id,
+                decision.head.head_transition_sha256,
+                decision.tool_binding_sha256,
+                required_json,
+                required_sha,
+                required_count,
+                effective_json,
+                effective_sha,
+                effective_count,
+                decision.authority_time.source_now,
+                decision.authority_time.authority_time_high_water_before,
+                decision.authority_time.effective_authority_at,
+                decision.authority_time.authority_time_high_water_after,
+                decision.authority_time.authority_time_version,
+                decision.authorization_sha256,
+            ),
+        )
+
+    @staticmethod
+    def _insert_tool_admission_decision(
+        connection: sqlite3.Connection,
+        admission: ToolAdmissionDecision,
+    ) -> None:
+        """Insert the separate admission decision in the same Tool transaction."""
+
+        if not isinstance(admission, ToolAdmissionDecision):
+            raise ValidationError("admission", "must be ToolAdmissionDecision")
+        evidence_value = admission.evidence.canonical_value
+        evidence_json = json.dumps(
+            evidence_value,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        evidence_sha256 = _authority_digest(
+            "harness.gateway.tool.admission-evidence.v1",
+            phase=admission.phase.value,
+            evidence_json=evidence_value,
+            evidence_count=8,
+        )
+        connection.execute(
+            """
+            INSERT INTO tool_admission_decisions (
+                admission_id, admission_schema_version, invocation_id, phase,
+                request_sha256, operation_task_id, operation_task_version,
+                invocation_expected_state, invocation_expected_version,
+                invocation_authorized_state, invocation_authorized_version,
+                invocation_transition_id, transition_intent_sha256,
+                evaluated_at, authority_time_version, decision_code,
+                evidence_json, evidence_sha256, evidence_count,
+                admission_sha256
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                admission.admission_id,
+                1,
+                admission.invocation_id,
+                admission.phase.value,
+                admission.request_sha256,
+                admission.operation_task_id,
+                admission.operation_task_version,
+                admission.invocation_expected_state,
+                admission.invocation_expected_version,
+                admission.invocation_authorized_state,
+                admission.invocation_authorized_version,
+                admission.invocation_transition_id,
+                admission.transition_intent_sha256,
+                admission.evaluated_at,
+                admission.authority_time_version,
+                admission.decision_code.value,
+                evidence_json,
+                evidence_sha256,
+                8,
+                admission.admission_sha256,
+            ),
+        )
+
+    def _insert_authorization_bundle(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        decision: TaskAuthorizationDecision,
+        admission: ToolAdmissionDecision,
+    ) -> None:
+        """Insert the paired allow/admission facts for a Tool write transaction.
+
+        This helper deliberately accepts the already owning SQLite transaction;
+        it cannot commit a free-standing allow row.  Slice C's prepare/dispatch
+        repository paths must insert the event, these two deferred-FK rows, the
+        invocation/transition (and claim for dispatch), then advance high water
+        before the outer transaction commits.
+        """
+
+        if not isinstance(decision, TaskAuthorizationDecision):
+            raise ValidationError("decision", "must be TaskAuthorizationDecision")
+        if not isinstance(admission, ToolAdmissionDecision):
+            raise ValidationError("admission", "must be ToolAdmissionDecision")
+        if not admission.allowed:
+            raise ValidationError("admission", "must be an allow decision")
+        if (
+            admission.invocation_id != decision.invocation_id
+            or admission.phase.value != decision.authorization_phase.value
+            or admission.request_sha256 != decision.request_sha256
+            or admission.operation_task_id != decision.operation_task_id
+            or admission.operation_task_version != decision.operation_task_version
+            or admission.invocation_expected_state
+            != decision.invocation_expected_state
+            or admission.invocation_expected_version
+            != decision.invocation_expected_version
+            or admission.invocation_authorized_state
+            != decision.invocation_authorized_state
+            or admission.invocation_authorized_version
+            != decision.invocation_authorized_version
+            or admission.invocation_transition_id
+            != decision.invocation_transition_id
+            or admission.transition_intent_sha256
+            != decision.authorized_transition_intent_sha256
+            or admission.evaluated_at
+            != decision.authority_time.effective_authority_at
+            or admission.authority_time_version
+            != decision.authority_time.authority_time_version
+        ):
+            raise ValidationError(
+                "authorization_bundle", "authorization and admission facts drift"
+            )
+        self._schema7_require_authority_time(connection, decision.authority_time)
+        self._insert_task_authorization_decision(connection, decision)
+        self._insert_tool_admission_decision(connection, admission)
+
+    @staticmethod
+    def _insert_authority_receipt(
+        connection: sqlite3.Connection,
+        receipt: AuthorityReceipt,
+        *,
+        event_sequence: int,
+    ) -> None:
+        """Persist one already validated successful lifecycle receipt."""
+
+        if not isinstance(receipt, AuthorityReceipt):
+            raise ValidationError("receipt", "must be AuthorityReceipt")
+        projections: list[object] = []
+        for grants in (
+            receipt.prior_selected_grants,
+            receipt.prior_effective_grants,
+            receipt.result_selected_grants,
+            receipt.result_effective_grants,
+            receipt.proposed_grants,
+        ):
+            _, canonical, digest, count = task_capability_grant_facts(grants)
+            projections.extend((canonical, digest, count))
+        connection.execute(
+            """
+            INSERT INTO authority_receipts (
+                receipt_id, receipt_schema_version, provider_id,
+                provider_key_id, action, lease_family_id,
+                expected_head_transition_sha256, project_id,
+                operation_task_id, stable_principal_binding_id,
+                principal_binding_hmac_key_id,
+                principal_binding_hmac_sha256, execution_target_id,
+                workspace_root_sha256,
+                prior_selected_grants_json, prior_selected_grants_sha256,
+                prior_selected_grants_count, prior_effective_grants_json,
+                prior_effective_grants_sha256, prior_effective_grants_count,
+                result_selected_grants_json, result_selected_grants_sha256,
+                result_selected_grants_count, result_effective_grants_json,
+                result_effective_grants_sha256, result_effective_grants_count,
+                proposed_grants_json, proposed_grants_sha256,
+                proposed_grants_count, old_lease_sha256, new_lease_sha256,
+                result_selected_lease_sha256, source_now,
+                authority_time_high_water_before, effective_authority_at,
+                authority_time_high_water_after, authority_time_version,
+                evidence_issued_at, evidence_expires_at, evidence_id_sha256,
+                nonce_sha256, presented_bytes_sha256,
+                evidence_comparison_sha256, consumption_outcome,
+                authority_transition_id, authority_audit_event_id,
+                authority_audit_event_sequence, external_reference,
+                receipt_sha256
+            ) VALUES (
+                ?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+            )
+            """,
+            (
+                receipt.receipt_id,
+                receipt.provider_id,
+                receipt.provider_key_id,
+                receipt.action.value,
+                receipt.lease_family_id,
+                receipt.expected_head_transition_sha256,
+                receipt.binding.project_id,
+                receipt.binding.operation_task_id,
+                receipt.binding.stable_principal_binding_id,
+                receipt.binding.principal_binding_hmac_key_id,
+                receipt.binding.principal_binding_hmac_sha256,
+                receipt.binding.execution_target_id,
+                receipt.binding.workspace_root_sha256,
+                *projections,
+                receipt.old_lease_sha256,
+                receipt.new_lease_sha256,
+                receipt.result_selected_lease_sha256,
+                receipt.authority_time.source_now,
+                receipt.authority_time.authority_time_high_water_before,
+                receipt.authority_time.effective_authority_at,
+                receipt.authority_time.authority_time_high_water_after,
+                receipt.authority_time.authority_time_version,
+                receipt.evidence_issued_at,
+                receipt.evidence_expires_at,
+                receipt.evidence_id_sha256,
+                receipt.nonce_sha256,
+                receipt.presented_bytes_sha256,
+                receipt.evidence_comparison_sha256,
+                receipt.consumption_outcome,
+                receipt.authority_transition_id,
+                receipt.authority_audit_event_id,
+                event_sequence,
+                receipt.external_reference,
+                receipt.receipt_sha256,
+            ),
+        )
+
+    @staticmethod
+    def _insert_task_capability_lease(
+        connection: sqlite3.Connection,
+        lease: TaskCapabilityLease,
+    ) -> None:
+        if not isinstance(lease, TaskCapabilityLease):
+            raise ValidationError("lease", "must be TaskCapabilityLease")
+        _, grants_json, grants_sha, grants_count = task_capability_grant_facts(
+            lease.grants, require_nonempty=True
+        )
+        connection.execute(
+            """
+            INSERT INTO task_capability_lease_versions (
+                lease_version_id, lease_schema_version, lease_family_id,
+                lease_version, project_id, operation_task_id,
+                stable_principal_binding_id, principal_binding_hmac_key_id,
+                principal_binding_hmac_sha256, execution_target_id,
+                workspace_root_sha256, grants_json, grants_sha256,
+                grants_count, issued_at, not_before, expires_at, receipt_id,
+                previous_lease_sha256, lease_sha256
+            ) VALUES (?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                lease.lease_version_id,
+                lease.lease_family_id,
+                lease.lease_version,
+                lease.binding.project_id,
+                lease.binding.operation_task_id,
+                lease.binding.stable_principal_binding_id,
+                lease.binding.principal_binding_hmac_key_id,
+                lease.binding.principal_binding_hmac_sha256,
+                lease.binding.execution_target_id,
+                lease.binding.workspace_root_sha256,
+                grants_json,
+                grants_sha,
+                grants_count,
+                lease.issued_at,
+                lease.not_before,
+                lease.expires_at,
+                lease.receipt_id,
+                lease.previous_lease_sha256,
+                lease.lease_sha256,
+            ),
+        )
+
+    @staticmethod
+    def _insert_authority_transition(
+        connection: sqlite3.Connection,
+        transition: AuthorityTransition,
+        *,
+        event_sequence: int,
+    ) -> None:
+        if not isinstance(transition, AuthorityTransition):
+            raise ValidationError("transition", "must be AuthorityTransition")
+        sequence_row = connection.execute(
+            "SELECT COALESCE(MAX(sequence), 0) + 1 AS value FROM task_capability_transitions"
+        ).fetchone()
+        if sequence_row is None or type(sequence_row["value"]) is not int:
+            raise StorageError("authority transition sequence allocation failed")
+        expected_json, expected_sha = authority_head_snapshot_facts(
+            transition.expected_head
+        )
+        connection.execute(
+            """
+            INSERT INTO task_capability_transitions (
+                transition_id, transition_schema_version, sequence,
+                lease_family_id, operation_task_id, head_ordinal,
+                from_head_kind, to_head_kind, action, expected_head_json,
+                expected_head_sha256, result_head_json, result_head_sha256,
+                selected_lease_version_id, selected_lease_sha256, receipt_id,
+                expiry_observation_id, source_now,
+                authority_time_high_water_before, effective_authority_at,
+                authority_time_high_water_after, authority_time_version,
+                actor, trace_id, event_id, event_sequence, previous_sha256,
+                transition_sha256
+            ) VALUES (?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                transition.transition_id,
+                sequence_row["value"],
+                transition.lease_family_id,
+                transition.operation_task_id,
+                transition.head_ordinal,
+                None
+                if transition.from_head_kind is None
+                else transition.from_head_kind.value,
+                transition.to_head_kind.value,
+                transition.action.value,
+                expected_json,
+                expected_sha,
+                transition.result_head.canonical_json,
+                transition.result_head.result_head_sha256,
+                transition.selected_lease_version_id,
+                transition.selected_lease_sha256,
+                transition.receipt_id,
+                transition.expiry_observation_id,
+                transition.authority_time.source_now,
+                transition.authority_time.authority_time_high_water_before,
+                transition.authority_time.effective_authority_at,
+                transition.authority_time.authority_time_high_water_after,
+                transition.authority_time.authority_time_version,
+                transition.actor,
+                transition.trace_id,
+                transition.event_id,
+                event_sequence,
+                transition.previous_sha256,
+                transition.transition_sha256,
+            ),
+        )
+
+    @staticmethod
+    def _cas_task_capability_head(
+        connection: sqlite3.Connection,
+        *,
+        binding: AuthorityBinding,
+        transition: AuthorityTransition,
+    ) -> None:
+        result = transition.result_head
+        if transition.expected_head is None:
+            cursor = connection.execute(
+                """
+                INSERT INTO task_capability_lease_heads (
+                    lease_family_id, head_schema_version, project_id,
+                    operation_task_id, stable_principal_binding_id,
+                    execution_target_id, workspace_root_sha256,
+                    selected_lease_version_id, selected_lease_sha256,
+                    selected_lease_version, head_kind, head_ordinal,
+                    head_transition_id, head_transition_sha256, updated_at
+                ) VALUES (?,1,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    transition.lease_family_id,
+                    binding.project_id,
+                    binding.operation_task_id,
+                    binding.stable_principal_binding_id,
+                    binding.execution_target_id,
+                    binding.workspace_root_sha256,
+                    result.selected_lease_version_id,
+                    result.selected_lease_sha256,
+                    result.selected_lease_version,
+                    result.head_kind.value,
+                    result.head_ordinal,
+                    result.head_transition_id,
+                    transition.transition_sha256,
+                    transition.authority_time.effective_authority_at,
+                ),
+            )
+        else:
+            expected = transition.expected_head
+            cursor = connection.execute(
+                """
+                UPDATE task_capability_lease_heads
+                SET selected_lease_version_id = ?, selected_lease_sha256 = ?,
+                    selected_lease_version = ?, head_kind = ?,
+                    head_ordinal = ?, head_transition_id = ?,
+                    head_transition_sha256 = ?, updated_at = ?
+                WHERE lease_family_id = ?
+                  AND project_id = ? AND operation_task_id = ?
+                  AND stable_principal_binding_id = ?
+                  AND execution_target_id = ? AND workspace_root_sha256 = ?
+                  AND selected_lease_version_id = ?
+                  AND selected_lease_sha256 = ?
+                  AND selected_lease_version = ? AND head_kind = ?
+                  AND head_ordinal = ? AND head_transition_id = ?
+                  AND head_transition_sha256 = ?
+                """,
+                (
+                    result.selected_lease_version_id,
+                    result.selected_lease_sha256,
+                    result.selected_lease_version,
+                    result.head_kind.value,
+                    result.head_ordinal,
+                    result.head_transition_id,
+                    transition.transition_sha256,
+                    transition.authority_time.effective_authority_at,
+                    transition.lease_family_id,
+                    binding.project_id,
+                    binding.operation_task_id,
+                    binding.stable_principal_binding_id,
+                    binding.execution_target_id,
+                    binding.workspace_root_sha256,
+                    expected.selected_lease_version_id,
+                    expected.selected_lease_sha256,
+                    expected.selected_lease_version,
+                    expected.head_kind.value,
+                    expected.head_ordinal,
+                    expected.head_transition_id,
+                    expected.head_transition_sha256,
+                ),
+            )
+        if cursor.rowcount != 1:
+            expected_ordinal = (
+                -1
+                if transition.expected_head is None
+                else transition.expected_head.head_ordinal
+            )
+            actual_row = connection.execute(
+                "SELECT head_ordinal FROM task_capability_lease_heads WHERE lease_family_id=?",
+                (transition.lease_family_id,),
+            ).fetchone()
+            actual_ordinal = -1 if actual_row is None else int(actual_row["head_ordinal"])
+            raise OptimisticConflictError(
+                binding.operation_task_id, expected_ordinal, actual_ordinal
+            )
+
+    def _write_authority_lifecycle_rows(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        receipt: AuthorityReceipt,
+        lease: TaskCapabilityLease | None,
+        transition: AuthorityTransition,
+    ) -> None:
+        """Write a validated lifecycle bundle inside its owning transaction."""
+
+        payload_json = canonicalize_event_payload(
+            {
+                "payload_schema_version": 1,
+                "event_type": "authority.lifecycle_transitioned",
+                "source_kind": "task_capability_transition",
+                "transition_id": transition.transition_id,
+                "transition_sha256": transition.transition_sha256,
+                "lease_family_id": transition.lease_family_id,
+                "head_ordinal": transition.head_ordinal,
+                "action": transition.action.value,
+                "receipt_id": transition.receipt_id,
+                "receipt_sha256": transition.receipt_sha256,
+                "expiry_observation_id": None,
+                "expiry_observation_sha256": None,
+                "authority_time_version": transition.authority_time.authority_time_version,
+            }
+        )
+        self._require_schema7_ready()
+        self._schema7_require_authority_time(connection, transition.authority_time)
+        task_row = connection.execute(
+            "SELECT task_id FROM tasks WHERE task_id = ?",
+            (transition.operation_task_id,),
+        ).fetchone()
+        if task_row is None:
+            raise TaskNotFoundError(transition.operation_task_id)
+        event = self._insert_schema7_event(
+            connection,
+            event_id=transition.event_id,
+            task_id=transition.operation_task_id,
+            event_type="authority.lifecycle_transitioned",
+            actor=transition.actor,
+            trace_id=transition.trace_id,
+            parent_event_id=None,
+            payload_json=payload_json,
+            occurred_at=transition.authority_time.effective_authority_at,
+            schema_version=EVENT_SCHEMA_VERSION,
+        )
+        self._insert_authority_receipt(
+            connection, receipt, event_sequence=event.sequence
+        )
+        if lease is not None:
+            self._insert_task_capability_lease(connection, lease)
+        self._insert_authority_transition(
+            connection, transition, event_sequence=event.sequence
+        )
+        self._cas_task_capability_head(
+            connection,
+            binding=receipt.binding,
+            transition=transition,
+        )
+        self._schema7_advance_authority_time(
+            connection,
+            transition.authority_time,
+            last_fact_kind="receipt",
+            last_fact_id=receipt.receipt_id,
+            last_fact_sha256=receipt.receipt_sha256,
+        )
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise StorageError("authority lifecycle foreign-key check failed")
+
+    @staticmethod
+    def _authority_receipt_from_row(row: sqlite3.Row) -> AuthorityReceipt:
+        """Reconstruct and revalidate one immutable successful receipt."""
+
+        binding = AuthorityBinding(
+            project_id=row["project_id"],
+            operation_task_id=row["operation_task_id"],
+            stable_principal_binding_id=row["stable_principal_binding_id"],
+            principal_binding_hmac_key_id=row["principal_binding_hmac_key_id"],
+            principal_binding_hmac_sha256=row["principal_binding_hmac_sha256"],
+            execution_target_id=row["execution_target_id"],
+            workspace_root_sha256=row["workspace_root_sha256"],
+        )
+
+        authority_time = AuthorityTime(
+            source_now=row["source_now"],
+            authority_time_high_water_before=row[
+                "authority_time_high_water_before"
+            ],
+            effective_authority_at=row["effective_authority_at"],
+            authority_time_high_water_after=row["authority_time_high_water_after"],
+            authority_time_version=row["authority_time_version"],
+        )
+        return AuthorityReceipt(
+            receipt_id=row["receipt_id"],
+            provider_id=row["provider_id"],
+            provider_key_id=row["provider_key_id"],
+            action=AuthorityAction(row["action"]),
+            lease_family_id=row["lease_family_id"],
+            expected_head_transition_sha256=row[
+                "expected_head_transition_sha256"
+            ],
+            binding=binding,
+            prior_selected_grants=SQLiteStorage._schema7_grants_from_json(
+                row["prior_selected_grants_json"]
+            ),
+            prior_effective_grants=SQLiteStorage._schema7_grants_from_json(
+                row["prior_effective_grants_json"]
+            ),
+            result_selected_grants=SQLiteStorage._schema7_grants_from_json(
+                row["result_selected_grants_json"]
+            ),
+            result_effective_grants=SQLiteStorage._schema7_grants_from_json(
+                row["result_effective_grants_json"]
+            ),
+            proposed_grants=SQLiteStorage._schema7_grants_from_json(
+                row["proposed_grants_json"]
+            ),
+            old_lease_sha256=row["old_lease_sha256"],
+            new_lease_sha256=row["new_lease_sha256"],
+            result_selected_lease_sha256=row["result_selected_lease_sha256"],
+            authority_time=authority_time,
+            evidence_issued_at=row["evidence_issued_at"],
+            evidence_expires_at=row["evidence_expires_at"],
+            evidence_id_sha256=row["evidence_id_sha256"],
+            nonce_sha256=row["nonce_sha256"],
+            presented_bytes_sha256=row["presented_bytes_sha256"],
+            evidence_comparison_sha256=row["evidence_comparison_sha256"],
+            authority_transition_id=row["authority_transition_id"],
+            authority_audit_event_id=row["authority_audit_event_id"],
+            receipt_sha256=row["receipt_sha256"],
+            consumption_outcome=row["consumption_outcome"],
+            external_reference=row["external_reference"],
+        )
+
+    @staticmethod
+    def _schema7_require_effective_authority_evidence(
+        evidence: AuthorityEvidence,
+        authority_time: AuthorityTime,
+    ) -> None:
+        """Reject future/expired evidence before any identity reservation."""
+
+        issued = datetime.strptime(
+            evidence.evidence_issued_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+        ).replace(tzinfo=timezone.utc)
+        expires = datetime.strptime(
+            evidence.evidence_expires_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+        ).replace(tzinfo=timezone.utc)
+        effective = datetime.strptime(
+            authority_time.effective_authority_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+        ).replace(tzinfo=timezone.utc)
+        if not issued <= effective < expires:
+            raise ValidationError(
+                "evidence_expires_at", "evidence is not effective"
+            )
+
+    @staticmethod
+    def _schema7_find_authority_evidence_original(
+        connection: sqlite3.Connection,
+        evidence: AuthorityEvidence,
+    ) -> dict[str, object] | None:
+        """Find the authoritative receipt/rejected-original match under lock.
+
+        Evidence-ID identity wins over the independent provider/key/nonce
+        domain.  Only successful receipts and ordinal-zero rejected originals
+        are authority evidence originals; later observations never become one.
+        """
+
+        receipt_by_id = connection.execute(
+            "SELECT * FROM authority_receipts WHERE evidence_id_sha256 = ?",
+            (evidence.evidence_id_sha256,),
+        ).fetchone()
+        rejected_by_id = connection.execute(
+            """
+            SELECT * FROM authority_evidence_observations
+            WHERE evidence_id_sha256 = ? AND observation_kind = 'rejected_original'
+            """,
+            (evidence.evidence_id_sha256,),
+        ).fetchone()
+        if receipt_by_id is not None and rejected_by_id is not None:
+            raise StorageError("authority evidence identity is ambiguous")
+        if receipt_by_id is not None:
+            return {
+                "match_domain": AuthorityEvidenceOriginalMatchDomain.EVIDENCE_ID,
+                "record_kind": AuthorityEvidenceOriginalRecordKind.RECEIPT,
+                "receipt_id": receipt_by_id["receipt_id"],
+                "observation_id": None,
+                "comparison_sha256": receipt_by_id[
+                    "evidence_comparison_sha256"
+                ],
+                "evidence_id_sha256": receipt_by_id["evidence_id_sha256"],
+                "receipt": SQLiteStorage._authority_receipt_from_row(receipt_by_id),
+            }
+        if rejected_by_id is not None:
+            return {
+                "match_domain": AuthorityEvidenceOriginalMatchDomain.EVIDENCE_ID,
+                "record_kind": AuthorityEvidenceOriginalRecordKind.REJECTED_ORIGINAL_OBSERVATION,
+                "receipt_id": None,
+                "observation_id": rejected_by_id["observation_id"],
+                "comparison_sha256": rejected_by_id[
+                    "presented_comparison_sha256"
+                ],
+                "evidence_id_sha256": rejected_by_id["evidence_id_sha256"],
+                "receipt": None,
+            }
+
+        receipt_by_nonce = connection.execute(
+            """
+            SELECT * FROM authority_receipts
+            WHERE provider_id = ? AND provider_key_id = ? AND nonce_sha256 = ?
+            """,
+            (evidence.provider_id, evidence.provider_key_id, evidence.nonce_sha256),
+        ).fetchone()
+        rejected_by_nonce = connection.execute(
+            """
+            SELECT * FROM authority_evidence_observations
+            WHERE provider_id = ? AND provider_key_id = ? AND nonce_sha256 = ?
+              AND observation_kind = 'rejected_original'
+            """,
+            (evidence.provider_id, evidence.provider_key_id, evidence.nonce_sha256),
+        ).fetchone()
+        if receipt_by_nonce is not None and rejected_by_nonce is not None:
+            raise StorageError("authority evidence nonce is ambiguous")
+        if receipt_by_nonce is not None:
+            return {
+                "match_domain": AuthorityEvidenceOriginalMatchDomain.PROVIDER_KEY_NONCE,
+                "record_kind": AuthorityEvidenceOriginalRecordKind.RECEIPT,
+                "receipt_id": receipt_by_nonce["receipt_id"],
+                "observation_id": None,
+                "comparison_sha256": receipt_by_nonce[
+                    "evidence_comparison_sha256"
+                ],
+                "evidence_id_sha256": receipt_by_nonce["evidence_id_sha256"],
+                "receipt": SQLiteStorage._authority_receipt_from_row(receipt_by_nonce),
+            }
+        if rejected_by_nonce is not None:
+            return {
+                "match_domain": AuthorityEvidenceOriginalMatchDomain.PROVIDER_KEY_NONCE,
+                "record_kind": AuthorityEvidenceOriginalRecordKind.REJECTED_ORIGINAL_OBSERVATION,
+                "receipt_id": None,
+                "observation_id": rejected_by_nonce["observation_id"],
+                "comparison_sha256": rejected_by_nonce[
+                    "presented_comparison_sha256"
+                ],
+                "evidence_id_sha256": rejected_by_nonce["evidence_id_sha256"],
+                "receipt": None,
+            }
+        return None
+
+    @staticmethod
+    def _insert_authority_evidence_observation(
+        connection: sqlite3.Connection,
+        observation: AuthorityEvidenceObservation,
+        *,
+        event_sequence: int,
+    ) -> None:
+        _, _, proposed_sha256, proposed_count = task_capability_grant_facts(
+            observation.evidence.proposed_grants
+        )
+        evidence = observation.evidence
+        values: dict[str, object] = {
+            "observation_id": observation.observation_id,
+            "observation_schema_version": 1,
+            "evidence_id_sha256": evidence.evidence_id_sha256,
+            "nonce_sha256": evidence.nonce_sha256,
+            "provider_id": evidence.provider_id,
+            "provider_key_id": evidence.provider_key_id,
+            "presented_bytes_sha256": evidence.presented_bytes_sha256,
+            "action": evidence.action.value,
+            "lease_family_id": evidence.lease_family_id,
+            "project_id": evidence.binding.project_id,
+            "operation_task_id": evidence.binding.operation_task_id,
+            "stable_principal_binding_id": evidence.binding.stable_principal_binding_id,
+            "execution_target_id": evidence.binding.execution_target_id,
+            "workspace_root_sha256": evidence.binding.workspace_root_sha256,
+            "expected_head_transition_sha256": evidence.expected_head_transition_sha256,
+            "presented_comparison_sha256": evidence.presented_comparison_sha256,
+            "original_match_domain": observation.original_match_domain.value,
+            "original_record_kind": observation.original_record_kind.value,
+            "original_receipt_id": observation.original_receipt_id,
+            "original_observation_id": observation.original_observation_id,
+            "original_comparison_sha256": observation.original_comparison_sha256,
+            "proposed_grants_sha256": proposed_sha256,
+            "proposed_grants_count": proposed_count,
+            "evidence_issued_at": evidence.evidence_issued_at,
+            "evidence_expires_at": evidence.evidence_expires_at,
+            "principal_binding_hmac_key_id": evidence.binding.principal_binding_hmac_key_id,
+            "principal_binding_hmac_sha256": evidence.binding.principal_binding_hmac_sha256,
+            "observation_kind": observation.observation_kind.value,
+            "source_now": observation.authority_time.source_now,
+            "authority_time_high_water_before": observation.authority_time.authority_time_high_water_before,
+            "effective_authority_at": observation.authority_time.effective_authority_at,
+            "authority_time_high_water_after": observation.authority_time.authority_time_high_water_after,
+            "authority_time_version": observation.authority_time.authority_time_version,
+            "evidence_ordinal": observation.evidence_ordinal,
+            "previous_sha256": observation.previous_sha256,
+            "linked_block_audit_id": observation.linked_block_audit_id,
+            "event_id": observation.event_id,
+            "event_sequence": event_sequence,
+            "observation_sha256": observation.observation_sha256,
+        }
+        columns = tuple(values)
+        connection.execute(
+            f"INSERT INTO authority_evidence_observations ({','.join(columns)}) "
+            f"VALUES ({','.join('?' for _ in columns)})",
+            tuple(values[column] for column in columns),
+        )
+
+    @staticmethod
+    def _schema7_authority_block_quota_check(
+        connection: sqlite3.Connection,
+        *,
+        authority_time: AuthorityTime,
+        window_start: str,
+        record_kind: AuthorityBlockRecordKind,
+        project_sha256: str,
+        operation_task_sha256: str,
+        principal_sha256: str,
+        aggregation_key_sha256: str,
+        allow_existing_key: bool = False,
+    ) -> None:
+        oldest = connection.execute(
+            "SELECT MIN(created_at) AS value FROM authority_block_audits"
+        ).fetchone()["value"]
+        if oldest is not None:
+            oldest_at = datetime.strptime(
+                str(oldest), "%Y-%m-%dT%H:%M:%S.%fZ"
+            ).replace(tzinfo=timezone.utc)
+            effective_at = datetime.strptime(
+                authority_time.effective_authority_at,
+                "%Y-%m-%dT%H:%M:%S.%fZ",
+            ).replace(tzinfo=timezone.utc)
+            if effective_at - oldest_at > timedelta(days=30):
+                raise StorageError("authority denial retention bound reached")
+        totals = connection.execute(
+            """
+            SELECT count(*) AS global_rows,
+                   sum(CASE WHEN window_start=? THEN 1 ELSE 0 END) AS window_rows,
+                   sum(CASE WHEN window_start=? AND record_kind=?
+                              AND project_sha256=? AND operation_task_sha256=?
+                              AND stable_principal_binding_sha256=?
+                            THEN 1 ELSE 0 END) AS principal_kind_rows
+            FROM authority_block_audits
+            """,
+            (
+                window_start,
+                window_start,
+                record_kind.value,
+                project_sha256,
+                operation_task_sha256,
+                principal_sha256,
+            ),
+        ).fetchone()
+        per_kind_limit = (
+            256
+            if record_kind is AuthorityBlockRecordKind.TOOL_AUTHORIZATION_DENIAL
+            else 128
+        )
+        if (
+            totals is None
+            or int(totals["global_rows"]) >= 100_000
+            or int(totals["window_rows"] or 0) >= 4_096
+            or int(totals["principal_kind_rows"] or 0) >= per_kind_limit
+        ):
+            raise StorageError("authority denial quota reached")
+        existing = connection.execute(
+            """
+            SELECT 1 FROM authority_block_audits
+            WHERE window_start=? AND record_kind=? AND aggregation_key_sha256=?
+            """,
+            (window_start, record_kind.value, aggregation_key_sha256),
+        ).fetchone()
+        if existing is not None and not allow_existing_key:
+            raise StorageError("authority denial aggregation key already exists")
+        if existing is not None:
+            return
+        unique_count = connection.execute(
+            """
+            SELECT count(DISTINCT aggregation_key_sha256) AS value
+            FROM authority_block_audits
+            WHERE window_start=? AND record_kind=? AND project_sha256=?
+              AND operation_task_sha256=?
+              AND stable_principal_binding_sha256=?
+            """,
+            (
+                window_start,
+                record_kind.value,
+                project_sha256,
+                operation_task_sha256,
+                principal_sha256,
+            ),
+        ).fetchone()
+        if unique_count is None or int(unique_count["value"]) >= 64:
+            raise StorageError("authority denial unique-key quota reached")
+
+    def _write_authority_evidence_observation(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        evidence: AuthorityEvidence,
+        authority_time: AuthorityTime,
+        actor: str,
+        trace_id: str,
+        observation_kind: AuthorityEvidenceObservationKind,
+        original: dict[str, object] | None,
+        denial_reason: ToolAuthorizationInternalReason | None,
+    ) -> tuple[AuthorityEvidenceObservation, ToolAuthorizationBlock | None]:
+        """Write one observation and its optional denial in frozen DAG order."""
+
+        paired = observation_kind in {
+            AuthorityEvidenceObservationKind.REJECTED_ORIGINAL,
+            AuthorityEvidenceObservationKind.CONFLICTING_REUSE,
+            AuthorityEvidenceObservationKind.REPLAY_REJECTED,
+        }
+        if paired != (denial_reason is not None):
+            raise ValidationError(
+                "denial_reason", "must exist exactly for paired evidence observations"
+            )
+        if observation_kind is AuthorityEvidenceObservationKind.REJECTED_ORIGINAL:
+            if original is not None:
+                raise ValidationError("evidence", "rejected original already has an origin")
+            match_domain = AuthorityEvidenceOriginalMatchDomain.SELF
+            record_kind = AuthorityEvidenceOriginalRecordKind.SELF
+            original_receipt_id = None
+            original_observation_id = None
+            original_comparison = evidence.presented_comparison_sha256
+        else:
+            if original is None:
+                raise ValidationError("evidence", "later observation requires an origin")
+            match_domain = original["match_domain"]
+            record_kind = original["record_kind"]
+            original_receipt_id = original["receipt_id"]
+            original_observation_id = original["observation_id"]
+            original_comparison = original["comparison_sha256"]
+
+        previous_row = connection.execute(
+            """
+            SELECT evidence_ordinal, observation_sha256
+            FROM authority_evidence_observations
+            WHERE evidence_id_sha256=? ORDER BY evidence_ordinal DESC LIMIT 1
+            """,
+            (evidence.evidence_id_sha256,),
+        ).fetchone()
+        evidence_ordinal = 0 if previous_row is None else int(
+            previous_row["evidence_ordinal"]
+        ) + 1
+        previous_sha256 = (
+            None if previous_row is None else str(previous_row["observation_sha256"])
+        )
+        observation_id = str(uuid4())
+        observation_event_id = str(uuid4())
+        block_audit_id = str(uuid4()) if paired else None
+        block_event_id = str(uuid4()) if paired else None
+        observation_sha256 = compute_authority_evidence_observation_sha256(
+            observation_id=observation_id,
+            evidence=evidence,
+            original_match_domain=match_domain,
+            original_record_kind=record_kind,
+            original_receipt_id=original_receipt_id,
+            original_observation_id=original_observation_id,
+            original_comparison_sha256=original_comparison,
+            observation_kind=observation_kind,
+            authority_time=authority_time,
+            evidence_ordinal=evidence_ordinal,
+            previous_sha256=previous_sha256,
+            linked_block_audit_id=block_audit_id,
+            event_id=observation_event_id,
+        )
+        observation = AuthorityEvidenceObservation(
+            observation_id=observation_id,
+            evidence=evidence,
+            original_match_domain=match_domain,
+            original_record_kind=record_kind,
+            original_receipt_id=original_receipt_id,
+            original_observation_id=original_observation_id,
+            original_comparison_sha256=original_comparison,
+            observation_kind=observation_kind,
+            authority_time=authority_time,
+            evidence_ordinal=evidence_ordinal,
+            previous_sha256=previous_sha256,
+            linked_block_audit_id=block_audit_id,
+            event_id=observation_event_id,
+            observation_sha256=observation_sha256,
+        )
+        observation_payload = canonicalize_event_payload(
+            {
+                "payload_schema_version": 1,
+                "event_type": "authority.evidence_observed",
+                "source_kind": "authority_evidence_observation",
+                "observation_id": observation.observation_id,
+                "observation_sha256": observation.observation_sha256,
+                "evidence_id_sha256": evidence.evidence_id_sha256,
+                "observation_kind": observation.observation_kind.value,
+                "evidence_ordinal": observation.evidence_ordinal,
+                "linked_block_audit_id": observation.linked_block_audit_id,
+                "authority_time_version": authority_time.authority_time_version,
+            }
+        )
+        observation_event = self._insert_schema7_event(
+            connection,
+            event_id=observation_event_id,
+            task_id=evidence.binding.operation_task_id,
+            event_type="authority.evidence_observed",
+            actor=actor,
+            trace_id=trace_id,
+            parent_event_id=None,
+            payload_json=observation_payload,
+            occurred_at=authority_time.effective_authority_at,
+            schema_version=EVENT_SCHEMA_VERSION,
+        )
+        self._insert_authority_evidence_observation(
+            connection, observation, event_sequence=observation_event.sequence
+        )
+
+        if not paired:
+            self._schema7_advance_authority_time(
+                connection,
+                authority_time,
+                last_fact_kind="evidence_observation",
+                last_fact_id=observation.observation_id,
+                last_fact_sha256=observation.observation_sha256,
+            )
+            return observation, None
+
+        assert denial_reason is not None
+        assert block_audit_id is not None and block_event_id is not None
+        binding = evidence.binding
+        project_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.PROJECT, binding.project_id
+        )
+        operation_task_sha256 = operation_task_resource_sha256(
+            binding.operation_task_id
+        )
+        principal_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.STABLE_PRINCIPAL_BINDING,
+            binding.stable_principal_binding_id,
+        )
+        execution_target_sha256 = execution_target_resource_sha256(
+            binding.execution_target_id
+        )
+        binding_sha256 = compute_authority_block_binding_sha256(
+            project_sha256=project_sha256,
+            operation_task_sha256=operation_task_sha256,
+            stable_principal_binding_sha256=principal_sha256,
+            execution_target_sha256=execution_target_sha256,
+            workspace_root_sha256=binding.workspace_root_sha256,
+        )
+        provider_id_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.PROVIDER, evidence.provider_id
+        )
+        provider_key_id_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.PROVIDER_KEY, evidence.provider_key_id
+        )
+        receipt_id_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.AUTHORITY_RECEIPT,
+            evidence.receipt_id,
+        )
+        aggregation_key_sha256 = compute_authority_block_aggregation_key_sha256(
+            record_kind=AuthorityBlockRecordKind.AUTHORITY_CHANGE_DENIAL,
+            public_reason=ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+            internal_reason=denial_reason,
+            binding_sha256=binding_sha256,
+            invocation_id_sha256=None,
+            request_sha256=None,
+            tool_binding_sha256=None,
+            required_grants_sha256=None,
+            required_grants_count=None,
+            missing_grants_sha256=None,
+            missing_grants_count=None,
+            authority_action=evidence.action,
+            provider_id_sha256=provider_id_sha256,
+            provider_key_id_sha256=provider_key_id_sha256,
+            expected_head_transition_sha256=evidence.expected_head_transition_sha256,
+            receipt_id_sha256=receipt_id_sha256,
+            presented_receipt_sha256=evidence.presented_receipt_sha256,
+            evidence_id_sha256=evidence.evidence_id_sha256,
+            nonce_sha256=evidence.nonce_sha256,
+            evidence_observation_sha256=observation.observation_sha256,
+        )
+        window_start = authority_block_window_start(
+            authority_time.effective_authority_at
+        )
+        self._schema7_authority_block_quota_check(
+            connection,
+            authority_time=authority_time,
+            window_start=window_start,
+            record_kind=AuthorityBlockRecordKind.AUTHORITY_CHANGE_DENIAL,
+            project_sha256=project_sha256,
+            operation_task_sha256=operation_task_sha256,
+            principal_sha256=principal_sha256,
+            aggregation_key_sha256=aggregation_key_sha256,
+        )
+        record_sha256 = compute_authority_block_audit_sha256(
+            audit_id=block_audit_id,
+            record_kind=AuthorityBlockRecordKind.AUTHORITY_CHANGE_DENIAL,
+            record_shape=AuthorityBlockRecordShape.FULL,
+            window_start=window_start,
+            aggregation_key_sha256=aggregation_key_sha256,
+            aggregation_ordinal=0,
+            public_reason=ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+            internal_reason=denial_reason,
+            project_sha256=project_sha256,
+            operation_task_sha256=operation_task_sha256,
+            stable_principal_binding_sha256=principal_sha256,
+            execution_target_sha256=execution_target_sha256,
+            workspace_root_sha256=binding.workspace_root_sha256,
+            binding_sha256=binding_sha256,
+            authority_time=authority_time,
+            previous_sha256=None,
+            occurrence_count=1,
+            invocation_id_sha256=None,
+            request_sha256=None,
+            tool_binding_sha256=None,
+            required_grants_sha256=None,
+            required_grants_count=None,
+            missing_grants_sha256=None,
+            missing_grants_count=None,
+            authority_action=evidence.action,
+            provider_id_sha256=provider_id_sha256,
+            provider_key_id_sha256=provider_key_id_sha256,
+            expected_head_transition_sha256=evidence.expected_head_transition_sha256,
+            receipt_id_sha256=receipt_id_sha256,
+            presented_receipt_sha256=evidence.presented_receipt_sha256,
+            evidence_id_sha256=evidence.evidence_id_sha256,
+            nonce_sha256=evidence.nonce_sha256,
+            evidence_observation_sha256=observation.observation_sha256,
+            created_at=authority_time.effective_authority_at,
+            event_id=block_event_id,
+        )
+        audit = AuthorityBlockAudit(
+            audit_id=block_audit_id,
+            record_kind=AuthorityBlockRecordKind.AUTHORITY_CHANGE_DENIAL,
+            record_shape=AuthorityBlockRecordShape.FULL,
+            window_start=window_start,
+            aggregation_key_sha256=aggregation_key_sha256,
+            aggregation_ordinal=0,
+            public_reason=ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+            internal_reason=denial_reason,
+            project_sha256=project_sha256,
+            operation_task_sha256=operation_task_sha256,
+            stable_principal_binding_sha256=principal_sha256,
+            execution_target_sha256=execution_target_sha256,
+            workspace_root_sha256=binding.workspace_root_sha256,
+            binding_sha256=binding_sha256,
+            authority_time=authority_time,
+            previous_sha256=None,
+            occurrence_count=1,
+            invocation_id_sha256=None,
+            request_sha256=None,
+            tool_binding_sha256=None,
+            required_grants_sha256=None,
+            required_grants_count=None,
+            missing_grants_sha256=None,
+            missing_grants_count=None,
+            authority_action=evidence.action,
+            provider_id_sha256=provider_id_sha256,
+            provider_key_id_sha256=provider_key_id_sha256,
+            expected_head_transition_sha256=evidence.expected_head_transition_sha256,
+            receipt_id_sha256=receipt_id_sha256,
+            presented_receipt_sha256=evidence.presented_receipt_sha256,
+            evidence_id_sha256=evidence.evidence_id_sha256,
+            nonce_sha256=evidence.nonce_sha256,
+            evidence_observation_sha256=observation.observation_sha256,
+            created_at=authority_time.effective_authority_at,
+            event_id=block_event_id,
+            record_sha256=record_sha256,
+        )
+        block_payload = canonicalize_event_payload(
+            {
+                "payload_schema_version": 1,
+                "event_type": "authority.block_recorded",
+                "source_kind": "authority_block_audit",
+                "audit_id": audit.audit_id,
+                "record_sha256": audit.record_sha256,
+                "record_kind": audit.record_kind.value,
+                "record_shape": audit.record_shape.value,
+                "aggregation_key_sha256": audit.aggregation_key_sha256,
+                "aggregation_ordinal": audit.aggregation_ordinal,
+                "operation_task_sha256": audit.operation_task_sha256,
+                "authority_time_version": authority_time.authority_time_version,
+            }
+        )
+        block_event = self._insert_schema7_event(
+            connection,
+            event_id=block_event_id,
+            task_id=binding.operation_task_id,
+            event_type="authority.block_recorded",
+            actor=actor,
+            trace_id=trace_id,
+            parent_event_id=None,
+            payload_json=block_payload,
+            occurred_at=authority_time.effective_authority_at,
+            schema_version=EVENT_SCHEMA_VERSION,
+        )
+        global_row = connection.execute(
+            "SELECT COALESCE(MAX(global_sequence),0)+1 AS value FROM authority_block_audits"
+        ).fetchone()
+        if global_row is None or type(global_row["value"]) is not int:
+            raise StorageError("authority denial sequence allocation failed")
+        columns = (
+            "audit_id", "audit_schema_version", "record_kind", "record_shape",
+            "window_start", "aggregation_key_sha256", "aggregation_ordinal",
+            "public_reason", "internal_reason", "project_sha256",
+            "operation_task_sha256", "stable_principal_binding_sha256",
+            "execution_target_sha256", "workspace_root_sha256", "binding_sha256",
+            "source_now", "authority_time_high_water_before",
+            "effective_authority_at", "authority_time_high_water_after",
+            "authority_time_version", "previous_sha256", "global_sequence",
+            "occurrence_count", "invocation_id_sha256", "request_sha256",
+            "tool_binding_sha256", "required_grants_sha256",
+            "required_grants_count", "missing_grants_sha256", "missing_grants_count",
+            "authority_action", "provider_id_sha256", "provider_key_id_sha256",
+            "expected_head_transition_sha256", "receipt_id_sha256",
+            "presented_receipt_sha256", "evidence_id_sha256", "nonce_sha256",
+            "evidence_observation_sha256", "created_at", "event_id",
+            "event_sequence", "record_sha256",
+        )
+        values = (
+            audit.audit_id, 1, audit.record_kind.value, audit.record_shape.value,
+            audit.window_start, audit.aggregation_key_sha256, audit.aggregation_ordinal,
+            audit.public_reason.value, audit.internal_reason.value,
+            audit.project_sha256, audit.operation_task_sha256,
+            audit.stable_principal_binding_sha256, audit.execution_target_sha256,
+            audit.workspace_root_sha256, audit.binding_sha256,
+            authority_time.source_now, authority_time.authority_time_high_water_before,
+            authority_time.effective_authority_at,
+            authority_time.authority_time_high_water_after,
+            authority_time.authority_time_version, None, global_row["value"], 1,
+            None, None, None, None, None, None, None, evidence.action.value,
+            provider_id_sha256, provider_key_id_sha256,
+            evidence.expected_head_transition_sha256, receipt_id_sha256,
+            evidence.presented_receipt_sha256, evidence.evidence_id_sha256,
+            evidence.nonce_sha256, observation.observation_sha256,
+            authority_time.effective_authority_at, block_event_id,
+            block_event.sequence, audit.record_sha256,
+        )
+        connection.execute(
+            f"INSERT INTO authority_block_audits ({','.join(columns)}) "
+            f"VALUES ({','.join('?' for _ in columns)})",
+            values,
+        )
+        self._schema7_advance_authority_time(
+            connection,
+            authority_time,
+            last_fact_kind="authority_block_audit",
+            last_fact_id=audit.audit_id,
+            last_fact_sha256=audit.record_sha256,
+        )
+        return observation, ToolAuthorizationBlock(
+            ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+            denial_reason,
+            audit_id=audit.audit_id,
+        )
+
+    def _record_rejected_authority_change(
+        self,
+        evidence: AuthorityEvidence,
+        *,
+        actor: str,
+        trace_id: str,
+        trusted_clock: Callable[[], str],
+        internal_reason: ToolAuthorizationInternalReason,
+    ) -> ToolAuthorizationBlock:
+        """Atomically record one trusted original business/CAS rejection."""
+
+        if not isinstance(evidence, AuthorityEvidence):
+            raise ValidationError("evidence", "must be AuthorityEvidence")
+        if not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+        allowed = {
+            ToolAuthorizationInternalReason.EXPIRED,
+            ToolAuthorizationInternalReason.REVOKED,
+            ToolAuthorizationInternalReason.BINDING_MISMATCH,
+            ToolAuthorizationInternalReason.AMBIGUOUS_HEAD,
+            ToolAuthorizationInternalReason.QUOTA,
+        }
+        if internal_reason not in allowed:
+            raise ValidationError(
+                "internal_reason", "is not an authority-change business rejection"
+            )
+        try:
+            with self._transaction() as connection:
+                self._require_schema7_ready()
+                locked_source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, locked_source_now
+                )
+                self._schema7_require_effective_authority_evidence(
+                    evidence, authority_time
+                )
+                if self._schema7_find_authority_evidence_original(
+                    connection, evidence
+                ) is not None:
+                    raise StorageError("authority evidence already has an origin")
+                _, block = self._write_authority_evidence_observation(
+                    connection,
+                    evidence=evidence,
+                    authority_time=authority_time,
+                    actor=actor,
+                    trace_id=trace_id,
+                    observation_kind=AuthorityEvidenceObservationKind.REJECTED_ORIGINAL,
+                    original=None,
+                    denial_reason=internal_reason,
+                )
+                if block is None:
+                    raise StorageError("authority rejection audit was not created")
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("authority rejection foreign-key check failed")
+                return block
+        except (StorageError, TaskNotFoundError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("authority rejection invariant failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("authority rejection commit failed") from exc
+
+    def _apply_authority_change(
+        self,
+        evidence: AuthorityEvidence,
+        *,
+        requested_lease_expires_at: str | None,
+        actor: str,
+        trace_id: str,
+        trusted_clock: Callable[[], str],
+    ) -> AuthorityReceipt | ToolAuthorizationBlock:
+        """Classify and atomically persist one authenticated lifecycle change.
+
+        The private authority provider supplies only validated evidence and a
+        requested absolute result expiry. The repository invokes
+        ``trusted_clock`` exactly once after ``BEGIN IMMEDIATE`` and constructs
+        every history-, classifier-, and time-dependent fact while it owns the
+        write lock.
+        """
+
+        if not isinstance(evidence, AuthorityEvidence):
+            raise ValidationError("evidence", "must be AuthorityEvidence")
+        if not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+        if evidence.action is AuthorityAction.REVOKE:
+            if requested_lease_expires_at is not None:
+                raise ValidationError(
+                    "requested_lease_expires_at", "revoke has no result expiry"
+                )
+        elif requested_lease_expires_at is None:
+            raise ValidationError(
+                "requested_lease_expires_at",
+                "version-creating actions require a result expiry",
+            )
+        terminal_evidence: AuthorityEvidenceObservationKind | None = None
+        try:
+            with self._transaction() as connection:
+                self._require_schema7_ready()
+                locked_source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, locked_source_now
+                )
+                self._schema7_require_effective_authority_evidence(
+                    evidence, authority_time
+                )
+
+                original = self._schema7_find_authority_evidence_original(
+                    connection, evidence
+                )
+                if original is not None:
+                    if (
+                        original["match_domain"]
+                        is AuthorityEvidenceOriginalMatchDomain.EVIDENCE_ID
+                    ):
+                        observation_kind = (
+                            AuthorityEvidenceObservationKind.IDEMPOTENT_DUPLICATE
+                            if original["comparison_sha256"]
+                            == evidence.presented_comparison_sha256
+                            else AuthorityEvidenceObservationKind.CONFLICTING_REUSE
+                        )
+                    else:
+                        observation_kind = (
+                            AuthorityEvidenceObservationKind.REPLAY_REJECTED
+                        )
+                    _, evidence_block = self._write_authority_evidence_observation(
+                        connection,
+                        evidence=evidence,
+                        authority_time=authority_time,
+                        actor=actor,
+                        trace_id=trace_id,
+                        observation_kind=observation_kind,
+                        original=original,
+                        denial_reason=(
+                            None
+                            if observation_kind
+                            is AuthorityEvidenceObservationKind.IDEMPOTENT_DUPLICATE
+                            else ToolAuthorizationInternalReason.EVIDENCE_REPLAY
+                        ),
+                    )
+                    if connection.execute("PRAGMA foreign_key_check").fetchall():
+                        raise StorageError(
+                            "authority evidence observation foreign-key check failed"
+                        )
+                    if (
+                        observation_kind
+                        is AuthorityEvidenceObservationKind.IDEMPOTENT_DUPLICATE
+                        and isinstance(original["receipt"], AuthorityReceipt)
+                    ):
+                        return original["receipt"]
+                    if (
+                        observation_kind
+                        is not AuthorityEvidenceObservationKind.IDEMPOTENT_DUPLICATE
+                        and evidence_block is None
+                    ):
+                        raise StorageError("authority evidence denial was not created")
+                    terminal_evidence = observation_kind
+
+                if terminal_evidence is None:
+                    current = self.read_current_task_authority(evidence.binding)
+                    if current is None:
+                        stable_head = connection.execute(
+                            """
+                            SELECT lease_family_id
+                            FROM task_capability_lease_heads
+                            WHERE project_id=? AND operation_task_id=?
+                              AND stable_principal_binding_id=?
+                              AND execution_target_id=? AND workspace_root_sha256=?
+                            """,
+                            evidence.binding.stable_family_key,
+                        ).fetchone()
+                        if stable_head is not None:
+                            raise _AuthorityChangeRejected(
+                                ToolAuthorizationInternalReason.BINDING_MISMATCH
+                            )
+                        current_lease = None
+                        current_head = None
+                    else:
+                        current_lease, current_head = current
+
+                    proposed = tuple(evidence.proposed_grants)
+                    if current_head is None:
+                        if not proposed:
+                            raise ValidationError(
+                                "proposed_grants", "issue requires grants"
+                            )
+                        if (
+                            evidence.action is not AuthorityAction.ISSUE
+                            or evidence.expected_head_transition_sha256
+                            != EXPECTED_EMPTY_HEAD_SHA256
+                        ):
+                            raise _AuthorityChangeRejected(
+                                ToolAuthorizationInternalReason.AMBIGUOUS_HEAD
+                            )
+                        lease_family_id = evidence.lease_family_id
+                        prior_selected: tuple[TaskCapabilityGrant, ...] = ()
+                        prior_effective: tuple[TaskCapabilityGrant, ...] = ()
+                        old_lease_sha256 = None
+                        lease_version = 1
+                        previous_lease_sha256 = None
+                        head_ordinal = 0
+                        from_head_kind = None
+                        previous_transition_sha256 = None
+                        action = AuthorityAction.ISSUE
+                    else:
+                        assert current_lease is not None
+                        if evidence.lease_family_id != current_lease.lease_family_id:
+                            raise _AuthorityChangeRejected(
+                                ToolAuthorizationInternalReason.BINDING_MISMATCH
+                            )
+                        if (
+                            evidence.expected_head_transition_sha256
+                            != current_head.head_transition_sha256
+                        ):
+                            raise _AuthorityChangeRejected(
+                                ToolAuthorizationInternalReason.AMBIGUOUS_HEAD
+                            )
+                        lease_family_id = current_lease.lease_family_id
+                        prior_selected = current_lease.grants
+                        prior_effective = current_lease.effective_grants(
+                            current_head, authority_time.effective_authority_at
+                        )
+                        old_lease_sha256 = current_lease.lease_sha256
+                        lease_version = current_lease.lease_version + 1
+                        previous_lease_sha256 = current_lease.lease_sha256
+                        head_ordinal = current_head.head_ordinal + 1
+                        from_head_kind = current_head.head_kind
+                        previous_transition_sha256 = current_head.head_transition_sha256
+
+                        if evidence.action is AuthorityAction.REVOKE:
+                            if proposed:
+                                raise ValidationError(
+                                    "proposed_grants", "revoke requires no grants"
+                                )
+                            if current_head.head_kind is AuthorityHeadKind.REVOKED:
+                                raise _AuthorityChangeRejected(
+                                    ToolAuthorizationInternalReason.REVOKED
+                                )
+                            action = AuthorityAction.REVOKE
+                        elif not prior_effective:
+                            if not proposed:
+                                raise ValidationError(
+                                    "proposed_grants", "reissue requires grants"
+                                )
+                            if evidence.action is not AuthorityAction.REISSUE:
+                                raise _AuthorityChangeRejected(
+                                    (
+                                        ToolAuthorizationInternalReason.REVOKED
+                                        if current_head.head_kind
+                                        is AuthorityHeadKind.REVOKED
+                                        else ToolAuthorizationInternalReason.EXPIRED
+                                    )
+                                )
+                            action = AuthorityAction.REISSUE
+                        else:
+                            classified = classify_authority_change(
+                                prior_selected,
+                                current_lease.expires_at,
+                                proposed,
+                                requested_lease_expires_at,
+                            )
+                            if evidence.action is not classified:
+                                raise _AuthorityChangeRejected(
+                                    ToolAuthorizationInternalReason.AMBIGUOUS_HEAD
+                                )
+                            action = classified
+
+                    # The trusted provider's signed envelope owns the receipt
+                    # identity.  Replacing it here would sever positive rows
+                    # from replay/denial commitments to that exact envelope.
+                    receipt_id = evidence.receipt_id
+                    transition_id = str(uuid4())
+                    event_id = str(uuid4())
+                    version_action = action is not AuthorityAction.REVOKE
+                    lease: TaskCapabilityLease | None
+                    if version_action:
+                        lease_version_id = str(uuid4())
+                        lease_sha256 = compute_task_capability_lease_sha256(
+                            lease_version_id=lease_version_id,
+                            lease_family_id=lease_family_id,
+                            lease_version=lease_version,
+                            binding=evidence.binding,
+                            grants=proposed,
+                            issued_at=authority_time.effective_authority_at,
+                            not_before=authority_time.effective_authority_at,
+                            expires_at=requested_lease_expires_at,
+                            receipt_id=receipt_id,
+                            previous_lease_sha256=previous_lease_sha256,
+                        )
+                        lease = TaskCapabilityLease(
+                            lease_version_id=lease_version_id,
+                            lease_family_id=lease_family_id,
+                            lease_version=lease_version,
+                            binding=evidence.binding,
+                            grants=proposed,
+                            issued_at=authority_time.effective_authority_at,
+                            not_before=authority_time.effective_authority_at,
+                            expires_at=requested_lease_expires_at,
+                            receipt_id=receipt_id,
+                            previous_lease_sha256=previous_lease_sha256,
+                            lease_sha256=lease_sha256,
+                        )
+                        result_selected = proposed
+                        result_effective = proposed
+                        result_selected_lease_id = lease_version_id
+                        result_selected_lease_sha256 = lease_sha256
+                        result_selected_lease_version = lease_version
+                        result_kind = AuthorityHeadKind.ACTIVE
+                        new_lease_sha256: str | None = lease_sha256
+                    else:
+                        assert current_lease is not None
+                        lease = None
+                        result_selected = current_lease.grants
+                        result_effective = ()
+                        result_selected_lease_id = current_lease.lease_version_id
+                        result_selected_lease_sha256 = current_lease.lease_sha256
+                        result_selected_lease_version = current_lease.lease_version
+                        result_kind = AuthorityHeadKind.REVOKED
+                        new_lease_sha256 = None
+
+                    result_head = AuthorityHeadResultIntent(
+                        head_kind=result_kind,
+                        selected_lease_version_id=result_selected_lease_id,
+                        selected_lease_sha256=result_selected_lease_sha256,
+                        selected_lease_version=result_selected_lease_version,
+                        head_ordinal=head_ordinal,
+                        head_transition_id=transition_id,
+                    )
+                    receipt_sha256 = compute_authority_receipt_sha256(
+                        receipt_id=receipt_id,
+                        provider_id=evidence.provider_id,
+                        provider_key_id=evidence.provider_key_id,
+                        action=action,
+                        lease_family_id=lease_family_id,
+                        expected_head_transition_sha256=evidence.expected_head_transition_sha256,
+                        binding=evidence.binding,
+                        prior_selected_grants=prior_selected,
+                        prior_effective_grants=prior_effective,
+                        result_selected_grants=result_selected,
+                        result_effective_grants=result_effective,
+                        proposed_grants=proposed,
+                        old_lease_sha256=old_lease_sha256,
+                        new_lease_sha256=new_lease_sha256,
+                        result_selected_lease_sha256=result_selected_lease_sha256,
+                        authority_time=authority_time,
+                        evidence_issued_at=evidence.evidence_issued_at,
+                        evidence_expires_at=evidence.evidence_expires_at,
+                        evidence_id_sha256=evidence.evidence_id_sha256,
+                        nonce_sha256=evidence.nonce_sha256,
+                        presented_bytes_sha256=evidence.presented_bytes_sha256,
+                        evidence_comparison_sha256=evidence.presented_comparison_sha256,
+                        consumption_outcome="accepted_once",
+                        authority_transition_id=transition_id,
+                        authority_audit_event_id=event_id,
+                        external_reference=evidence.external_reference,
+                    )
+                    receipt = AuthorityReceipt(
+                        receipt_id=receipt_id,
+                        provider_id=evidence.provider_id,
+                        provider_key_id=evidence.provider_key_id,
+                        action=action,
+                        lease_family_id=lease_family_id,
+                        expected_head_transition_sha256=evidence.expected_head_transition_sha256,
+                        binding=evidence.binding,
+                        prior_selected_grants=prior_selected,
+                        prior_effective_grants=prior_effective,
+                        result_selected_grants=result_selected,
+                        result_effective_grants=result_effective,
+                        proposed_grants=proposed,
+                        old_lease_sha256=old_lease_sha256,
+                        new_lease_sha256=new_lease_sha256,
+                        result_selected_lease_sha256=result_selected_lease_sha256,
+                        authority_time=authority_time,
+                        evidence_issued_at=evidence.evidence_issued_at,
+                        evidence_expires_at=evidence.evidence_expires_at,
+                        evidence_id_sha256=evidence.evidence_id_sha256,
+                        nonce_sha256=evidence.nonce_sha256,
+                        presented_bytes_sha256=evidence.presented_bytes_sha256,
+                        evidence_comparison_sha256=evidence.presented_comparison_sha256,
+                        authority_transition_id=transition_id,
+                        authority_audit_event_id=event_id,
+                        receipt_sha256=receipt_sha256,
+                        external_reference=evidence.external_reference,
+                    )
+                    transition_sha256 = compute_authority_transition_sha256(
+                        transition_id=transition_id,
+                        lease_family_id=lease_family_id,
+                        operation_task_id=evidence.binding.operation_task_id,
+                        head_ordinal=head_ordinal,
+                        from_head_kind=from_head_kind,
+                        to_head_kind=result_kind,
+                        action=action,
+                        expected_head=current_head,
+                        result_head=result_head,
+                        selected_lease_version_id=result_selected_lease_id,
+                        selected_lease_sha256=result_selected_lease_sha256,
+                        receipt_id=receipt_id,
+                        receipt_sha256=receipt_sha256,
+                        expiry_observation_id=None,
+                        expiry_observation_sha256=None,
+                        authority_time=authority_time,
+                        actor=actor,
+                        trace_id=trace_id,
+                        event_id=event_id,
+                        previous_sha256=previous_transition_sha256,
+                    )
+                    transition = AuthorityTransition(
+                        transition_id=transition_id,
+                        lease_family_id=lease_family_id,
+                        operation_task_id=evidence.binding.operation_task_id,
+                        head_ordinal=head_ordinal,
+                        from_head_kind=from_head_kind,
+                        to_head_kind=result_kind,
+                        action=action,
+                        expected_head=current_head,
+                        result_head=result_head,
+                        selected_lease_version_id=result_selected_lease_id,
+                        selected_lease_sha256=result_selected_lease_sha256,
+                        receipt_id=receipt_id,
+                        receipt_sha256=receipt_sha256,
+                        expiry_observation_id=None,
+                        expiry_observation_sha256=None,
+                        authority_time=authority_time,
+                        actor=actor,
+                        trace_id=trace_id,
+                        event_id=event_id,
+                        previous_sha256=previous_transition_sha256,
+                        transition_sha256=transition_sha256,
+                    )
+                    self._write_authority_lifecycle_rows(
+                        connection,
+                        receipt=receipt,
+                        lease=lease,
+                        transition=transition,
+                    )
+                    self._schema7_contain_authority_loss(
+                        connection,
+                        binding=evidence.binding,
+                        effective_grants=result_effective,
+                        trigger_kind=ContainmentTriggerKind.AUTHORITY_GRANT_LOSS,
+                        source_fact_kind=(
+                            ContainmentSourceFactKind.AUTHORITY_TRANSITION
+                        ),
+                        source_fact_id=transition.transition_id,
+                        source_fact_sha256=transition.transition_sha256,
+                        authority_time=authority_time,
+                    )
+                    return receipt
+        except _AuthorityChangeRejected as rejection:
+            return self._record_rejected_authority_change(
+                evidence,
+                actor=actor,
+                trace_id=trace_id,
+                trusted_clock=trusted_clock,
+                internal_reason=rejection.reason,
+            )
+        except OptimisticConflictError:
+            return self._record_rejected_authority_change(
+                evidence,
+                actor=actor,
+                trace_id=trace_id,
+                trusted_clock=trusted_clock,
+                internal_reason=ToolAuthorizationInternalReason.AMBIGUOUS_HEAD,
+            )
+        except (StorageError, TaskNotFoundError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("authority change CAS failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("authority change commit failed") from exc
+        if terminal_evidence is not None:
+            raise StorageError(
+                f"authority evidence {terminal_evidence.value} was rejected"
+            )
+        raise StorageError("authority change transaction produced no result")
+
+    def record_authorization_block(
+        self,
+        *,
+        block: ToolAuthorizationBlock,
+        authorization_phase: object,
+        authority_binding: AuthorityBinding,
+        invocation_id: str,
+        request_sha256: str | None,
+        tool_binding_sha256: str,
+        required_grants: tuple[TaskCapabilityGrant, ...],
+        authority_time: AuthorityTime | None = None,
+        trusted_clock: Callable[[], str] | None = None,
+        actor: str,
+        trace_id: str,
+        **_: object,
+    ) -> ToolAuthorizationBlock:
+        """Append one bounded digest-only Tool authorization denial.
+
+        Full records and bounded one-occurrence deltas are chained under the
+        schema-7 write lock.  Once a chain reaches its eight-delta bound, one
+        terminal saturation marker is appended and the public result becomes
+        the generic quota block.  Raw task/principal/resource values are used
+        only long enough to compute the closed digest projection and are never
+        inserted in ``authority_block_audits``.
+        """
+
+        if not isinstance(block, ToolAuthorizationBlock):
+            raise ValidationError("block", "must be ToolAuthorizationBlock")
+        if block.audit_id is not None:
+            return block
+        phase = getattr(authorization_phase, "value", authorization_phase)
+        if phase not in {"prepare", "dispatch"}:
+            raise ValidationError("authorization_phase", "must be prepare or dispatch")
+        if not isinstance(authority_binding, AuthorityBinding):
+            raise ValidationError("authority_binding", "must be AuthorityBinding")
+        if request_sha256 is None or not re.fullmatch(r"[0-9a-f]{64}", request_sha256):
+            raise ValidationError("request_sha256", "must be lowercase SHA-256")
+        if not re.fullmatch(r"[0-9a-f]{64}", tool_binding_sha256):
+            raise ValidationError("tool_binding_sha256", "must be lowercase SHA-256")
+        if authority_time is None and trusted_clock is None:
+            raise ValidationError(
+                "trusted_clock", "requires a trusted clock or captured fixture time"
+            )
+        if authority_time is not None and trusted_clock is not None:
+            raise ValidationError(
+                "trusted_clock", "cannot be combined with captured authority_time"
+            )
+        if authority_time is not None and not isinstance(authority_time, AuthorityTime):
+            raise ValidationError("authority_time", "must be AuthorityTime")
+        if trusted_clock is not None and not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+
+        required = tuple(required_grants)
+        required_sha256, required_count = authority_block_grants_sha256(required)
+        if block.decision is ToolAuthorizationPublicReason.CAPABILITY_REQUIRED:
+            missing_sha256, missing_count = authority_block_grants_sha256(
+                block.missing_grants, missing=True
+            )
+        else:
+            missing_sha256 = None
+            missing_count = None
+
+        project_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.PROJECT, authority_binding.project_id
+        )
+        operation_task_sha256 = operation_task_resource_sha256(
+            authority_binding.operation_task_id
+        )
+        principal_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.STABLE_PRINCIPAL_BINDING,
+            authority_binding.stable_principal_binding_id,
+        )
+        execution_target_sha256 = execution_target_resource_sha256(
+            authority_binding.execution_target_id
+        )
+        binding_sha256 = compute_authority_block_binding_sha256(
+            project_sha256=project_sha256,
+            operation_task_sha256=operation_task_sha256,
+            stable_principal_binding_sha256=principal_sha256,
+            execution_target_sha256=execution_target_sha256,
+            workspace_root_sha256=authority_binding.workspace_root_sha256,
+        )
+        invocation_sha256 = authority_identifier_sha256(
+            AuthorityIdentifierKind.TOOL_INVOCATION, invocation_id
+        )
+        record_kind = AuthorityBlockRecordKind.TOOL_AUTHORIZATION_DENIAL
+        aggregation_key_sha256 = compute_authority_block_aggregation_key_sha256(
+            record_kind=record_kind,
+            public_reason=block.decision,
+            internal_reason=block.internal_reason,
+            binding_sha256=binding_sha256,
+            invocation_id_sha256=invocation_sha256,
+            request_sha256=request_sha256,
+            tool_binding_sha256=tool_binding_sha256,
+            required_grants_sha256=required_sha256,
+            required_grants_count=required_count,
+            missing_grants_sha256=missing_sha256,
+            missing_grants_count=missing_count,
+            authority_action=None,
+            provider_id_sha256=None,
+            provider_key_id_sha256=None,
+            expected_head_transition_sha256=None,
+            receipt_id_sha256=None,
+            presented_receipt_sha256=None,
+            evidence_id_sha256=None,
+            nonce_sha256=None,
+            evidence_observation_sha256=None,
+        )
+        try:
+            owned_connection = self._require_schema7_ready()
+            transaction_scope = (
+                nullcontext(owned_connection)
+                if owned_connection.in_transaction
+                else self._transaction()
+            )
+            with transaction_scope as connection:
+                self._require_schema7_ready()
+                if trusted_clock is not None:
+                    locked_source_now = self._schema7_read_trusted_clock(
+                        trusted_clock=trusted_clock, source_now=None
+                    )
+                    authority_time = self._schema7_capture_authority_time(
+                        connection, locked_source_now
+                    )
+                else:
+                    assert authority_time is not None
+                    self._schema7_require_authority_time(connection, authority_time)
+                window_start = authority_block_window_start(
+                    authority_time.effective_authority_at
+                )
+                task_row = connection.execute(
+                    "SELECT task_id FROM tasks WHERE task_id = ?",
+                    (authority_binding.operation_task_id,),
+                ).fetchone()
+                if task_row is None:
+                    raise TaskNotFoundError(authority_binding.operation_task_id)
+
+                chain = connection.execute(
+                    """
+                    SELECT aggregation_ordinal, record_shape, record_sha256, audit_id
+                    FROM authority_block_audits
+                    WHERE window_start = ? AND record_kind = ?
+                      AND aggregation_key_sha256 = ?
+                    ORDER BY aggregation_ordinal ASC
+                    """,
+                    (window_start, record_kind.value, aggregation_key_sha256),
+                ).fetchall()
+                if chain and (
+                    block.decision
+                    is ToolAuthorizationPublicReason.OPERATION_UNAVAILABLE
+                    and block.internal_reason
+                    is ToolAuthorizationInternalReason.FUTURE_ACTIVATION
+                ):
+                    return replace(block, audit_id=str(chain[0]["audit_id"]))
+                if chain and chain[-1]["record_shape"] == "saturation":
+                    return ToolAuthorizationBlock(
+                        ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+                        ToolAuthorizationInternalReason.QUOTA,
+                        audit_id=str(chain[-1]["audit_id"]),
+                    )
+                self._schema7_authority_block_quota_check(
+                    connection,
+                    authority_time=authority_time,
+                    window_start=window_start,
+                    record_kind=record_kind,
+                    project_sha256=project_sha256,
+                    operation_task_sha256=operation_task_sha256,
+                    principal_sha256=principal_sha256,
+                    aggregation_key_sha256=aggregation_key_sha256,
+                    allow_existing_key=bool(chain),
+                )
+                if not chain:
+                    shape = AuthorityBlockRecordShape.FULL
+                    aggregation_ordinal = 0
+                    previous_sha256 = None
+                elif len(chain) <= 8:
+                    shape = AuthorityBlockRecordShape.DELTA
+                    aggregation_ordinal = len(chain)
+                    previous_sha256 = str(chain[-1]["record_sha256"])
+                else:
+                    shape = AuthorityBlockRecordShape.SATURATION
+                    aggregation_ordinal = len(chain)
+                    previous_sha256 = str(chain[-1]["record_sha256"])
+
+                audit_id = str(uuid4())
+                event_id = str(uuid4())
+                record_sha256 = compute_authority_block_audit_sha256(
+                    audit_id=audit_id,
+                    record_kind=record_kind,
+                    record_shape=shape,
+                    window_start=window_start,
+                    aggregation_key_sha256=aggregation_key_sha256,
+                    aggregation_ordinal=aggregation_ordinal,
+                    public_reason=block.decision,
+                    internal_reason=block.internal_reason,
+                    project_sha256=project_sha256,
+                    operation_task_sha256=operation_task_sha256,
+                    stable_principal_binding_sha256=principal_sha256,
+                    execution_target_sha256=execution_target_sha256,
+                    workspace_root_sha256=authority_binding.workspace_root_sha256,
+                    binding_sha256=binding_sha256,
+                    authority_time=authority_time,
+                    previous_sha256=previous_sha256,
+                    occurrence_count=1,
+                    invocation_id_sha256=invocation_sha256,
+                    request_sha256=request_sha256,
+                    tool_binding_sha256=tool_binding_sha256,
+                    required_grants_sha256=required_sha256,
+                    required_grants_count=required_count,
+                    missing_grants_sha256=missing_sha256,
+                    missing_grants_count=missing_count,
+                    authority_action=None,
+                    provider_id_sha256=None,
+                    provider_key_id_sha256=None,
+                    expected_head_transition_sha256=None,
+                    receipt_id_sha256=None,
+                    presented_receipt_sha256=None,
+                    evidence_id_sha256=None,
+                    nonce_sha256=None,
+                    evidence_observation_sha256=None,
+                    created_at=authority_time.effective_authority_at,
+                    event_id=event_id,
+                )
+                audit = AuthorityBlockAudit(
+                    audit_id=audit_id,
+                    record_kind=record_kind,
+                    record_shape=shape,
+                    window_start=window_start,
+                    aggregation_key_sha256=aggregation_key_sha256,
+                    aggregation_ordinal=aggregation_ordinal,
+                    public_reason=block.decision,
+                    internal_reason=block.internal_reason,
+                    project_sha256=project_sha256,
+                    operation_task_sha256=operation_task_sha256,
+                    stable_principal_binding_sha256=principal_sha256,
+                    execution_target_sha256=execution_target_sha256,
+                    workspace_root_sha256=authority_binding.workspace_root_sha256,
+                    binding_sha256=binding_sha256,
+                    authority_time=authority_time,
+                    previous_sha256=previous_sha256,
+                    occurrence_count=1,
+                    invocation_id_sha256=invocation_sha256,
+                    request_sha256=request_sha256,
+                    tool_binding_sha256=tool_binding_sha256,
+                    required_grants_sha256=required_sha256,
+                    required_grants_count=required_count,
+                    missing_grants_sha256=missing_sha256,
+                    missing_grants_count=missing_count,
+                    authority_action=None,
+                    provider_id_sha256=None,
+                    provider_key_id_sha256=None,
+                    expected_head_transition_sha256=None,
+                    receipt_id_sha256=None,
+                    presented_receipt_sha256=None,
+                    evidence_id_sha256=None,
+                    nonce_sha256=None,
+                    evidence_observation_sha256=None,
+                    created_at=authority_time.effective_authority_at,
+                    event_id=event_id,
+                    record_sha256=record_sha256,
+                )
+                payload_json = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.block_recorded",
+                        "source_kind": "authority_block_audit",
+                        "audit_id": audit.audit_id,
+                        "record_sha256": audit.record_sha256,
+                        "record_kind": audit.record_kind.value,
+                        "record_shape": audit.record_shape.value,
+                        "aggregation_key_sha256": audit.aggregation_key_sha256,
+                        "aggregation_ordinal": audit.aggregation_ordinal,
+                        "operation_task_sha256": audit.operation_task_sha256,
+                        "authority_time_version": audit.authority_time.authority_time_version,
+                    }
+                )
+                event = self._insert_schema7_event(
+                    connection,
+                    event_id=event_id,
+                    task_id=authority_binding.operation_task_id,
+                    event_type="authority.block_recorded",
+                    actor=actor,
+                    trace_id=trace_id,
+                    parent_event_id=None,
+                    payload_json=payload_json,
+                    occurred_at=authority_time.effective_authority_at,
+                    schema_version=EVENT_SCHEMA_VERSION,
+                )
+                global_row = connection.execute(
+                    "SELECT COALESCE(MAX(global_sequence), 0) + 1 AS value FROM authority_block_audits"
+                ).fetchone()
+                if global_row is None or type(global_row["value"]) is not int:
+                    raise StorageError("authority denial sequence allocation failed")
+                connection.execute(
+                    """
+                    INSERT INTO authority_block_audits (
+                        audit_id, audit_schema_version, record_kind,
+                        record_shape, window_start, aggregation_key_sha256,
+                        aggregation_ordinal, public_reason, internal_reason,
+                        project_sha256, operation_task_sha256,
+                        stable_principal_binding_sha256,
+                        execution_target_sha256, workspace_root_sha256,
+                        binding_sha256, source_now,
+                        authority_time_high_water_before,
+                        effective_authority_at, authority_time_high_water_after,
+                        authority_time_version, previous_sha256, global_sequence,
+                        occurrence_count, invocation_id_sha256, request_sha256,
+                        tool_binding_sha256, required_grants_sha256,
+                        required_grants_count, missing_grants_sha256,
+                        missing_grants_count, authority_action,
+                        provider_id_sha256, provider_key_id_sha256,
+                        expected_head_transition_sha256, receipt_id_sha256,
+                        presented_receipt_sha256, evidence_id_sha256,
+                        nonce_sha256, evidence_observation_sha256, created_at,
+                        event_id, event_sequence, record_sha256
+                    ) VALUES (
+                        ?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                    )
+                    """,
+                    (
+                        audit.audit_id,
+                        audit.record_kind.value,
+                        audit.record_shape.value,
+                        audit.window_start,
+                        audit.aggregation_key_sha256,
+                        audit.aggregation_ordinal,
+                        audit.public_reason.value,
+                        audit.internal_reason.value,
+                        audit.project_sha256,
+                        audit.operation_task_sha256,
+                        audit.stable_principal_binding_sha256,
+                        audit.execution_target_sha256,
+                        audit.workspace_root_sha256,
+                        audit.binding_sha256,
+                        audit.authority_time.source_now,
+                        audit.authority_time.authority_time_high_water_before,
+                        audit.authority_time.effective_authority_at,
+                        audit.authority_time.authority_time_high_water_after,
+                        audit.authority_time.authority_time_version,
+                        audit.previous_sha256,
+                        global_row["value"],
+                        audit.occurrence_count,
+                        audit.invocation_id_sha256,
+                        audit.request_sha256,
+                        audit.tool_binding_sha256,
+                        audit.required_grants_sha256,
+                        audit.required_grants_count,
+                        audit.missing_grants_sha256,
+                        audit.missing_grants_count,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        audit.created_at,
+                        audit.event_id,
+                        event.sequence,
+                        audit.record_sha256,
+                    ),
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    authority_time,
+                    last_fact_kind="authority_block_audit",
+                    last_fact_id=audit.audit_id,
+                    last_fact_sha256=audit.record_sha256,
+                )
+                if shape is AuthorityBlockRecordShape.SATURATION:
+                    return ToolAuthorizationBlock(
+                        ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+                        ToolAuthorizationInternalReason.QUOTA,
+                        audit_id=audit.audit_id,
+                    )
+                return replace(block, audit_id=audit.audit_id)
+        except (
+            OptimisticConflictError,
+            StorageError,
+            TaskNotFoundError,
+            ValidationError,
+        ):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("authority denial audit invariant failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("authority denial audit commit failed") from exc
+
+    @staticmethod
+    def _insert_authority_expiry_observation(
+        connection: sqlite3.Connection,
+        observation: AuthorityExpiryObservation,
+        *,
+        event_sequence: int,
+    ) -> None:
+        if not isinstance(observation, AuthorityExpiryObservation):
+            raise ValidationError(
+                "observation", "must be AuthorityExpiryObservation"
+            )
+        expected_json, expected_sha = authority_head_snapshot_facts(
+            observation.expected_head
+        )
+        values: dict[str, object] = {
+            "observation_id": observation.observation_id,
+            "observation_schema_version": 1,
+            "lease_family_id": observation.lease_family_id,
+            "operation_task_id": observation.operation_task_id,
+            "expected_head_json": expected_json,
+            "expected_head_sha256": expected_sha,
+            "result_head_json": observation.result_head.canonical_json,
+            "result_head_sha256": observation.result_head.result_head_sha256,
+        }
+        for prefix, grants in (
+            ("prior_selected", observation.prior_selected_grants),
+            ("prior_effective", observation.prior_effective_grants),
+            ("result_selected", observation.result_selected_grants),
+            ("result_effective", observation.result_effective_grants),
+        ):
+            _, canonical, digest, count = task_capability_grant_facts(grants)
+            values[f"{prefix}_grants_json"] = canonical
+            values[f"{prefix}_grants_sha256"] = digest
+            values[f"{prefix}_grants_count"] = count
+        values.update(
+            {
+                "expired_lease_sha256": observation.expired_lease_sha256,
+                "source_now": observation.authority_time.source_now,
+                "authority_time_high_water_before": observation.authority_time.authority_time_high_water_before,
+                "effective_authority_at": observation.authority_time.effective_authority_at,
+                "authority_time_high_water_after": observation.authority_time.authority_time_high_water_after,
+                "authority_time_version": observation.authority_time.authority_time_version,
+                "observation_ordinal": observation.observation_ordinal,
+                "previous_sha256": observation.previous_sha256,
+                "authority_transition_id": observation.authority_transition_id,
+                "authority_audit_event_id": observation.authority_audit_event_id,
+                "authority_audit_event_sequence": event_sequence,
+                "observation_sha256": observation.observation_sha256,
+            }
+        )
+        columns = tuple(values)
+        connection.execute(
+            f"INSERT INTO authority_expiry_observations ({','.join(columns)}) "
+            f"VALUES ({','.join('?' for _ in columns)})",
+            tuple(values[column] for column in columns),
+        )
+
+    def _observe_authority_expiry(
+        self,
+        binding: AuthorityBinding,
+        *,
+        trusted_clock: Callable[[], str],
+        actor: str,
+        trace_id: str,
+    ) -> AuthorityExpiryObservation:
+        """Advance one expired active head to ``expired_observed`` exactly once."""
+
+        if not isinstance(binding, AuthorityBinding):
+            raise ValidationError("binding", "must be AuthorityBinding")
+        if not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+        try:
+            with self._transaction() as connection:
+                self._require_schema7_ready()
+                locked_source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, locked_source_now
+                )
+                current = self.read_current_task_authority(binding)
+                if current is None:
+                    raise ValidationError("binding", "has no current authority")
+                lease, head = current
+                if (
+                    head.head_kind is not AuthorityHeadKind.ACTIVE
+                    or lease.effective_grants(
+                        head, authority_time.effective_authority_at
+                    )
+                ):
+                    raise ValidationError(
+                        "authority", "head is not an expired active lease"
+                    )
+                ordinal_row = connection.execute(
+                    """
+                    SELECT count(*) AS count, max(observation_sha256) AS ignored
+                    FROM authority_expiry_observations
+                    WHERE lease_family_id = ?
+                    """,
+                    (lease.lease_family_id,),
+                ).fetchone()
+                if ordinal_row is None or type(ordinal_row["count"]) is not int:
+                    raise StorageError("expiry observation ordinal allocation failed")
+                observation_ordinal = int(ordinal_row["count"])
+                previous_row = connection.execute(
+                    """
+                    SELECT observation_sha256
+                    FROM authority_expiry_observations
+                    WHERE lease_family_id = ?
+                    ORDER BY observation_ordinal DESC LIMIT 1
+                    """,
+                    (lease.lease_family_id,),
+                ).fetchone()
+                previous_sha256 = (
+                    None
+                    if previous_row is None
+                    else str(previous_row["observation_sha256"])
+                )
+                observation_id = str(uuid4())
+                transition_id = str(uuid4())
+                event_id = str(uuid4())
+                result_head = AuthorityHeadResultIntent(
+                    head_kind=AuthorityHeadKind.EXPIRED_OBSERVED,
+                    selected_lease_version_id=lease.lease_version_id,
+                    selected_lease_sha256=lease.lease_sha256,
+                    selected_lease_version=lease.lease_version,
+                    head_ordinal=head.head_ordinal + 1,
+                    head_transition_id=transition_id,
+                )
+                observation_sha256 = compute_authority_expiry_observation_sha256(
+                    observation_id=observation_id,
+                    lease_family_id=lease.lease_family_id,
+                    operation_task_id=lease.binding.operation_task_id,
+                    expected_head=head,
+                    result_head=result_head,
+                    prior_selected_grants=lease.grants,
+                    prior_effective_grants=(),
+                    result_selected_grants=lease.grants,
+                    result_effective_grants=(),
+                    expired_lease_sha256=lease.lease_sha256,
+                    authority_time=authority_time,
+                    observation_ordinal=observation_ordinal,
+                    previous_sha256=previous_sha256,
+                    authority_transition_id=transition_id,
+                    authority_audit_event_id=event_id,
+                )
+                observation = AuthorityExpiryObservation(
+                    observation_id=observation_id,
+                    lease_family_id=lease.lease_family_id,
+                    operation_task_id=lease.binding.operation_task_id,
+                    expected_head=head,
+                    result_head=result_head,
+                    prior_selected_grants=lease.grants,
+                    prior_effective_grants=(),
+                    result_selected_grants=lease.grants,
+                    result_effective_grants=(),
+                    expired_lease_sha256=lease.lease_sha256,
+                    authority_time=authority_time,
+                    observation_ordinal=observation_ordinal,
+                    previous_sha256=previous_sha256,
+                    authority_transition_id=transition_id,
+                    authority_audit_event_id=event_id,
+                    observation_sha256=observation_sha256,
+                )
+                transition_sha256 = compute_authority_transition_sha256(
+                    transition_id=transition_id,
+                    lease_family_id=lease.lease_family_id,
+                    operation_task_id=lease.binding.operation_task_id,
+                    head_ordinal=head.head_ordinal + 1,
+                    from_head_kind=head.head_kind,
+                    to_head_kind=AuthorityHeadKind.EXPIRED_OBSERVED,
+                    action=AuthorityAction.OBSERVE_EXPIRY,
+                    expected_head=head,
+                    result_head=result_head,
+                    selected_lease_version_id=lease.lease_version_id,
+                    selected_lease_sha256=lease.lease_sha256,
+                    receipt_id=None,
+                    receipt_sha256=None,
+                    expiry_observation_id=observation_id,
+                    expiry_observation_sha256=observation_sha256,
+                    authority_time=authority_time,
+                    actor=actor,
+                    trace_id=trace_id,
+                    event_id=event_id,
+                    previous_sha256=head.head_transition_sha256,
+                )
+                transition = AuthorityTransition(
+                    transition_id=transition_id,
+                    lease_family_id=lease.lease_family_id,
+                    operation_task_id=lease.binding.operation_task_id,
+                    head_ordinal=head.head_ordinal + 1,
+                    from_head_kind=head.head_kind,
+                    to_head_kind=AuthorityHeadKind.EXPIRED_OBSERVED,
+                    action=AuthorityAction.OBSERVE_EXPIRY,
+                    expected_head=head,
+                    result_head=result_head,
+                    selected_lease_version_id=lease.lease_version_id,
+                    selected_lease_sha256=lease.lease_sha256,
+                    receipt_id=None,
+                    receipt_sha256=None,
+                    expiry_observation_id=observation_id,
+                    expiry_observation_sha256=observation_sha256,
+                    authority_time=authority_time,
+                    actor=actor,
+                    trace_id=trace_id,
+                    event_id=event_id,
+                    previous_sha256=head.head_transition_sha256,
+                    transition_sha256=transition_sha256,
+                )
+                payload_json = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.lifecycle_transitioned",
+                        "source_kind": "task_capability_transition",
+                        "transition_id": transition.transition_id,
+                        "transition_sha256": transition.transition_sha256,
+                        "lease_family_id": transition.lease_family_id,
+                        "head_ordinal": transition.head_ordinal,
+                        "action": transition.action.value,
+                        "receipt_id": None,
+                        "receipt_sha256": None,
+                        "expiry_observation_id": observation.observation_id,
+                        "expiry_observation_sha256": observation.observation_sha256,
+                        "authority_time_version": authority_time.authority_time_version,
+                    }
+                )
+                event = self._insert_schema7_event(
+                    connection,
+                    event_id=event_id,
+                    task_id=binding.operation_task_id,
+                    event_type="authority.lifecycle_transitioned",
+                    actor=actor,
+                    trace_id=trace_id,
+                    parent_event_id=None,
+                    payload_json=payload_json,
+                    occurred_at=authority_time.effective_authority_at,
+                    schema_version=EVENT_SCHEMA_VERSION,
+                )
+                self._insert_authority_expiry_observation(
+                    connection, observation, event_sequence=event.sequence
+                )
+                self._insert_authority_transition(
+                    connection, transition, event_sequence=event.sequence
+                )
+                self._cas_task_capability_head(
+                    connection, binding=binding, transition=transition
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    authority_time,
+                    last_fact_kind="expiry_observation",
+                    last_fact_id=observation.observation_id,
+                    last_fact_sha256=observation.observation_sha256,
+                )
+                self._schema7_contain_authority_loss(
+                    connection,
+                    binding=binding,
+                    effective_grants=(),
+                    trigger_kind=ContainmentTriggerKind.AUTHORITY_TIME_EXPIRED,
+                    source_fact_kind=(
+                        ContainmentSourceFactKind.AUTHORITY_EXPIRY_OBSERVATION
+                    ),
+                    source_fact_id=observation.observation_id,
+                    source_fact_sha256=observation.observation_sha256,
+                    authority_time=authority_time,
+                )
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("authority expiry foreign-key check failed")
+                return observation
+        except (StorageError, ValidationError, OptimisticConflictError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("authority expiry invariant failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("authority expiry commit failed") from exc
+
+    def _commit_principal_binding_rotation(
+        self,
+        evidence: PrincipalBindingRotationEvidence,
+        *,
+        actor: str,
+        trace_id: str,
+        trusted_clock: Callable[[], str],
+    ) -> PrincipalBindingObservation:
+        """Verify locked rotation history and persist one neutral observation."""
+
+        if not isinstance(evidence, PrincipalBindingRotationEvidence):
+            raise ValidationError(
+                "evidence", "must be PrincipalBindingRotationEvidence"
+            )
+        if not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+        old_binding = AuthorityBinding(
+            project_id=evidence.binding.project_id,
+            operation_task_id=evidence.binding.operation_task_id,
+            stable_principal_binding_id=evidence.binding.stable_principal_binding_id,
+            principal_binding_hmac_key_id=(
+                evidence.old_principal_binding_hmac_key_id
+            ),
+            principal_binding_hmac_sha256=(
+                evidence.old_principal_binding_hmac_sha256
+            ),
+            execution_target_id=evidence.binding.execution_target_id,
+            workspace_root_sha256=evidence.binding.workspace_root_sha256,
+        )
+        try:
+            with self._transaction() as connection:
+                self._require_schema7_ready()
+                locked_source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, locked_source_now
+                )
+                issued = datetime.strptime(
+                    evidence.evidence_issued_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+                ).replace(tzinfo=timezone.utc)
+                effective = datetime.strptime(
+                    authority_time.effective_authority_at,
+                    "%Y-%m-%dT%H:%M:%S.%fZ",
+                ).replace(tzinfo=timezone.utc)
+                expires = datetime.strptime(
+                    evidence.evidence_expires_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+                ).replace(tzinfo=timezone.utc)
+                if not issued <= effective < expires:
+                    raise ValidationError(
+                        "rotation_evidence", "is not effective at trusted time"
+                    )
+
+                current = self.read_current_task_authority(old_binding)
+                if (
+                    current is None
+                    or current[0].lease_family_id != evidence.lease_family_id
+                    or current[1] != evidence.expected_current_head
+                ):
+                    raise OptimisticConflictError(
+                        evidence.binding.operation_task_id,
+                        evidence.expected_current_head.head_ordinal,
+                        -1 if current is None else current[1].head_ordinal,
+                    )
+                lease, head = current
+                latest_binding_row = connection.execute(
+                    """
+                    SELECT new_provider_id, new_provider_key_id,
+                           new_principal_binding_hmac_key_id,
+                           new_principal_binding_hmac_sha256
+                    FROM principal_binding_observations
+                    WHERE lease_family_id=?
+                    ORDER BY observation_ordinal DESC LIMIT 1
+                    """,
+                    (evidence.lease_family_id,),
+                ).fetchone()
+                if latest_binding_row is None:
+                    provider_row = connection.execute(
+                        """
+                        SELECT provider_id, provider_key_id
+                        FROM authority_receipts WHERE receipt_id=?
+                        """,
+                        (lease.receipt_id,),
+                    ).fetchone()
+                    if provider_row is None:
+                        raise StorageError(
+                            "principal-binding source receipt is unavailable"
+                        )
+                    expected_old = (
+                        provider_row["provider_id"],
+                        provider_row["provider_key_id"],
+                        lease.binding.principal_binding_hmac_key_id,
+                        lease.binding.principal_binding_hmac_sha256,
+                    )
+                else:
+                    expected_old = tuple(latest_binding_row)
+                presented_old = (
+                    evidence.old_provider_id,
+                    evidence.old_provider_key_id,
+                    evidence.old_principal_binding_hmac_key_id,
+                    evidence.old_principal_binding_hmac_sha256,
+                )
+                if presented_old != expected_old:
+                    raise ValidationError(
+                        "rotation_evidence",
+                        "old provider/HMAC projection is not current",
+                    )
+                trusted_equality = (
+                    compute_trusted_principal_binding_equality_sha256(
+                        lease_family_id=evidence.lease_family_id,
+                        binding=evidence.binding,
+                        old_provider_id=evidence.old_provider_id,
+                        old_provider_key_id=evidence.old_provider_key_id,
+                        old_principal_binding_hmac_key_id=(
+                            evidence.old_principal_binding_hmac_key_id
+                        ),
+                        old_principal_binding_hmac_sha256=(
+                            evidence.old_principal_binding_hmac_sha256
+                        ),
+                        new_provider_id=evidence.new_provider_id,
+                        new_provider_key_id=evidence.new_provider_key_id,
+                        new_principal_binding_hmac_key_id=(
+                            evidence.new_principal_binding_hmac_key_id
+                        ),
+                        new_principal_binding_hmac_sha256=(
+                            evidence.new_principal_binding_hmac_sha256
+                        ),
+                        current_head=head,
+                    )
+                )
+                if trusted_equality != evidence.trusted_equality_claim_sha256:
+                    raise ValidationError(
+                        "trusted_equality_claim_sha256",
+                        "does not match locked authority head",
+                    )
+                ordinal_row = connection.execute(
+                    """
+                    SELECT count(*) AS count
+                    FROM principal_binding_observations
+                    WHERE lease_family_id=?
+                    """,
+                    (evidence.lease_family_id,),
+                ).fetchone()
+                previous_row = connection.execute(
+                    """
+                    SELECT observation_sha256
+                    FROM principal_binding_observations
+                    WHERE lease_family_id=?
+                    ORDER BY observation_ordinal DESC LIMIT 1
+                    """,
+                    (evidence.lease_family_id,),
+                ).fetchone()
+                if ordinal_row is None or type(ordinal_row["count"]) is not int:
+                    raise StorageError(
+                        "principal-binding observation ordinal allocation failed"
+                    )
+                observation_ordinal = int(ordinal_row["count"])
+                previous_sha256 = (
+                    None
+                    if previous_row is None
+                    else str(previous_row["observation_sha256"])
+                )
+                event_id = str(uuid4())
+                observation_sha256 = (
+                    compute_principal_binding_observation_sha256(
+                        observation_id=evidence.observation_id,
+                        lease_family_id=evidence.lease_family_id,
+                        binding=evidence.binding,
+                        old_provider_id=evidence.old_provider_id,
+                        old_provider_key_id=evidence.old_provider_key_id,
+                        old_principal_binding_hmac_key_id=(
+                            evidence.old_principal_binding_hmac_key_id
+                        ),
+                        old_principal_binding_hmac_sha256=(
+                            evidence.old_principal_binding_hmac_sha256
+                        ),
+                        new_provider_id=evidence.new_provider_id,
+                        new_provider_key_id=evidence.new_provider_key_id,
+                        new_principal_binding_hmac_key_id=(
+                            evidence.new_principal_binding_hmac_key_id
+                        ),
+                        new_principal_binding_hmac_sha256=(
+                            evidence.new_principal_binding_hmac_sha256
+                        ),
+                        trusted_equality_evidence_sha256=trusted_equality,
+                        current_head=head,
+                        authority_time=authority_time,
+                        actor=actor,
+                        trace_id=trace_id,
+                        observation_ordinal=observation_ordinal,
+                        previous_sha256=previous_sha256,
+                        event_id=event_id,
+                    )
+                )
+                observation = PrincipalBindingObservation(
+                    observation_id=evidence.observation_id,
+                    lease_family_id=evidence.lease_family_id,
+                    binding=evidence.binding,
+                    old_provider_id=evidence.old_provider_id,
+                    old_provider_key_id=evidence.old_provider_key_id,
+                    old_principal_binding_hmac_key_id=(
+                        evidence.old_principal_binding_hmac_key_id
+                    ),
+                    old_principal_binding_hmac_sha256=(
+                        evidence.old_principal_binding_hmac_sha256
+                    ),
+                    new_provider_id=evidence.new_provider_id,
+                    new_provider_key_id=evidence.new_provider_key_id,
+                    new_principal_binding_hmac_key_id=(
+                        evidence.new_principal_binding_hmac_key_id
+                    ),
+                    new_principal_binding_hmac_sha256=(
+                        evidence.new_principal_binding_hmac_sha256
+                    ),
+                    trusted_equality_evidence_sha256=trusted_equality,
+                    current_head=head,
+                    authority_time=authority_time,
+                    actor=actor,
+                    trace_id=trace_id,
+                    observation_ordinal=observation_ordinal,
+                    previous_sha256=previous_sha256,
+                    event_id=event_id,
+                    observation_sha256=observation_sha256,
+                )
+                payload_json = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.principal_binding_observed",
+                        "source_kind": "principal_binding_observation",
+                        "observation_id": observation.observation_id,
+                        "observation_sha256": observation.observation_sha256,
+                        "lease_family_id": observation.lease_family_id,
+                        "observation_ordinal": observation.observation_ordinal,
+                        "current_head_transition_id": head.head_transition_id,
+                        "current_head_transition_sha256": (
+                            head.head_transition_sha256
+                        ),
+                        "authority_time_version": (
+                            authority_time.authority_time_version
+                        ),
+                    }
+                )
+                event = self._insert_schema7_event(
+                    connection,
+                    event_id=event_id,
+                    task_id=evidence.binding.operation_task_id,
+                    event_type="authority.principal_binding_observed",
+                    actor=actor,
+                    trace_id=trace_id,
+                    parent_event_id=None,
+                    payload_json=payload_json,
+                    occurred_at=authority_time.effective_authority_at,
+                    schema_version=EVENT_SCHEMA_VERSION,
+                )
+                current_head_json, current_head_sha = authority_head_snapshot_facts(
+                    head
+                )
+                values: dict[str, object] = {
+                    "observation_id": observation.observation_id,
+                    "observation_schema_version": 1,
+                    "lease_family_id": observation.lease_family_id,
+                    "project_id": observation.binding.project_id,
+                    "operation_task_id": observation.binding.operation_task_id,
+                    "stable_principal_binding_id": observation.binding.stable_principal_binding_id,
+                    "execution_target_id": observation.binding.execution_target_id,
+                    "workspace_root_sha256": observation.binding.workspace_root_sha256,
+                    "old_provider_id": observation.old_provider_id,
+                    "old_provider_key_id": observation.old_provider_key_id,
+                    "old_principal_binding_hmac_key_id": observation.old_principal_binding_hmac_key_id,
+                    "old_principal_binding_hmac_sha256": observation.old_principal_binding_hmac_sha256,
+                    "new_provider_id": observation.new_provider_id,
+                    "new_provider_key_id": observation.new_provider_key_id,
+                    "new_principal_binding_hmac_key_id": observation.new_principal_binding_hmac_key_id,
+                    "new_principal_binding_hmac_sha256": observation.new_principal_binding_hmac_sha256,
+                    "trusted_equality_evidence_sha256": observation.trusted_equality_evidence_sha256,
+                    "current_head_json": current_head_json,
+                    "current_head_sha256": current_head_sha,
+                    "current_head_ordinal": head.head_ordinal,
+                    "current_head_transition_id": head.head_transition_id,
+                    "current_head_transition_sha256": head.head_transition_sha256,
+                    "source_now": authority_time.source_now,
+                    "authority_time_high_water_before": authority_time.authority_time_high_water_before,
+                    "effective_authority_at": authority_time.effective_authority_at,
+                    "authority_time_high_water_after": authority_time.authority_time_high_water_after,
+                    "authority_time_version": authority_time.authority_time_version,
+                    "actor": actor,
+                    "trace_id": trace_id,
+                    "observation_ordinal": observation_ordinal,
+                    "previous_sha256": previous_sha256,
+                    "event_id": event_id,
+                    "event_sequence": event.sequence,
+                    "observation_sha256": observation_sha256,
+                }
+                columns = tuple(values)
+                connection.execute(
+                    f"INSERT INTO principal_binding_observations ({','.join(columns)}) "
+                    f"VALUES ({','.join('?' for _ in columns)})",
+                    tuple(values[column] for column in columns),
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    authority_time,
+                    last_fact_kind="principal_binding_observation",
+                    last_fact_id=observation.observation_id,
+                    last_fact_sha256=observation.observation_sha256,
+                )
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError(
+                        "principal-binding observation foreign-key check failed"
+                    )
+                return observation
+        except (StorageError, ValidationError, OptimisticConflictError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError(
+                "principal-binding rotation invariant failed"
+            ) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("principal-binding rotation commit failed") from exc
+
+    def _commit_principal_binding_observation(
+        self,
+        observation: PrincipalBindingObservation,
+        *,
+        trusted_clock: Callable[[], str] | None = None,
+    ) -> PrincipalBindingObservation:
+        """Persist one trusted HMAC-key rotation without changing authority."""
+
+        if not isinstance(observation, PrincipalBindingObservation):
+            raise ValidationError(
+                "observation", "must be PrincipalBindingObservation"
+            )
+        if trusted_clock is not None and not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+        if (
+            observation.binding.principal_binding_hmac_key_id
+            != observation.new_principal_binding_hmac_key_id
+            or observation.binding.principal_binding_hmac_sha256
+            != observation.new_principal_binding_hmac_sha256
+        ):
+            raise ValidationError(
+                "binding", "must carry the observation's new HMAC projection"
+            )
+        old_binding = AuthorityBinding(
+            project_id=observation.binding.project_id,
+            operation_task_id=observation.binding.operation_task_id,
+            stable_principal_binding_id=observation.binding.stable_principal_binding_id,
+            principal_binding_hmac_key_id=observation.old_principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=observation.old_principal_binding_hmac_sha256,
+            execution_target_id=observation.binding.execution_target_id,
+            workspace_root_sha256=observation.binding.workspace_root_sha256,
+        )
+        try:
+            with self._transaction() as connection:
+                self._require_schema7_ready()
+                if trusted_clock is None:
+                    self._schema7_require_authority_time(
+                        connection, observation.authority_time
+                    )
+                    authority_time = observation.authority_time
+                else:
+                    locked_source_now = self._schema7_read_trusted_clock(
+                        trusted_clock=trusted_clock, source_now=None
+                    )
+                    authority_time = self._schema7_capture_authority_time(
+                        connection, locked_source_now
+                    )
+                current = self.read_current_task_authority(old_binding)
+                if (
+                    current is None
+                    or current[1] != observation.current_head
+                    or current[0].lease_family_id != observation.lease_family_id
+                ):
+                    raise OptimisticConflictError(
+                        observation.binding.operation_task_id,
+                        observation.current_head.head_ordinal,
+                        -1 if current is None else current[1].head_ordinal,
+                    )
+                latest_binding_row = connection.execute(
+                    """
+                    SELECT new_provider_id, new_provider_key_id,
+                           new_principal_binding_hmac_key_id,
+                           new_principal_binding_hmac_sha256
+                    FROM principal_binding_observations
+                    WHERE lease_family_id=?
+                    ORDER BY observation_ordinal DESC LIMIT 1
+                    """,
+                    (observation.lease_family_id,),
+                ).fetchone()
+                if latest_binding_row is None:
+                    provider_row = connection.execute(
+                        """
+                        SELECT provider_id, provider_key_id
+                        FROM authority_receipts WHERE receipt_id=?
+                        """,
+                        (current[0].receipt_id,),
+                    ).fetchone()
+                    if provider_row is None:
+                        raise StorageError(
+                            "principal-binding source receipt is unavailable"
+                        )
+                    expected_old = (
+                        provider_row["provider_id"],
+                        provider_row["provider_key_id"],
+                        current[0].binding.principal_binding_hmac_key_id,
+                        current[0].binding.principal_binding_hmac_sha256,
+                    )
+                else:
+                    expected_old = tuple(latest_binding_row)
+                presented_old = (
+                    observation.old_provider_id,
+                    observation.old_provider_key_id,
+                    observation.old_principal_binding_hmac_key_id,
+                    observation.old_principal_binding_hmac_sha256,
+                )
+                if presented_old != expected_old:
+                    raise ValidationError(
+                        "observation", "old provider/HMAC projection is not current"
+                    )
+                ordinal_row = connection.execute(
+                    """
+                    SELECT count(*) AS count
+                    FROM principal_binding_observations
+                    WHERE lease_family_id = ?
+                    """,
+                    (observation.lease_family_id,),
+                ).fetchone()
+                previous_row = connection.execute(
+                    """
+                    SELECT observation_sha256
+                    FROM principal_binding_observations
+                    WHERE lease_family_id = ?
+                    ORDER BY observation_ordinal DESC LIMIT 1
+                    """,
+                    (observation.lease_family_id,),
+                ).fetchone()
+                expected_ordinal = int(ordinal_row["count"])
+                expected_previous = (
+                    None
+                    if previous_row is None
+                    else str(previous_row["observation_sha256"])
+                )
+                observation_sha256 = compute_principal_binding_observation_sha256(
+                    observation_id=observation.observation_id,
+                    lease_family_id=observation.lease_family_id,
+                    binding=observation.binding,
+                    old_provider_id=observation.old_provider_id,
+                    old_provider_key_id=observation.old_provider_key_id,
+                    old_principal_binding_hmac_key_id=(
+                        observation.old_principal_binding_hmac_key_id
+                    ),
+                    old_principal_binding_hmac_sha256=(
+                        observation.old_principal_binding_hmac_sha256
+                    ),
+                    new_provider_id=observation.new_provider_id,
+                    new_provider_key_id=observation.new_provider_key_id,
+                    new_principal_binding_hmac_key_id=(
+                        observation.new_principal_binding_hmac_key_id
+                    ),
+                    new_principal_binding_hmac_sha256=(
+                        observation.new_principal_binding_hmac_sha256
+                    ),
+                    trusted_equality_evidence_sha256=(
+                        observation.trusted_equality_evidence_sha256
+                    ),
+                    current_head=current[1],
+                    authority_time=authority_time,
+                    actor=observation.actor,
+                    trace_id=observation.trace_id,
+                    observation_ordinal=expected_ordinal,
+                    previous_sha256=expected_previous,
+                    event_id=observation.event_id,
+                )
+                observation = PrincipalBindingObservation(
+                    observation_id=observation.observation_id,
+                    lease_family_id=observation.lease_family_id,
+                    binding=observation.binding,
+                    old_provider_id=observation.old_provider_id,
+                    old_provider_key_id=observation.old_provider_key_id,
+                    old_principal_binding_hmac_key_id=(
+                        observation.old_principal_binding_hmac_key_id
+                    ),
+                    old_principal_binding_hmac_sha256=(
+                        observation.old_principal_binding_hmac_sha256
+                    ),
+                    new_provider_id=observation.new_provider_id,
+                    new_provider_key_id=observation.new_provider_key_id,
+                    new_principal_binding_hmac_key_id=(
+                        observation.new_principal_binding_hmac_key_id
+                    ),
+                    new_principal_binding_hmac_sha256=(
+                        observation.new_principal_binding_hmac_sha256
+                    ),
+                    trusted_equality_evidence_sha256=(
+                        observation.trusted_equality_evidence_sha256
+                    ),
+                    current_head=current[1],
+                    authority_time=authority_time,
+                    actor=observation.actor,
+                    trace_id=observation.trace_id,
+                    observation_ordinal=expected_ordinal,
+                    previous_sha256=expected_previous,
+                    event_id=observation.event_id,
+                    observation_sha256=observation_sha256,
+                )
+                payload_json = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.principal_binding_observed",
+                        "source_kind": "principal_binding_observation",
+                        "observation_id": observation.observation_id,
+                        "observation_sha256": observation.observation_sha256,
+                        "lease_family_id": observation.lease_family_id,
+                        "observation_ordinal": observation.observation_ordinal,
+                        "current_head_transition_id": observation.current_head.head_transition_id,
+                        "current_head_transition_sha256": observation.current_head.head_transition_sha256,
+                        "authority_time_version": observation.authority_time.authority_time_version,
+                    }
+                )
+                event = self._insert_schema7_event(
+                    connection,
+                    event_id=observation.event_id,
+                    task_id=observation.binding.operation_task_id,
+                    event_type="authority.principal_binding_observed",
+                    actor=observation.actor,
+                    trace_id=observation.trace_id,
+                    parent_event_id=None,
+                    payload_json=payload_json,
+                    occurred_at=observation.authority_time.effective_authority_at,
+                    schema_version=EVENT_SCHEMA_VERSION,
+                )
+                current_head_json, current_head_sha = authority_head_snapshot_facts(
+                    observation.current_head
+                )
+                values: dict[str, object] = {
+                    "observation_id": observation.observation_id,
+                    "observation_schema_version": 1,
+                    "lease_family_id": observation.lease_family_id,
+                    "project_id": observation.binding.project_id,
+                    "operation_task_id": observation.binding.operation_task_id,
+                    "stable_principal_binding_id": observation.binding.stable_principal_binding_id,
+                    "execution_target_id": observation.binding.execution_target_id,
+                    "workspace_root_sha256": observation.binding.workspace_root_sha256,
+                    "old_provider_id": observation.old_provider_id,
+                    "old_provider_key_id": observation.old_provider_key_id,
+                    "old_principal_binding_hmac_key_id": observation.old_principal_binding_hmac_key_id,
+                    "old_principal_binding_hmac_sha256": observation.old_principal_binding_hmac_sha256,
+                    "new_provider_id": observation.new_provider_id,
+                    "new_provider_key_id": observation.new_provider_key_id,
+                    "new_principal_binding_hmac_key_id": observation.new_principal_binding_hmac_key_id,
+                    "new_principal_binding_hmac_sha256": observation.new_principal_binding_hmac_sha256,
+                    "trusted_equality_evidence_sha256": observation.trusted_equality_evidence_sha256,
+                    "current_head_json": current_head_json,
+                    "current_head_sha256": current_head_sha,
+                    "current_head_ordinal": observation.current_head.head_ordinal,
+                    "current_head_transition_id": observation.current_head.head_transition_id,
+                    "current_head_transition_sha256": observation.current_head.head_transition_sha256,
+                    "source_now": observation.authority_time.source_now,
+                    "authority_time_high_water_before": observation.authority_time.authority_time_high_water_before,
+                    "effective_authority_at": observation.authority_time.effective_authority_at,
+                    "authority_time_high_water_after": observation.authority_time.authority_time_high_water_after,
+                    "authority_time_version": observation.authority_time.authority_time_version,
+                    "actor": observation.actor,
+                    "trace_id": observation.trace_id,
+                    "observation_ordinal": observation.observation_ordinal,
+                    "previous_sha256": observation.previous_sha256,
+                    "event_id": observation.event_id,
+                    "event_sequence": event.sequence,
+                    "observation_sha256": observation.observation_sha256,
+                }
+                columns = tuple(values)
+                connection.execute(
+                    f"INSERT INTO principal_binding_observations ({','.join(columns)}) "
+                    f"VALUES ({','.join('?' for _ in columns)})",
+                    tuple(values[column] for column in columns),
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    observation.authority_time,
+                    last_fact_kind="principal_binding_observation",
+                    last_fact_id=observation.observation_id,
+                    last_fact_sha256=observation.observation_sha256,
+                )
+                return observation
+        except (StorageError, ValidationError, OptimisticConflictError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("principal-binding observation invariant failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("principal-binding observation commit failed") from exc
+
+    @staticmethod
+    def _schema7_grants_from_json(value: object) -> tuple[TaskCapabilityGrant, ...]:
+        if type(value) is not str or _harness_canonical_json(value) != value:
+            raise StorageError("persisted authority grants JSON is invalid")
+        try:
+            parsed = json.loads(value)
+            if not isinstance(parsed, list):
+                raise TypeError
+            grants = tuple(
+                TaskCapabilityGrant(
+                    capability=TaskCapability(item["capability"]),
+                    resource_kind=AuthorityResourceKind(item["resource_kind"]),
+                    resource_identity_digest=item["resource_identity_digest"],
+                )
+                for item in parsed
+                if isinstance(item, dict)
+                and set(item)
+                == {"capability", "resource_kind", "resource_identity_digest"}
+            )
+            if len(grants) != len(parsed):
+                raise TypeError
+            return grants
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted authority grant tuple is invalid") from exc
+
+    @staticmethod
+    def _schema7_authority_time_from_row(row: sqlite3.Row) -> AuthorityTime:
+        """Rebuild one trusted-time tuple without accepting coerced values."""
+
+        return AuthorityTime(
+            source_now=row["source_now"],
+            authority_time_high_water_before=row[
+                "authority_time_high_water_before"
+            ],
+            effective_authority_at=row["effective_authority_at"],
+            authority_time_high_water_after=row[
+                "authority_time_high_water_after"
+            ],
+            authority_time_version=row["authority_time_version"],
+        )
+
+    @staticmethod
+    def _schema7_binding_from_row(row: sqlite3.Row) -> AuthorityBinding:
+        return AuthorityBinding(
+            project_id=row["project_id"],
+            operation_task_id=row["operation_task_id"],
+            stable_principal_binding_id=row["stable_principal_binding_id"],
+            principal_binding_hmac_key_id=row[
+                "principal_binding_hmac_key_id"
+            ],
+            principal_binding_hmac_sha256=row[
+                "principal_binding_hmac_sha256"
+            ],
+            execution_target_id=row["execution_target_id"],
+            workspace_root_sha256=row["workspace_root_sha256"],
+        )
+
+    @classmethod
+    def _schema7_grant_projection_from_row(
+        cls,
+        row: sqlite3.Row,
+        prefix: str,
+        *,
+        require_nonempty: bool = False,
+    ) -> tuple[TaskCapabilityGrant, ...]:
+        grants = cls._schema7_grants_from_json(row[f"{prefix}_grants_json"])
+        _, canonical, digest, count = task_capability_grant_facts(
+            grants, require_nonempty=require_nonempty
+        )
+        if (
+            row[f"{prefix}_grants_json"] != canonical
+            or row[f"{prefix}_grants_sha256"] != digest
+            or row[f"{prefix}_grants_count"] != count
+        ):
+            raise StorageError("persisted authority grant projection differs")
+        return grants
+
+    @staticmethod
+    def _schema7_head_from_json(
+        value: object,
+        digest: object,
+        *,
+        nullable: bool,
+    ) -> AuthorityHeadSnapshot | None:
+        if value == "null":
+            if not nullable or digest != EXPECTED_EMPTY_HEAD_SHA256:
+                raise StorageError("persisted authority empty head differs")
+            return None
+        if type(value) is not str or _harness_canonical_json(value) != value:
+            raise StorageError("persisted authority head JSON is invalid")
+        try:
+            parsed = json.loads(value)
+            if not isinstance(parsed, dict) or set(parsed) != {
+                "head_kind",
+                "selected_lease_version_id",
+                "selected_lease_sha256",
+                "selected_lease_version",
+                "head_ordinal",
+                "head_transition_id",
+                "head_transition_sha256",
+            }:
+                raise TypeError
+            head = AuthorityHeadSnapshot(
+                head_kind=AuthorityHeadKind(parsed["head_kind"]),
+                selected_lease_version_id=parsed["selected_lease_version_id"],
+                selected_lease_sha256=parsed["selected_lease_sha256"],
+                selected_lease_version=parsed["selected_lease_version"],
+                head_ordinal=parsed["head_ordinal"],
+                head_transition_id=parsed["head_transition_id"],
+                head_transition_sha256=parsed["head_transition_sha256"],
+            )
+            canonical, expected_digest = authority_head_snapshot_facts(head)
+            if value != canonical or digest != expected_digest:
+                raise ValueError
+            return head
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted authority head differs") from exc
+
+    @staticmethod
+    def _schema7_result_head_from_json(
+        value: object, digest: object
+    ) -> AuthorityHeadResultIntent:
+        if type(value) is not str or _harness_canonical_json(value) != value:
+            raise StorageError("persisted authority result head JSON is invalid")
+        try:
+            parsed = json.loads(value)
+            if not isinstance(parsed, dict) or set(parsed) != {
+                "head_kind",
+                "selected_lease_version_id",
+                "selected_lease_sha256",
+                "selected_lease_version",
+                "head_ordinal",
+                "head_transition_id",
+            }:
+                raise TypeError
+            result = AuthorityHeadResultIntent(
+                head_kind=AuthorityHeadKind(parsed["head_kind"]),
+                selected_lease_version_id=parsed["selected_lease_version_id"],
+                selected_lease_sha256=parsed["selected_lease_sha256"],
+                selected_lease_version=parsed["selected_lease_version"],
+                head_ordinal=parsed["head_ordinal"],
+                head_transition_id=parsed["head_transition_id"],
+            )
+            if value != result.canonical_json or digest != result.result_head_sha256:
+                raise ValueError
+            return result
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted authority result head differs") from exc
+
+    @classmethod
+    def _schema7_lease_from_row(cls, row: sqlite3.Row) -> TaskCapabilityLease:
+        if row["lease_schema_version"] != 1:
+            raise StorageError("persisted lease schema differs")
+        grants = cls._schema7_grants_from_json(row["grants_json"])
+        _, canonical, digest, count = task_capability_grant_facts(
+            grants, require_nonempty=True
+        )
+        if (
+            row["grants_json"] != canonical
+            or row["grants_sha256"] != digest
+            or row["grants_count"] != count
+        ):
+            raise StorageError("persisted lease grants differ")
+        return TaskCapabilityLease(
+            lease_version_id=row["lease_version_id"],
+            lease_family_id=row["lease_family_id"],
+            lease_version=row["lease_version"],
+            binding=cls._schema7_binding_from_row(row),
+            grants=grants,
+            issued_at=row["issued_at"],
+            not_before=row["not_before"],
+            expires_at=row["expires_at"],
+            receipt_id=row["receipt_id"],
+            previous_lease_sha256=row["previous_lease_sha256"],
+            lease_sha256=row["lease_sha256"],
+        )
+
+    @classmethod
+    def _schema7_receipt_from_row(cls, row: sqlite3.Row) -> AuthorityReceipt:
+        if row["receipt_schema_version"] != 1:
+            raise StorageError("persisted authority receipt schema differs")
+        receipt = cls._authority_receipt_from_row(row)
+        for prefix, grants in (
+            ("prior_selected", receipt.prior_selected_grants),
+            ("prior_effective", receipt.prior_effective_grants),
+            ("result_selected", receipt.result_selected_grants),
+            ("result_effective", receipt.result_effective_grants),
+            ("proposed", receipt.proposed_grants),
+        ):
+            _, canonical, digest, count = task_capability_grant_facts(grants)
+            if (
+                row[f"{prefix}_grants_json"] != canonical
+                or row[f"{prefix}_grants_sha256"] != digest
+                or row[f"{prefix}_grants_count"] != count
+            ):
+                raise StorageError("persisted authority receipt grants differ")
+        return receipt
+
+    @classmethod
+    def _schema7_expiry_from_row(
+        cls, row: sqlite3.Row
+    ) -> AuthorityExpiryObservation:
+        if row["observation_schema_version"] != 1:
+            raise StorageError("persisted expiry observation schema differs")
+        expected = cls._schema7_head_from_json(
+            row["expected_head_json"], row["expected_head_sha256"], nullable=False
+        )
+        assert expected is not None
+        result = cls._schema7_result_head_from_json(
+            row["result_head_json"], row["result_head_sha256"]
+        )
+        return AuthorityExpiryObservation(
+            observation_id=row["observation_id"],
+            lease_family_id=row["lease_family_id"],
+            operation_task_id=row["operation_task_id"],
+            expected_head=expected,
+            result_head=result,
+            prior_selected_grants=cls._schema7_grant_projection_from_row(
+                row, "prior_selected"
+            ),
+            prior_effective_grants=cls._schema7_grant_projection_from_row(
+                row, "prior_effective"
+            ),
+            result_selected_grants=cls._schema7_grant_projection_from_row(
+                row, "result_selected"
+            ),
+            result_effective_grants=cls._schema7_grant_projection_from_row(
+                row, "result_effective"
+            ),
+            expired_lease_sha256=row["expired_lease_sha256"],
+            authority_time=cls._schema7_authority_time_from_row(row),
+            observation_ordinal=row["observation_ordinal"],
+            previous_sha256=row["previous_sha256"],
+            authority_transition_id=row["authority_transition_id"],
+            authority_audit_event_id=row["authority_audit_event_id"],
+            observation_sha256=row["observation_sha256"],
+        )
+
+    @staticmethod
+    def _schema7_event_row_matches(
+        event: sqlite3.Row | None,
+        *,
+        event_type: str,
+        task_id: str,
+        actor: str,
+        trace_id: str,
+        payload_json: str,
+        occurred_at: str,
+    ) -> bool:
+        return event is not None and (
+            event["event_type"] == event_type
+            and event["task_id"] == task_id
+            and event["actor"] == actor
+            and event["trace_id"] == trace_id
+            and event["parent_event_id"] is None
+            and event["payload_json"] == payload_json
+            and event["occurred_at"] == occurred_at
+            and event["schema_version"] == EVENT_SCHEMA_VERSION
+        )
+
+    def _verify_schema7_lifecycle_rows(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        """Rebuild the complete lease/receipt/transition/head digest DAG."""
+
+        try:
+            receipt_rows = connection.execute(
+                "SELECT * FROM authority_receipts ORDER BY authority_time_version"
+            ).fetchall()
+            receipts = {
+                receipt.receipt_id: receipt
+                for receipt in (
+                    self._schema7_receipt_from_row(row) for row in receipt_rows
+                )
+            }
+            if len(receipts) != len(receipt_rows):
+                raise StorageError("authority receipt identity is ambiguous")
+
+            lease_rows = connection.execute(
+                """
+                SELECT * FROM task_capability_lease_versions
+                ORDER BY lease_family_id, lease_version
+                """
+            ).fetchall()
+            leases = {
+                lease.lease_version_id: lease
+                for lease in (
+                    self._schema7_lease_from_row(row) for row in lease_rows
+                )
+            }
+            leases_by_sha = {lease.lease_sha256: lease for lease in leases.values()}
+            if len(leases) != len(lease_rows) or len(leases_by_sha) != len(lease_rows):
+                raise StorageError("authority lease identity is ambiguous")
+
+            prior_by_family: dict[str, TaskCapabilityLease] = {}
+            for lease in leases.values():
+                previous = prior_by_family.get(lease.lease_family_id)
+                if (
+                    lease.lease_version != (1 if previous is None else previous.lease_version + 1)
+                    or lease.previous_lease_sha256
+                    != (None if previous is None else previous.lease_sha256)
+                ):
+                    raise StorageError("authority lease version chain differs")
+                receipt = receipts.get(lease.receipt_id)
+                if receipt is None or (
+                    receipt.lease_family_id != lease.lease_family_id
+                    or receipt.binding != lease.binding
+                    or receipt.new_lease_sha256 != lease.lease_sha256
+                    or receipt.result_selected_lease_sha256 != lease.lease_sha256
+                    or receipt.result_selected_grants != lease.grants
+                    or receipt.authority_time.effective_authority_at
+                    != lease.issued_at
+                ):
+                    raise StorageError("authority lease receipt parity differs")
+                prior_by_family[lease.lease_family_id] = lease
+
+            expiry_rows = connection.execute(
+                """
+                SELECT * FROM authority_expiry_observations
+                ORDER BY lease_family_id, observation_ordinal
+                """
+            ).fetchall()
+            expiries = {
+                expiry.observation_id: expiry
+                for expiry in (
+                    self._schema7_expiry_from_row(row) for row in expiry_rows
+                )
+            }
+            if len(expiries) != len(expiry_rows):
+                raise StorageError("authority expiry identity is ambiguous")
+
+            transition_rows = connection.execute(
+                """
+                SELECT * FROM task_capability_transitions
+                ORDER BY sequence, lease_family_id, head_ordinal
+                """
+            ).fetchall()
+            if [row["sequence"] for row in transition_rows] != list(
+                range(1, len(transition_rows) + 1)
+            ):
+                raise StorageError("authority transition sequence differs")
+            transitions: dict[str, AuthorityTransition] = {}
+            last_by_family: dict[str, AuthorityTransition] = {}
+            for row in transition_rows:
+                expected = self._schema7_head_from_json(
+                    row["expected_head_json"],
+                    row["expected_head_sha256"],
+                    nullable=True,
+                )
+                result = self._schema7_result_head_from_json(
+                    row["result_head_json"], row["result_head_sha256"]
+                )
+                receipt = (
+                    None
+                    if row["receipt_id"] is None
+                    else receipts.get(row["receipt_id"])
+                )
+                expiry = (
+                    None
+                    if row["expiry_observation_id"] is None
+                    else expiries.get(row["expiry_observation_id"])
+                )
+                if (row["receipt_id"] is not None and receipt is None) or (
+                    row["expiry_observation_id"] is not None and expiry is None
+                ):
+                    raise StorageError("authority transition source is absent")
+                transition = AuthorityTransition(
+                    transition_id=row["transition_id"],
+                    lease_family_id=row["lease_family_id"],
+                    operation_task_id=row["operation_task_id"],
+                    head_ordinal=row["head_ordinal"],
+                    from_head_kind=(
+                        None
+                        if row["from_head_kind"] is None
+                        else AuthorityHeadKind(row["from_head_kind"])
+                    ),
+                    to_head_kind=AuthorityHeadKind(row["to_head_kind"]),
+                    action=AuthorityAction(row["action"]),
+                    expected_head=expected,
+                    result_head=result,
+                    selected_lease_version_id=row["selected_lease_version_id"],
+                    selected_lease_sha256=row["selected_lease_sha256"],
+                    receipt_id=row["receipt_id"],
+                    receipt_sha256=(None if receipt is None else receipt.receipt_sha256),
+                    expiry_observation_id=row["expiry_observation_id"],
+                    expiry_observation_sha256=(
+                        None if expiry is None else expiry.observation_sha256
+                    ),
+                    authority_time=self._schema7_authority_time_from_row(row),
+                    actor=row["actor"],
+                    trace_id=row["trace_id"],
+                    event_id=row["event_id"],
+                    previous_sha256=row["previous_sha256"],
+                    transition_sha256=row["transition_sha256"],
+                )
+                previous = last_by_family.get(transition.lease_family_id)
+                expected_previous = None if previous is None else AuthorityHeadSnapshot(
+                    head_kind=previous.to_head_kind,
+                    selected_lease_version_id=previous.selected_lease_version_id,
+                    selected_lease_sha256=previous.selected_lease_sha256,
+                    selected_lease_version=previous.result_head.selected_lease_version,
+                    head_ordinal=previous.head_ordinal,
+                    head_transition_id=previous.transition_id,
+                    head_transition_sha256=previous.transition_sha256,
+                )
+                if transition.expected_head != expected_previous:
+                    raise StorageError("authority transition CAS chain differs")
+
+                selected = leases.get(transition.selected_lease_version_id)
+                if selected is None or (
+                    selected.lease_family_id != transition.lease_family_id
+                    or selected.lease_sha256 != transition.selected_lease_sha256
+                    or selected.lease_version
+                    != transition.result_head.selected_lease_version
+                ):
+                    raise StorageError("authority transition selected lease differs")
+
+                if receipt is not None:
+                    result_head = AuthorityHeadSnapshot(
+                        head_kind=transition.to_head_kind,
+                        selected_lease_version_id=transition.selected_lease_version_id,
+                        selected_lease_sha256=transition.selected_lease_sha256,
+                        selected_lease_version=transition.result_head.selected_lease_version,
+                        head_ordinal=transition.head_ordinal,
+                        head_transition_id=transition.transition_id,
+                        head_transition_sha256=transition.transition_sha256,
+                    )
+                    created_lease = (
+                        None
+                        if receipt.action is AuthorityAction.REVOKE
+                        else leases_by_sha.get(receipt.new_lease_sha256 or "")
+                    )
+                    AuthorityLifecycleBundle(
+                        receipt=receipt,
+                        lease=created_lease,
+                        transition=transition,
+                        result_head=result_head,
+                    )
+                    if (
+                        receipt.authority_audit_event_id != transition.event_id
+                        or receipt.expected_head_transition_sha256
+                        != (
+                            EXPECTED_EMPTY_HEAD_SHA256
+                            if expected is None
+                            else expected.head_transition_sha256
+                        )
+                        or receipt.old_lease_sha256
+                        != (None if expected is None else expected.selected_lease_sha256)
+                    ):
+                        raise StorageError("authority receipt CAS parity differs")
+                    if receipt.action in {
+                        AuthorityAction.REPLACE,
+                        AuthorityAction.GRANT,
+                        AuthorityAction.RESTRICT,
+                        AuthorityAction.RENEW,
+                    }:
+                        prior_lease = leases_by_sha.get(receipt.old_lease_sha256 or "")
+                        if prior_lease is None or created_lease is None or (
+                            classify_authority_change(
+                                prior_lease.grants,
+                                prior_lease.expires_at,
+                                receipt.proposed_grants,
+                                created_lease.expires_at,
+                            )
+                            is not receipt.action
+                        ):
+                            raise StorageError("authority lifecycle classifier differs")
+                else:
+                    assert expiry is not None
+                    if (
+                        expiry.authority_transition_id != transition.transition_id
+                        or expiry.authority_audit_event_id != transition.event_id
+                        or expiry.authority_time != transition.authority_time
+                        or expiry.expected_head != expected
+                        or expiry.result_head != result
+                        or expiry.expired_lease_sha256
+                        != transition.selected_lease_sha256
+                        or row["event_sequence"]
+                        != next(
+                            item["authority_audit_event_sequence"]
+                            for item in expiry_rows
+                            if item["observation_id"] == expiry.observation_id
+                        )
+                    ):
+                        raise StorageError("authority expiry transition differs")
+
+                payload = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.lifecycle_transitioned",
+                        "source_kind": "task_capability_transition",
+                        "transition_id": transition.transition_id,
+                        "transition_sha256": transition.transition_sha256,
+                        "lease_family_id": transition.lease_family_id,
+                        "head_ordinal": transition.head_ordinal,
+                        "action": transition.action.value,
+                        "receipt_id": transition.receipt_id,
+                        "receipt_sha256": (
+                            None if receipt is None else receipt.receipt_sha256
+                        ),
+                        "expiry_observation_id": transition.expiry_observation_id,
+                        "expiry_observation_sha256": (
+                            None if expiry is None else expiry.observation_sha256
+                        ),
+                        "authority_time_version": (
+                            transition.authority_time.authority_time_version
+                        ),
+                    }
+                )
+                event = connection.execute(
+                    "SELECT * FROM harness_events WHERE event_id=? AND sequence=?",
+                    (transition.event_id, row["event_sequence"]),
+                ).fetchone()
+                if not self._schema7_event_row_matches(
+                    event,
+                    event_type="authority.lifecycle_transitioned",
+                    task_id=transition.operation_task_id,
+                    actor=transition.actor,
+                    trace_id=transition.trace_id,
+                    payload_json=payload,
+                    occurred_at=transition.authority_time.effective_authority_at,
+                ):
+                    raise StorageError("authority lifecycle event differs")
+                transitions[transition.transition_id] = transition
+                last_by_family[transition.lease_family_id] = transition
+
+            head_rows = connection.execute(
+                "SELECT * FROM task_capability_lease_heads ORDER BY lease_family_id"
+            ).fetchall()
+            if len(head_rows) != len(last_by_family):
+                raise StorageError("authority head family count differs")
+            for row in head_rows:
+                latest = last_by_family.get(row["lease_family_id"])
+                selected = leases.get(row["selected_lease_version_id"])
+                if latest is None or selected is None or (
+                    row["head_schema_version"] != 1
+                    or row["project_id"] != selected.binding.project_id
+                    or row["operation_task_id"] != selected.binding.operation_task_id
+                    or row["stable_principal_binding_id"]
+                    != selected.binding.stable_principal_binding_id
+                    or row["execution_target_id"]
+                    != selected.binding.execution_target_id
+                    or row["workspace_root_sha256"]
+                    != selected.binding.workspace_root_sha256
+                    or row["selected_lease_sha256"] != selected.lease_sha256
+                    or row["selected_lease_version"] != selected.lease_version
+                    or row["head_kind"] != latest.to_head_kind.value
+                    or row["head_ordinal"] != latest.head_ordinal
+                    or row["head_transition_id"] != latest.transition_id
+                    or row["head_transition_sha256"] != latest.transition_sha256
+                    or row["updated_at"]
+                    != latest.authority_time.effective_authority_at
+                ):
+                    raise StorageError("authority current head projection differs")
+        except (StorageError, ValidationError, ValueError, TypeError, KeyError) as exc:
+            raise MigrationError("schema-7 authority lifecycle differs") from exc
+
+    @classmethod
+    def _schema7_containment_request_from_row(
+        cls, row: sqlite3.Row
+    ) -> ContainmentRequest:
+        """Reconstruct one immutable containment binding from typed columns."""
+
+        try:
+            return ContainmentRequest(
+                request_id=str(row["request_id"]),
+                request_sequence=int(row["request_sequence"]),
+                operation_id=str(row["operation_id"]),
+                operation_state=ToolInvocationState(str(row["operation_state"])),
+                operation_state_version=int(row["operation_state_version"]),
+                operation_transition_id=str(row["operation_transition_id"]),
+                operation_transition_sha256=str(
+                    row["operation_transition_sha256"]
+                ),
+                project_id=str(row["project_id"]),
+                operation_task_id=str(row["operation_task_id"]),
+                operation_task_version=int(row["operation_task_version"]),
+                stable_principal_binding_id=str(
+                    row["stable_principal_binding_id"]
+                ),
+                principal_binding_hmac_key_id=str(
+                    row["principal_binding_hmac_key_id"]
+                ),
+                principal_binding_hmac_sha256=str(
+                    row["principal_binding_hmac_sha256"]
+                ),
+                execution_target_id=str(row["execution_target_id"]),
+                workspace_root_sha256=str(row["workspace_root_sha256"]),
+                dispatch_claim_id=str(row["dispatch_claim_id"]),
+                dispatch_claim_sha256=str(row["dispatch_claim_sha256"]),
+                dispatch_claim_expires_at=str(row["dispatch_claim_expires_at"]),
+                capability_lease_family_id=str(
+                    row["capability_lease_family_id"]
+                ),
+                capability_lease_version_id=str(
+                    row["capability_lease_version_id"]
+                ),
+                capability_lease_sha256=str(row["capability_lease_sha256"]),
+                current_head_kind=AuthorityHeadKind(str(row["current_head_kind"])),
+                current_head_ordinal=int(row["current_head_ordinal"]),
+                current_head_transition_id=str(
+                    row["current_head_transition_id"]
+                ),
+                current_head_transition_sha256=str(
+                    row["current_head_transition_sha256"]
+                ),
+                required_grants=cls._schema7_grants_from_json(
+                    row["required_grants_json"]
+                ),
+                trigger_kind=ContainmentTriggerKind(str(row["trigger_kind"])),
+                source_fact_kind=ContainmentSourceFactKind(
+                    str(row["source_fact_kind"])
+                ),
+                source_fact_id=str(row["source_fact_id"]),
+                source_fact_sha256=str(row["source_fact_sha256"]),
+                trigger_sha256=str(row["trigger_sha256"]),
+                head_evidence_sha256=str(row["head_evidence_sha256"]),
+                authority_time=AuthorityTime(
+                    source_now=str(row["source_now"]),
+                    authority_time_high_water_before=str(
+                        row["authority_time_high_water_before"]
+                    ),
+                    effective_authority_at=str(row["effective_authority_at"]),
+                    authority_time_high_water_after=str(
+                        row["authority_time_high_water_after"]
+                    ),
+                    authority_time_version=int(row["authority_time_version"]),
+                ),
+                requested_at=str(row["requested_at"]),
+                event_id=str(row["event_id"]),
+                event_sequence=int(row["event_sequence"]),
+                previous_request_sha256=(
+                    None
+                    if row["previous_request_sha256"] is None
+                    else str(row["previous_request_sha256"])
+                ),
+                request_sha256=str(row["request_sha256"]),
+                request_schema_version=int(row["request_schema_version"]),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted containment request is invalid") from exc
+
+    @staticmethod
+    def _schema7_containment_attempt_from_row(
+        row: sqlite3.Row,
+    ) -> ContainmentAttempt:
+        try:
+            return ContainmentAttempt(
+                attempt_id=str(row["attempt_id"]),
+                request_id=str(row["request_id"]),
+                request_sha256=str(row["request_sha256"]),
+                operation_id=str(row["operation_id"]),
+                dispatch_claim_id=str(row["dispatch_claim_id"]),
+                dispatch_claim_sha256=str(row["dispatch_claim_sha256"]),
+                attempt_ordinal=int(row["attempt_ordinal"]),
+                backend_attempt_claim_sha256=(
+                    None
+                    if row["backend_attempt_claim_sha256"] is None
+                    else str(row["backend_attempt_claim_sha256"])
+                ),
+                state=ContainmentAttemptState(str(row["state"])),
+                attempted_at=str(row["attempted_at"]),
+                terminal_transition_id=(
+                    None
+                    if row["terminal_transition_id"] is None
+                    else str(row["terminal_transition_id"])
+                ),
+                terminal_outcome_sha256=(
+                    None
+                    if row["terminal_outcome_sha256"] is None
+                    else str(row["terminal_outcome_sha256"])
+                ),
+                outcome_sha256=str(row["outcome_sha256"]),
+                attempt_sha256=str(row["attempt_sha256"]),
+                attempt_schema_version=int(row["attempt_schema_version"]),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted containment attempt is invalid") from exc
+
+    @staticmethod
+    def _schema7_containment_carrier(
+        connection: sqlite3.Connection, operation_id: str
+    ) -> sqlite3.Row:
+        row = connection.execute(
+            """
+            SELECT
+                invocation.invocation_id, invocation.state AS operation_state,
+                invocation.state_version AS operation_state_version,
+                operation_transition.transition_id AS operation_transition_id,
+                operation_transition.transition_sha256 AS operation_transition_sha256,
+                invocation.project_id, invocation.operation_task_id,
+                invocation.operation_task_version,
+                invocation.stable_principal_binding_id,
+                invocation.principal_binding_hmac_key_id,
+                invocation.principal_binding_hmac_sha256,
+                invocation.execution_target_id, invocation.workspace_root_sha256,
+                invocation.required_grants_json,
+                invocation.required_grants_sha256,
+                invocation.required_grants_count,
+                claim.claim_id AS dispatch_claim_id,
+                claim.claim_sha256 AS dispatch_claim_sha256,
+                claim.dispatch_claim_expires_at,
+                head.lease_family_id AS capability_lease_family_id,
+                head.selected_lease_version_id AS capability_lease_version_id,
+                head.selected_lease_sha256 AS capability_lease_sha256,
+                head.head_kind AS current_head_kind,
+                head.head_ordinal AS current_head_ordinal,
+                head.head_transition_id AS current_head_transition_id,
+                head.head_transition_sha256 AS current_head_transition_sha256
+            FROM tool_invocations AS invocation
+            JOIN tool_invocation_transitions AS operation_transition
+              ON operation_transition.invocation_id = invocation.invocation_id
+             AND operation_transition.ordinal = invocation.current_transition_ordinal
+            JOIN tool_dispatch_claims AS claim
+              ON claim.invocation_id = invocation.invocation_id
+            JOIN task_capability_lease_heads AS head
+              ON head.project_id = invocation.project_id
+             AND head.operation_task_id = invocation.operation_task_id
+             AND head.stable_principal_binding_id = invocation.stable_principal_binding_id
+             AND head.execution_target_id = invocation.execution_target_id
+             AND head.workspace_root_sha256 = invocation.workspace_root_sha256
+            JOIN task_capability_lease_versions AS lease
+              ON lease.lease_version_id = head.selected_lease_version_id
+             AND lease.lease_family_id = head.lease_family_id
+             AND lease.lease_sha256 = head.selected_lease_sha256
+            WHERE invocation.invocation_id = ?
+            """,
+            (operation_id,),
+        ).fetchone()
+        if row is None:
+            raise StorageError("containment operation carrier is unavailable")
+        if str(row["operation_state"]) in {
+            ToolInvocationState.PREPARED.value,
+            ToolInvocationState.REJECTED.value,
+            ToolInvocationState.CANCELLED.value,
+            ToolInvocationState.TIMED_OUT.value,
+        }:
+            raise StorageError("pre-dispatch operation cannot be contained")
+        grants = SQLiteStorage._schema7_grants_from_json(
+            row["required_grants_json"]
+        )
+        _, grants_json, grants_sha, grants_count = task_capability_grant_facts(
+            grants, require_nonempty=True
+        )
+        if (
+            grants_json != row["required_grants_json"]
+            or grants_sha != row["required_grants_sha256"]
+            or grants_count != row["required_grants_count"]
+        ):
+            raise StorageError("containment required-grant carrier differs")
+        return row
+
+    @staticmethod
+    def _schema7_containment_stable_carrier(
+        request: ContainmentRequest,
+    ) -> tuple[object, ...]:
+        return (
+            request.operation_id,
+            request.project_id,
+            request.operation_task_id,
+            request.operation_task_version,
+            request.stable_principal_binding_id,
+            request.principal_binding_hmac_key_id,
+            request.principal_binding_hmac_sha256,
+            request.execution_target_id,
+            request.workspace_root_sha256,
+            request.dispatch_claim_id,
+            request.dispatch_claim_sha256,
+            request.dispatch_claim_expires_at,
+            request.required_grants_json,
+            request.required_grants_sha256,
+            request.required_grants_count,
+        )
+
+    def _schema7_reconcile_containment_attempt(
+        self,
+        connection: sqlite3.Connection,
+        request: ContainmentRequest,
+    ) -> ContainmentAttempt | None:
+        existing = connection.execute(
+            "SELECT * FROM containment_attempts WHERE request_id = ?",
+            (request.request_id,),
+        ).fetchone()
+        if existing is not None:
+            attempt = self._schema7_containment_attempt_from_row(existing)
+            if (
+                attempt.request_sha256 != request.request_sha256
+                or attempt.operation_id != request.operation_id
+                or attempt.dispatch_claim_id != request.dispatch_claim_id
+                or attempt.dispatch_claim_sha256 != request.dispatch_claim_sha256
+            ):
+                raise StorageError("containment attempt stable carrier differs")
+            return attempt
+
+        terminal = connection.execute(
+            """
+            SELECT outcome.terminal_transition_id, outcome.outcome_sha256,
+                   outcome.terminal_state, outcome.dispatch_claim_id,
+                   outcome.dispatch_claim_sha256, outcome.completed_at,
+                   transition.ordinal, transition.occurred_at
+            FROM tool_invocation_outcomes AS outcome
+            JOIN tool_invocation_transitions AS transition
+              ON transition.transition_id = outcome.terminal_transition_id
+             AND transition.invocation_id = outcome.invocation_id
+             AND transition.outcome_sha256 = outcome.outcome_sha256
+            WHERE outcome.invocation_id = ?
+            """,
+            (request.operation_id,),
+        ).fetchone()
+        if terminal is None or str(terminal["terminal_state"]) == (
+            ToolInvocationState.OUTCOME_UNKNOWN.value
+        ):
+            return None
+        if (
+            terminal["dispatch_claim_id"] != request.dispatch_claim_id
+            or terminal["dispatch_claim_sha256"] != request.dispatch_claim_sha256
+            or int(terminal["ordinal"]) < request.operation_state_version
+            or terminal["completed_at"] != terminal["occurred_at"]
+        ):
+            raise StorageError("containment terminal proof differs")
+        attempt_id = str(uuid4())
+        attempted_at = str(terminal["occurred_at"])
+        terminal_transition_id = str(terminal["terminal_transition_id"])
+        terminal_outcome_sha256 = str(terminal["outcome_sha256"])
+        outcome_sha = compute_containment_outcome_sha256(
+            attempt_id=attempt_id,
+            request_id=request.request_id,
+            request_sha256=request.request_sha256,
+            operation_id=request.operation_id,
+            dispatch_claim_id=request.dispatch_claim_id,
+            dispatch_claim_sha256=request.dispatch_claim_sha256,
+            state=ContainmentAttemptState.ALREADY_TERMINAL,
+            attempted_at=attempted_at,
+            backend_attempt_claim_sha256=None,
+            terminal_transition_id=terminal_transition_id,
+            terminal_outcome_sha256=terminal_outcome_sha256,
+        )
+        attempt_sha = compute_containment_attempt_sha256(
+            attempt_id=attempt_id,
+            request_id=request.request_id,
+            request_sha256=request.request_sha256,
+            operation_id=request.operation_id,
+            dispatch_claim_id=request.dispatch_claim_id,
+            dispatch_claim_sha256=request.dispatch_claim_sha256,
+            attempt_ordinal=0,
+            backend_attempt_claim_sha256=None,
+            state=ContainmentAttemptState.ALREADY_TERMINAL,
+            attempted_at=attempted_at,
+            terminal_transition_id=terminal_transition_id,
+            terminal_outcome_sha256=terminal_outcome_sha256,
+            outcome_sha256=outcome_sha,
+        )
+        attempt = ContainmentAttempt(
+            attempt_id=attempt_id,
+            request_id=request.request_id,
+            request_sha256=request.request_sha256,
+            operation_id=request.operation_id,
+            dispatch_claim_id=request.dispatch_claim_id,
+            dispatch_claim_sha256=request.dispatch_claim_sha256,
+            backend_attempt_claim_sha256=None,
+            state=ContainmentAttemptState.ALREADY_TERMINAL,
+            attempted_at=attempted_at,
+            terminal_transition_id=terminal_transition_id,
+            terminal_outcome_sha256=terminal_outcome_sha256,
+            outcome_sha256=outcome_sha,
+            attempt_sha256=attempt_sha,
+        )
+        connection.execute(
+            """
+            INSERT INTO containment_attempts (
+                attempt_id, attempt_schema_version, request_id, request_sha256,
+                operation_id, dispatch_claim_id, dispatch_claim_sha256,
+                attempt_ordinal, backend_attempt_claim_sha256, state,
+                attempted_at, terminal_transition_id, terminal_outcome_sha256,
+                outcome_sha256, attempt_sha256
+            ) VALUES (?,1,?,?,?,?,?,0,NULL,?,?,?,?,?,?)
+            """,
+            (
+                attempt.attempt_id,
+                attempt.request_id,
+                attempt.request_sha256,
+                attempt.operation_id,
+                attempt.dispatch_claim_id,
+                attempt.dispatch_claim_sha256,
+                attempt.state.value,
+                attempt.attempted_at,
+                attempt.terminal_transition_id,
+                attempt.terminal_outcome_sha256,
+                attempt.outcome_sha256,
+                attempt.attempt_sha256,
+            ),
+        )
+        return attempt
+
+    def _schema7_insert_containment_request(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        operation_id: str,
+        trigger_kind: ContainmentTriggerKind,
+        source_fact_kind: ContainmentSourceFactKind,
+        source_fact_id: str,
+        source_fact_sha256: str | None,
+        authority_time: AuthorityTime,
+        advance_high_water: bool,
+    ) -> tuple[ContainmentRequest, bool]:
+        """Insert one event-first request from a repository-owned source fact."""
+
+        carrier = self._schema7_containment_carrier(connection, operation_id)
+        if trigger_kind is ContainmentTriggerKind.KILL_SWITCH:
+            raise StorageError("kill-switch containment has no E1 source")
+        if trigger_kind is ContainmentTriggerKind.RESTART_ORPHAN:
+            if source_fact_kind is not ContainmentSourceFactKind.RESTART_SCAN:
+                raise StorageError("restart containment source differs")
+            if source_fact_id != operation_id or source_fact_sha256 is not None:
+                raise StorageError("restart containment source identity differs")
+            source_fact_sha256 = compute_containment_restart_scan_sha256(
+                invocation_id=operation_id,
+                operation_state=str(carrier["operation_state"]),
+                operation_state_version=int(carrier["operation_state_version"]),
+                operation_transition_id=str(carrier["operation_transition_id"]),
+                operation_transition_sha256=str(
+                    carrier["operation_transition_sha256"]
+                ),
+                dispatch_claim_id=str(carrier["dispatch_claim_id"]),
+                dispatch_claim_sha256=str(carrier["dispatch_claim_sha256"]),
+                dispatch_claim_expires_at=str(carrier["dispatch_claim_expires_at"]),
+                stable_principal_binding_id=str(
+                    carrier["stable_principal_binding_id"]
+                ),
+                principal_binding_hmac_key_id=str(
+                    carrier["principal_binding_hmac_key_id"]
+                ),
+                principal_binding_hmac_sha256=str(
+                    carrier["principal_binding_hmac_sha256"]
+                ),
+                capability_lease_family_id=str(
+                    carrier["capability_lease_family_id"]
+                ),
+                capability_lease_version_id=str(
+                    carrier["capability_lease_version_id"]
+                ),
+                capability_lease_sha256=str(carrier["capability_lease_sha256"]),
+                current_head_transition_id=str(
+                    carrier["current_head_transition_id"]
+                ),
+                current_head_transition_sha256=str(
+                    carrier["current_head_transition_sha256"]
+                ),
+                source_now=authority_time.source_now,
+                authority_time_version=authority_time.authority_time_version,
+            )
+        if source_fact_sha256 is None:
+            raise StorageError("containment source digest is unavailable")
+
+        existing_row = connection.execute(
+            """
+            SELECT * FROM containment_requests
+            WHERE operation_id = ? AND dispatch_claim_sha256 = ?
+            """,
+            (operation_id, carrier["dispatch_claim_sha256"]),
+        ).fetchone()
+        if existing_row is not None:
+            existing = self._schema7_containment_request_from_row(existing_row)
+            candidate_static = (
+                operation_id,
+                str(carrier["project_id"]),
+                str(carrier["operation_task_id"]),
+                int(carrier["operation_task_version"]),
+                str(carrier["stable_principal_binding_id"]),
+                str(carrier["principal_binding_hmac_key_id"]),
+                str(carrier["principal_binding_hmac_sha256"]),
+                str(carrier["execution_target_id"]),
+                str(carrier["workspace_root_sha256"]),
+                str(carrier["dispatch_claim_id"]),
+                str(carrier["dispatch_claim_sha256"]),
+                str(carrier["dispatch_claim_expires_at"]),
+                str(carrier["required_grants_json"]),
+                str(carrier["required_grants_sha256"]),
+                int(carrier["required_grants_count"]),
+            )
+            if self._schema7_containment_stable_carrier(existing) != candidate_static:
+                raise StorageError("containment stable carrier mismatch")
+            self._schema7_reconcile_containment_attempt(connection, existing)
+            return existing, False
+
+        request_sequence_row = connection.execute(
+            """
+            SELECT COALESCE(max(request_sequence), 0) + 1 AS next_sequence
+            FROM containment_requests
+            """
+        ).fetchone()
+        previous_row = connection.execute(
+            """
+            SELECT request_sha256 FROM containment_requests
+            ORDER BY request_sequence DESC LIMIT 1
+            """
+        ).fetchone()
+        if request_sequence_row is None:
+            raise StorageError("containment request sequence allocation failed")
+        request_sequence = int(request_sequence_row["next_sequence"])
+        previous_request_sha256 = (
+            None if previous_row is None else str(previous_row["request_sha256"])
+        )
+        request_id = str(uuid4())
+        event_id = str(uuid4())
+        required_grants = self._schema7_grants_from_json(
+            carrier["required_grants_json"]
+        )
+        head_evidence_sha256 = compute_containment_head_evidence_sha256(
+            current_head_kind=str(carrier["current_head_kind"]),
+            current_head_ordinal=int(carrier["current_head_ordinal"]),
+            current_head_transition_id=str(carrier["current_head_transition_id"]),
+            current_head_transition_sha256=str(
+                carrier["current_head_transition_sha256"]
+            ),
+            capability_lease_family_id=str(
+                carrier["capability_lease_family_id"]
+            ),
+            capability_lease_version_id=str(
+                carrier["capability_lease_version_id"]
+            ),
+            capability_lease_sha256=str(carrier["capability_lease_sha256"]),
+            required_grants_sha256=str(carrier["required_grants_sha256"]),
+            required_grants_count=int(carrier["required_grants_count"]),
+            source_fact_kind=source_fact_kind,
+            source_fact_id=source_fact_id,
+            source_fact_sha256=source_fact_sha256,
+            authority_time_version=authority_time.authority_time_version,
+        )
+        trigger_sha256 = compute_containment_trigger_sha256(
+            trigger_kind=trigger_kind,
+            source_fact_kind=source_fact_kind,
+            source_fact_id=source_fact_id,
+            source_fact_sha256=source_fact_sha256,
+            operation_id=operation_id,
+            dispatch_claim_id=str(carrier["dispatch_claim_id"]),
+            dispatch_claim_sha256=str(carrier["dispatch_claim_sha256"]),
+            current_head_transition_id=str(carrier["current_head_transition_id"]),
+            current_head_transition_sha256=str(
+                carrier["current_head_transition_sha256"]
+            ),
+            authority_time_version=authority_time.authority_time_version,
+        )
+        request_sha256 = compute_containment_request_sha256(
+            request_id=request_id,
+            operation_id=operation_id,
+            operation_state=str(carrier["operation_state"]),
+            operation_state_version=int(carrier["operation_state_version"]),
+            operation_transition_id=str(carrier["operation_transition_id"]),
+            operation_transition_sha256=str(
+                carrier["operation_transition_sha256"]
+            ),
+            project_id=str(carrier["project_id"]),
+            operation_task_id=str(carrier["operation_task_id"]),
+            operation_task_version=int(carrier["operation_task_version"]),
+            stable_principal_binding_id=str(
+                carrier["stable_principal_binding_id"]
+            ),
+            principal_binding_hmac_key_id=str(
+                carrier["principal_binding_hmac_key_id"]
+            ),
+            principal_binding_hmac_sha256=str(
+                carrier["principal_binding_hmac_sha256"]
+            ),
+            execution_target_id=str(carrier["execution_target_id"]),
+            workspace_root_sha256=str(carrier["workspace_root_sha256"]),
+            dispatch_claim_id=str(carrier["dispatch_claim_id"]),
+            dispatch_claim_sha256=str(carrier["dispatch_claim_sha256"]),
+            dispatch_claim_expires_at=str(carrier["dispatch_claim_expires_at"]),
+            capability_lease_family_id=str(
+                carrier["capability_lease_family_id"]
+            ),
+            capability_lease_version_id=str(
+                carrier["capability_lease_version_id"]
+            ),
+            capability_lease_sha256=str(carrier["capability_lease_sha256"]),
+            current_head_kind=str(carrier["current_head_kind"]),
+            current_head_ordinal=int(carrier["current_head_ordinal"]),
+            current_head_transition_id=str(carrier["current_head_transition_id"]),
+            current_head_transition_sha256=str(
+                carrier["current_head_transition_sha256"]
+            ),
+            required_grants_sha256=str(carrier["required_grants_sha256"]),
+            required_grants_count=int(carrier["required_grants_count"]),
+            trigger_kind=trigger_kind,
+            source_fact_kind=source_fact_kind,
+            source_fact_id=source_fact_id,
+            source_fact_sha256=source_fact_sha256,
+            trigger_sha256=trigger_sha256,
+            head_evidence_sha256=head_evidence_sha256,
+            authority_time=authority_time,
+            requested_at=authority_time.effective_authority_at,
+        )
+        payload_json = canonicalize_event_payload(
+            {
+                "payload_schema_version": 1,
+                "event_type": "authority.containment_requested",
+                "source_kind": "containment_request",
+                "request_id": request_id,
+                "request_sha256": request_sha256,
+                "operation_id": operation_id,
+                "dispatch_claim_sha256": str(carrier["dispatch_claim_sha256"]),
+                "trigger_kind": trigger_kind.value,
+                "trigger_sha256": trigger_sha256,
+                "request_sequence": request_sequence,
+                "authority_time_version": authority_time.authority_time_version,
+            }
+        )
+        event = self._insert_schema7_event(
+            connection,
+            event_id=event_id,
+            task_id=str(carrier["operation_task_id"]),
+            event_type="authority.containment_requested",
+            actor="containment",
+            trace_id=f"containment:{request_id}",
+            parent_event_id=None,
+            payload_json=payload_json,
+            occurred_at=authority_time.effective_authority_at,
+            schema_version=EVENT_SCHEMA_VERSION,
+        )
+        request = ContainmentRequest(
+            request_id=request_id,
+            request_sequence=request_sequence,
+            operation_id=operation_id,
+            operation_state=ToolInvocationState(str(carrier["operation_state"])),
+            operation_state_version=int(carrier["operation_state_version"]),
+            operation_transition_id=str(carrier["operation_transition_id"]),
+            operation_transition_sha256=str(
+                carrier["operation_transition_sha256"]
+            ),
+            project_id=str(carrier["project_id"]),
+            operation_task_id=str(carrier["operation_task_id"]),
+            operation_task_version=int(carrier["operation_task_version"]),
+            stable_principal_binding_id=str(
+                carrier["stable_principal_binding_id"]
+            ),
+            principal_binding_hmac_key_id=str(
+                carrier["principal_binding_hmac_key_id"]
+            ),
+            principal_binding_hmac_sha256=str(
+                carrier["principal_binding_hmac_sha256"]
+            ),
+            execution_target_id=str(carrier["execution_target_id"]),
+            workspace_root_sha256=str(carrier["workspace_root_sha256"]),
+            dispatch_claim_id=str(carrier["dispatch_claim_id"]),
+            dispatch_claim_sha256=str(carrier["dispatch_claim_sha256"]),
+            dispatch_claim_expires_at=str(carrier["dispatch_claim_expires_at"]),
+            capability_lease_family_id=str(
+                carrier["capability_lease_family_id"]
+            ),
+            capability_lease_version_id=str(
+                carrier["capability_lease_version_id"]
+            ),
+            capability_lease_sha256=str(carrier["capability_lease_sha256"]),
+            current_head_kind=AuthorityHeadKind(str(carrier["current_head_kind"])),
+            current_head_ordinal=int(carrier["current_head_ordinal"]),
+            current_head_transition_id=str(carrier["current_head_transition_id"]),
+            current_head_transition_sha256=str(
+                carrier["current_head_transition_sha256"]
+            ),
+            required_grants=required_grants,
+            trigger_kind=trigger_kind,
+            source_fact_kind=source_fact_kind,
+            source_fact_id=source_fact_id,
+            source_fact_sha256=source_fact_sha256,
+            trigger_sha256=trigger_sha256,
+            head_evidence_sha256=head_evidence_sha256,
+            authority_time=authority_time,
+            requested_at=authority_time.effective_authority_at,
+            event_id=event_id,
+            event_sequence=event.sequence,
+            previous_request_sha256=previous_request_sha256,
+            request_sha256=request_sha256,
+        )
+        values: dict[str, object] = {
+            "request_id": request.request_id,
+            "request_schema_version": request.request_schema_version,
+            "request_sequence": request.request_sequence,
+            "operation_kind": "tool_invocation",
+            "operation_id": request.operation_id,
+            "operation_state": request.operation_state.value,
+            "operation_state_version": request.operation_state_version,
+            "operation_transition_id": request.operation_transition_id,
+            "operation_transition_sha256": request.operation_transition_sha256,
+            "project_id": request.project_id,
+            "operation_task_id": request.operation_task_id,
+            "operation_task_version": request.operation_task_version,
+            "stable_principal_binding_id": request.stable_principal_binding_id,
+            "principal_binding_hmac_key_id": request.principal_binding_hmac_key_id,
+            "principal_binding_hmac_sha256": request.principal_binding_hmac_sha256,
+            "execution_target_id": request.execution_target_id,
+            "workspace_root_sha256": request.workspace_root_sha256,
+            "dispatch_claim_id": request.dispatch_claim_id,
+            "dispatch_claim_sha256": request.dispatch_claim_sha256,
+            "dispatch_claim_expires_at": request.dispatch_claim_expires_at,
+            "capability_lease_family_id": request.capability_lease_family_id,
+            "capability_lease_version_id": request.capability_lease_version_id,
+            "capability_lease_sha256": request.capability_lease_sha256,
+            "current_head_kind": request.current_head_kind.value,
+            "current_head_ordinal": request.current_head_ordinal,
+            "current_head_transition_id": request.current_head_transition_id,
+            "current_head_transition_sha256": request.current_head_transition_sha256,
+            "required_grants_json": request.required_grants_json,
+            "required_grants_sha256": request.required_grants_sha256,
+            "required_grants_count": request.required_grants_count,
+            "trigger_kind": request.trigger_kind.value,
+            "source_fact_kind": request.source_fact_kind.value,
+            "source_fact_id": request.source_fact_id,
+            "source_fact_sha256": request.source_fact_sha256,
+            "trigger_sha256": request.trigger_sha256,
+            "head_evidence_sha256": request.head_evidence_sha256,
+            "source_now": request.authority_time.source_now,
+            "authority_time_high_water_before": (
+                request.authority_time.authority_time_high_water_before
+            ),
+            "effective_authority_at": request.authority_time.effective_authority_at,
+            "authority_time_high_water_after": (
+                request.authority_time.authority_time_high_water_after
+            ),
+            "authority_time_version": request.authority_time.authority_time_version,
+            "requested_at": request.requested_at,
+            "event_id": request.event_id,
+            "event_sequence": request.event_sequence,
+            "previous_request_sha256": request.previous_request_sha256,
+            "request_sha256": request.request_sha256,
+        }
+        columns = tuple(values)
+        connection.execute(
+            f"INSERT INTO containment_requests ({','.join(columns)}) "
+            f"VALUES ({','.join('?' for _ in columns)})",
+            tuple(values[column] for column in columns),
+        )
+        if advance_high_water:
+            self._schema7_advance_authority_time(
+                connection,
+                authority_time,
+                last_fact_kind="containment_request",
+                last_fact_id=request.request_id,
+                last_fact_sha256=request.request_sha256,
+            )
+        self._schema7_reconcile_containment_attempt(connection, request)
+        return request, True
+
+    def _schema7_contain_authority_loss(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        binding: AuthorityBinding,
+        effective_grants: tuple[TaskCapabilityGrant, ...],
+        trigger_kind: ContainmentTriggerKind,
+        source_fact_kind: ContainmentSourceFactKind,
+        source_fact_id: str,
+        source_fact_sha256: str,
+        authority_time: AuthorityTime,
+    ) -> tuple[ContainmentRequest, ...]:
+        rows = connection.execute(
+            """
+            SELECT invocation_id, required_grants_json
+            FROM tool_invocations
+            WHERE state = 'dispatching' AND project_id = ?
+              AND operation_task_id = ? AND stable_principal_binding_id = ?
+              AND execution_target_id = ? AND workspace_root_sha256 = ?
+            ORDER BY invocation_id ASC
+            """,
+            binding.stable_family_key,
+        ).fetchall()
+        requests: list[ContainmentRequest] = []
+        for row in rows:
+            required = self._schema7_grants_from_json(row["required_grants_json"])
+            if task_capability_grants_cover(effective_grants, required):
+                continue
+            request, _created = self._schema7_insert_containment_request(
+                connection,
+                operation_id=str(row["invocation_id"]),
+                trigger_kind=trigger_kind,
+                source_fact_kind=source_fact_kind,
+                source_fact_id=source_fact_id,
+                source_fact_sha256=source_fact_sha256,
+                authority_time=authority_time,
+                advance_high_water=False,
+            )
+            requests.append(request)
+        return tuple(requests)
+
+    def read_containment_request(
+        self, operation_id: str
+    ) -> tuple[ContainmentRequest, ContainmentAttempt | None] | None:
+        """Read the sole exact-claim containment fact for one Tool invocation."""
+
+        connection = self._require_schema7_ready()
+        try:
+            with self._read_transaction() as transaction:
+                row = transaction.execute(
+                    "SELECT * FROM containment_requests WHERE operation_id = ?",
+                    (operation_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                request = self._schema7_containment_request_from_row(row)
+                attempt_row = transaction.execute(
+                    "SELECT * FROM containment_attempts WHERE request_id = ?",
+                    (request.request_id,),
+                ).fetchone()
+                attempt = (
+                    None
+                    if attempt_row is None
+                    else self._schema7_containment_attempt_from_row(attempt_row)
+                )
+                return request, attempt
+        except (StorageError, ValidationError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("containment request read failed") from exc
+
+    def _verify_schema7_containment_rows(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        """Recompute the complete containment digest DAG on every reopen."""
+
+        rows = connection.execute(
+            "SELECT * FROM containment_requests ORDER BY request_sequence ASC"
+        ).fetchall()
+        previous_sha256: str | None = None
+        for expected_sequence, row in enumerate(rows, start=1):
+            try:
+                request = self._schema7_containment_request_from_row(row)
+            except StorageError as exc:
+                raise MigrationError("schema-7 containment request differs") from exc
+            if (
+                request.request_sequence != expected_sequence
+                or request.previous_request_sha256 != previous_sha256
+            ):
+                raise MigrationError("schema-7 containment request chain differs")
+            previous_sha256 = request.request_sha256
+
+            invocation = connection.execute(
+                "SELECT * FROM tool_invocations WHERE invocation_id = ?",
+                (request.operation_id,),
+            ).fetchone()
+            operation_transition = connection.execute(
+                """
+                SELECT * FROM tool_invocation_transitions
+                WHERE transition_id = ? AND invocation_id = ?
+                """,
+                (request.operation_transition_id, request.operation_id),
+            ).fetchone()
+            claim = connection.execute(
+                """
+                SELECT * FROM tool_dispatch_claims
+                WHERE claim_id = ? AND invocation_id = ?
+                """,
+                (request.dispatch_claim_id, request.operation_id),
+            ).fetchone()
+            lease = connection.execute(
+                """
+                SELECT * FROM task_capability_lease_versions
+                WHERE lease_version_id = ? AND lease_family_id = ?
+                """,
+                (
+                    request.capability_lease_version_id,
+                    request.capability_lease_family_id,
+                ),
+            ).fetchone()
+            head_transition = connection.execute(
+                """
+                SELECT * FROM task_capability_transitions
+                WHERE transition_id = ? AND lease_family_id = ?
+                """,
+                (
+                    request.current_head_transition_id,
+                    request.capability_lease_family_id,
+                ),
+            ).fetchone()
+            if any(
+                item is None
+                for item in (invocation, operation_transition, claim, lease, head_transition)
+            ):
+                raise MigrationError("schema-7 containment parent is missing")
+            assert invocation is not None
+            assert operation_transition is not None
+            assert claim is not None
+            assert lease is not None
+            assert head_transition is not None
+            static_values = (
+                invocation["project_id"],
+                invocation["operation_task_id"],
+                invocation["operation_task_version"],
+                invocation["stable_principal_binding_id"],
+                invocation["principal_binding_hmac_key_id"],
+                invocation["principal_binding_hmac_sha256"],
+                invocation["execution_target_id"],
+                invocation["workspace_root_sha256"],
+                invocation["required_grants_json"],
+                invocation["required_grants_sha256"],
+                invocation["required_grants_count"],
+            )
+            request_static = (
+                request.project_id,
+                request.operation_task_id,
+                request.operation_task_version,
+                request.stable_principal_binding_id,
+                request.principal_binding_hmac_key_id,
+                request.principal_binding_hmac_sha256,
+                request.execution_target_id,
+                request.workspace_root_sha256,
+                request.required_grants_json,
+                request.required_grants_sha256,
+                request.required_grants_count,
+            )
+            if static_values != request_static:
+                raise MigrationError("schema-7 containment binding differs")
+            if (
+                operation_transition["transition_sha256"]
+                != request.operation_transition_sha256
+                or operation_transition["to_state"]
+                != request.operation_state.value
+                or operation_transition["ordinal"]
+                != request.operation_state_version
+                or claim["claim_sha256"] != request.dispatch_claim_sha256
+                or claim["dispatch_claim_expires_at"]
+                != request.dispatch_claim_expires_at
+                or lease["lease_sha256"] != request.capability_lease_sha256
+                or head_transition["transition_sha256"]
+                != request.current_head_transition_sha256
+                or head_transition["head_ordinal"] != request.current_head_ordinal
+                or head_transition["to_head_kind"]
+                != request.current_head_kind.value
+                or head_transition["selected_lease_version_id"]
+                != request.capability_lease_version_id
+                or head_transition["selected_lease_sha256"]
+                != request.capability_lease_sha256
+            ):
+                raise MigrationError("schema-7 containment carrier differs")
+
+            event = connection.execute(
+                """
+                SELECT * FROM harness_events
+                WHERE event_id = ? AND sequence = ? AND task_id = ?
+                """,
+                (
+                    request.event_id,
+                    request.event_sequence,
+                    request.operation_task_id,
+                ),
+            ).fetchone()
+            expected_payload = canonicalize_event_payload(
+                {
+                    "payload_schema_version": 1,
+                    "event_type": "authority.containment_requested",
+                    "source_kind": "containment_request",
+                    "request_id": request.request_id,
+                    "request_sha256": request.request_sha256,
+                    "operation_id": request.operation_id,
+                    "dispatch_claim_sha256": request.dispatch_claim_sha256,
+                    "trigger_kind": request.trigger_kind.value,
+                    "trigger_sha256": request.trigger_sha256,
+                    "request_sequence": request.request_sequence,
+                    "authority_time_version": (
+                        request.authority_time.authority_time_version
+                    ),
+                }
+            )
+            if event is None or (
+                event["event_type"] != "authority.containment_requested"
+                or event["parent_event_id"] is not None
+                or event["payload_json"] != expected_payload
+                or event["occurred_at"] != request.requested_at
+            ):
+                raise MigrationError("schema-7 containment event differs")
+
+            if request.source_fact_kind is ContainmentSourceFactKind.AUTHORITY_TRANSITION:
+                source = connection.execute(
+                    """
+                    SELECT transition_sha256 FROM task_capability_transitions
+                    WHERE transition_id = ?
+                    """,
+                    (request.source_fact_id,),
+                ).fetchone()
+                source_sha = None if source is None else source["transition_sha256"]
+            elif request.source_fact_kind is (
+                ContainmentSourceFactKind.AUTHORITY_EXPIRY_OBSERVATION
+            ):
+                source = connection.execute(
+                    """
+                    SELECT observation_sha256 FROM authority_expiry_observations
+                    WHERE observation_id = ?
+                    """,
+                    (request.source_fact_id,),
+                ).fetchone()
+                source_sha = None if source is None else source["observation_sha256"]
+            elif request.source_fact_kind is ContainmentSourceFactKind.TOOL_TRANSITION:
+                source = connection.execute(
+                    """
+                    SELECT transition_sha256 FROM tool_invocation_transitions
+                    WHERE transition_id = ? AND invocation_id = ?
+                    """,
+                    (request.source_fact_id, request.operation_id),
+                ).fetchone()
+                source_sha = None if source is None else source["transition_sha256"]
+            elif request.source_fact_kind is ContainmentSourceFactKind.RESTART_SCAN:
+                source_sha = compute_containment_restart_scan_sha256(
+                    invocation_id=request.operation_id,
+                    operation_state=request.operation_state,
+                    operation_state_version=request.operation_state_version,
+                    operation_transition_id=request.operation_transition_id,
+                    operation_transition_sha256=request.operation_transition_sha256,
+                    dispatch_claim_id=request.dispatch_claim_id,
+                    dispatch_claim_sha256=request.dispatch_claim_sha256,
+                    dispatch_claim_expires_at=request.dispatch_claim_expires_at,
+                    stable_principal_binding_id=request.stable_principal_binding_id,
+                    principal_binding_hmac_key_id=(
+                        request.principal_binding_hmac_key_id
+                    ),
+                    principal_binding_hmac_sha256=(
+                        request.principal_binding_hmac_sha256
+                    ),
+                    capability_lease_family_id=(
+                        request.capability_lease_family_id
+                    ),
+                    capability_lease_version_id=(
+                        request.capability_lease_version_id
+                    ),
+                    capability_lease_sha256=request.capability_lease_sha256,
+                    current_head_transition_id=request.current_head_transition_id,
+                    current_head_transition_sha256=(
+                        request.current_head_transition_sha256
+                    ),
+                    source_now=request.authority_time.source_now,
+                    authority_time_version=(
+                        request.authority_time.authority_time_version
+                    ),
+                )
+                if request.source_fact_id != request.operation_id:
+                    raise MigrationError("schema-7 restart source identity differs")
+            elif request.source_fact_kind is (
+                ContainmentSourceFactKind.SELECTED_HEAD_EXPIRY_PROOF
+            ):
+                source_sha = compute_containment_selected_head_expiry_proof_sha256(
+                    source_fact_id=request.source_fact_id,
+                    operation_id=request.operation_id,
+                    capability_lease_family_id=request.capability_lease_family_id,
+                    capability_lease_version_id=request.capability_lease_version_id,
+                    capability_lease_sha256=request.capability_lease_sha256,
+                    current_head_kind=request.current_head_kind,
+                    current_head_ordinal=request.current_head_ordinal,
+                    current_head_transition_id=request.current_head_transition_id,
+                    current_head_transition_sha256=(
+                        request.current_head_transition_sha256
+                    ),
+                    authority_time=request.authority_time,
+                )
+            else:
+                raise MigrationError("schema-7 containment source kind is unreachable")
+            if source_sha != request.source_fact_sha256:
+                raise MigrationError("schema-7 containment source digest differs")
+
+            selected_grants = self._schema7_grants_from_json(lease["grants_json"])
+            selected_effective = (
+                selected_grants
+                if request.current_head_kind is AuthorityHeadKind.ACTIVE
+                and lease["not_before"] <= request.requested_at < lease["expires_at"]
+                else ()
+            )
+            if request.trigger_kind in {
+                ContainmentTriggerKind.AUTHORITY_GRANT_LOSS,
+                ContainmentTriggerKind.AUTHORITY_TIME_EXPIRED,
+            } and task_capability_grants_cover(
+                selected_effective, request.required_grants
+            ):
+                raise MigrationError("schema-7 containment authority still covers Tool")
+
+            attempt_row = connection.execute(
+                "SELECT * FROM containment_attempts WHERE request_id = ?",
+                (request.request_id,),
+            ).fetchone()
+            outcome = connection.execute(
+                "SELECT * FROM tool_invocation_outcomes WHERE invocation_id = ?",
+                (request.operation_id,),
+            ).fetchone()
+            reliable_terminal = outcome is not None and (
+                outcome["terminal_state"] != ToolInvocationState.OUTCOME_UNKNOWN.value
+            )
+            if reliable_terminal != (attempt_row is not None):
+                raise MigrationError("schema-7 containment attempt state differs")
+            if attempt_row is not None:
+                try:
+                    attempt = self._schema7_containment_attempt_from_row(attempt_row)
+                except StorageError as exc:
+                    raise MigrationError(
+                        "schema-7 containment attempt differs"
+                    ) from exc
+                assert outcome is not None
+                terminal_transition = connection.execute(
+                    """
+                    SELECT ordinal, occurred_at FROM tool_invocation_transitions
+                    WHERE transition_id = ? AND invocation_id = ?
+                    """,
+                    (attempt.terminal_transition_id, request.operation_id),
+                ).fetchone()
+                if terminal_transition is None or (
+                    attempt.state is not ContainmentAttemptState.ALREADY_TERMINAL
+                    or attempt.request_sha256 != request.request_sha256
+                    or attempt.operation_id != request.operation_id
+                    or attempt.dispatch_claim_id != request.dispatch_claim_id
+                    or attempt.dispatch_claim_sha256 != request.dispatch_claim_sha256
+                    or attempt.terminal_transition_id
+                    != outcome["terminal_transition_id"]
+                    or attempt.terminal_outcome_sha256 != outcome["outcome_sha256"]
+                    or outcome["dispatch_claim_id"] != request.dispatch_claim_id
+                    or outcome["dispatch_claim_sha256"]
+                    != request.dispatch_claim_sha256
+                    or terminal_transition["ordinal"]
+                    < request.operation_state_version
+                    or attempt.attempted_at != terminal_transition["occurred_at"]
+                ):
+                    raise MigrationError("schema-7 containment terminal proof differs")
+
+    def _verify_schema7_observation_rows(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        """Rebuild digest-only evidence and principal observation families.
+
+        These tables intentionally do not retain raw proposed grants or signed
+        presentation bytes.  Their persisted digest preimages are therefore
+        reconstructed directly from the typed columns and the immutable
+        authority-time/head projections.
+        """
+
+        try:
+            evidence_rows = connection.execute(
+                """
+                SELECT * FROM authority_evidence_observations
+                ORDER BY evidence_id_sha256, evidence_ordinal
+                """
+            ).fetchall()
+            previous_by_evidence: dict[str, tuple[int, str]] = {}
+            for row in evidence_rows:
+                evidence_id = str(row["evidence_id_sha256"])
+                previous = previous_by_evidence.get(evidence_id)
+                ordinal = int(row["evidence_ordinal"])
+                expected_ordinal = 0 if previous is None else previous[0] + 1
+                expected_previous = None if previous is None else previous[1]
+                if ordinal != expected_ordinal or row["previous_sha256"] != expected_previous:
+                    raise MigrationError(
+                        "schema-7 evidence observation ordinal chain differs"
+                    )
+                value = _authority_digest(
+                    "harness.gateway.authority.evidence-observation.v1",
+                    observation_id=str(row["observation_id"]),
+                    evidence_id_sha256=evidence_id,
+                    nonce_sha256=str(row["nonce_sha256"]),
+                    provider_id=str(row["provider_id"]),
+                    provider_key_id=str(row["provider_key_id"]),
+                    presented_bytes_sha256=str(row["presented_bytes_sha256"]),
+                    action=str(row["action"]),
+                    lease_family_id=str(row["lease_family_id"]),
+                    project_id=str(row["project_id"]),
+                    operation_task_id=str(row["operation_task_id"]),
+                    stable_principal_binding_id=str(
+                        row["stable_principal_binding_id"]
+                    ),
+                    execution_target_id=str(row["execution_target_id"]),
+                    workspace_root_sha256=str(row["workspace_root_sha256"]),
+                    expected_head_transition_sha256=str(
+                        row["expected_head_transition_sha256"]
+                    ),
+                    presented_comparison_sha256=str(
+                        row["presented_comparison_sha256"]
+                    ),
+                    original_match_domain=str(row["original_match_domain"]),
+                    original_record_kind=str(row["original_record_kind"]),
+                    original_receipt_id=row["original_receipt_id"],
+                    original_observation_id=row["original_observation_id"],
+                    original_comparison_sha256=str(
+                        row["original_comparison_sha256"]
+                    ),
+                    proposed_grants_sha256=str(row["proposed_grants_sha256"]),
+                    proposed_grants_count=int(row["proposed_grants_count"]),
+                    evidence_issued_at=str(row["evidence_issued_at"]),
+                    evidence_expires_at=str(row["evidence_expires_at"]),
+                    principal_binding_hmac_key_id=str(
+                        row["principal_binding_hmac_key_id"]
+                    ),
+                    principal_binding_hmac_sha256=str(
+                        row["principal_binding_hmac_sha256"]
+                    ),
+                    observation_kind=str(row["observation_kind"]),
+                    source_now=str(row["source_now"]),
+                    authority_time_high_water_before=str(
+                        row["authority_time_high_water_before"]
+                    ),
+                    effective_authority_at=str(row["effective_authority_at"]),
+                    authority_time_high_water_after=str(
+                        row["authority_time_high_water_after"]
+                    ),
+                    authority_time_version=int(row["authority_time_version"]),
+                    evidence_ordinal=ordinal,
+                    previous_sha256=row["previous_sha256"],
+                    linked_block_audit_id=row["linked_block_audit_id"],
+                    event_id=str(row["event_id"]),
+                )
+                if value != row["observation_sha256"]:
+                    raise MigrationError(
+                        "schema-7 evidence observation digest differs"
+                    )
+                event = connection.execute(
+                    "SELECT * FROM harness_events WHERE event_id=? AND sequence=?",
+                    (row["event_id"], row["event_sequence"]),
+                ).fetchone()
+                expected_payload = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.evidence_observed",
+                        "source_kind": "authority_evidence_observation",
+                        "observation_id": row["observation_id"],
+                        "observation_sha256": row["observation_sha256"],
+                        "evidence_id_sha256": row["evidence_id_sha256"],
+                        "observation_kind": row["observation_kind"],
+                        "evidence_ordinal": row["evidence_ordinal"],
+                        "linked_block_audit_id": row["linked_block_audit_id"],
+                        "authority_time_version": row["authority_time_version"],
+                    }
+                )
+                if not self._schema7_event_row_matches(
+                    event,
+                    event_type="authority.evidence_observed",
+                    task_id=str(row["operation_task_id"]),
+                    actor=str(event["actor"]) if event is not None else "",
+                    trace_id=str(event["trace_id"]) if event is not None else "",
+                    payload_json=expected_payload,
+                    occurred_at=str(row["effective_authority_at"]),
+                ):
+                    raise MigrationError("schema-7 evidence event differs")
+                previous_by_evidence[evidence_id] = (
+                    ordinal,
+                    str(row["observation_sha256"]),
+                )
+
+            principal_rows = connection.execute(
+                """
+                SELECT * FROM principal_binding_observations
+                ORDER BY lease_family_id, observation_ordinal
+                """
+            ).fetchall()
+            previous_by_family: dict[str, tuple[int, str]] = {}
+            for row in principal_rows:
+                head = self._schema7_head_from_json(
+                    row["current_head_json"], row["current_head_sha256"], nullable=False
+                )
+                assert head is not None
+                binding = AuthorityBinding(
+                    project_id=str(row["project_id"]),
+                    operation_task_id=str(row["operation_task_id"]),
+                    stable_principal_binding_id=str(
+                        row["stable_principal_binding_id"]
+                    ),
+                    principal_binding_hmac_key_id=str(
+                        row["new_principal_binding_hmac_key_id"]
+                    ),
+                    principal_binding_hmac_sha256=str(
+                        row["new_principal_binding_hmac_sha256"]
+                    ),
+                    execution_target_id=str(row["execution_target_id"]),
+                    workspace_root_sha256=str(row["workspace_root_sha256"]),
+                )
+                observation = PrincipalBindingObservation(
+                    observation_id=str(row["observation_id"]),
+                    lease_family_id=str(row["lease_family_id"]),
+                    binding=binding,
+                    old_provider_id=str(row["old_provider_id"]),
+                    old_provider_key_id=str(row["old_provider_key_id"]),
+                    old_principal_binding_hmac_key_id=str(
+                        row["old_principal_binding_hmac_key_id"]
+                    ),
+                    old_principal_binding_hmac_sha256=str(
+                        row["old_principal_binding_hmac_sha256"]
+                    ),
+                    new_provider_id=str(row["new_provider_id"]),
+                    new_provider_key_id=str(row["new_provider_key_id"]),
+                    new_principal_binding_hmac_key_id=str(
+                        row["new_principal_binding_hmac_key_id"]
+                    ),
+                    new_principal_binding_hmac_sha256=str(
+                        row["new_principal_binding_hmac_sha256"]
+                    ),
+                    trusted_equality_evidence_sha256=str(
+                        row["trusted_equality_evidence_sha256"]
+                    ),
+                    current_head=head,
+                    authority_time=self._schema7_authority_time_from_row(row),
+                    actor=str(row["actor"]),
+                    trace_id=str(row["trace_id"]),
+                    observation_ordinal=int(row["observation_ordinal"]),
+                    previous_sha256=row["previous_sha256"],
+                    event_id=str(row["event_id"]),
+                    observation_sha256=str(row["observation_sha256"]),
+                )
+                previous = previous_by_family.get(observation.lease_family_id)
+                expected_ordinal = 0 if previous is None else previous[0] + 1
+                expected_previous = None if previous is None else previous[1]
+                if (
+                    observation.observation_ordinal != expected_ordinal
+                    or observation.previous_sha256 != expected_previous
+                ):
+                    raise MigrationError(
+                        "schema-7 principal observation ordinal chain differs"
+                    )
+                expected_payload = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.principal_binding_observed",
+                        "source_kind": "principal_binding_observation",
+                        "observation_id": observation.observation_id,
+                        "observation_sha256": observation.observation_sha256,
+                        "lease_family_id": observation.lease_family_id,
+                        "observation_ordinal": observation.observation_ordinal,
+                        "current_head_transition_id": head.head_transition_id,
+                        "current_head_transition_sha256": head.head_transition_sha256,
+                        "authority_time_version": observation.authority_time.authority_time_version,
+                    }
+                )
+                event = connection.execute(
+                    "SELECT * FROM harness_events WHERE event_id=? AND sequence=?",
+                    (row["event_id"], row["event_sequence"]),
+                ).fetchone()
+                if not self._schema7_event_row_matches(
+                    event,
+                    event_type="authority.principal_binding_observed",
+                    task_id=observation.binding.operation_task_id,
+                    actor=observation.actor,
+                    trace_id=observation.trace_id,
+                    payload_json=expected_payload,
+                    occurred_at=observation.authority_time.effective_authority_at,
+                ):
+                    raise MigrationError("schema-7 principal observation event differs")
+                previous_by_family[observation.lease_family_id] = (
+                    observation.observation_ordinal,
+                    observation.observation_sha256,
+                )
+        except (StorageError, ValidationError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, MigrationError):
+                raise
+            raise MigrationError("schema-7 observation reconstruction failed") from exc
+
+    def _verify_schema7_block_rows(self, connection: sqlite3.Connection) -> None:
+        """Rebuild denial rows, aggregation chains, and block events."""
+
+        try:
+            rows = connection.execute(
+                "SELECT * FROM authority_block_audits ORDER BY global_sequence"
+            ).fetchall()
+            previous_by_key: dict[str, tuple[int, str]] = {}
+            for expected_sequence, row in enumerate(rows, start=1):
+                if int(row["global_sequence"]) != expected_sequence:
+                    raise MigrationError("schema-7 denial global sequence differs")
+                audit = AuthorityBlockAudit(
+                    audit_id=str(row["audit_id"]),
+                    record_kind=AuthorityBlockRecordKind(str(row["record_kind"])),
+                    record_shape=AuthorityBlockRecordShape(str(row["record_shape"])),
+                    window_start=str(row["window_start"]),
+                    aggregation_key_sha256=str(row["aggregation_key_sha256"]),
+                    aggregation_ordinal=int(row["aggregation_ordinal"]),
+                    public_reason=ToolAuthorizationPublicReason(str(row["public_reason"])),
+                    internal_reason=ToolAuthorizationInternalReason(str(row["internal_reason"])),
+                    project_sha256=str(row["project_sha256"]),
+                    operation_task_sha256=str(row["operation_task_sha256"]),
+                    stable_principal_binding_sha256=str(row["stable_principal_binding_sha256"]),
+                    execution_target_sha256=str(row["execution_target_sha256"]),
+                    workspace_root_sha256=str(row["workspace_root_sha256"]),
+                    binding_sha256=str(row["binding_sha256"]),
+                    authority_time=self._schema7_authority_time_from_row(row),
+                    previous_sha256=row["previous_sha256"],
+                    occurrence_count=int(row["occurrence_count"]),
+                    invocation_id_sha256=row["invocation_id_sha256"],
+                    request_sha256=row["request_sha256"],
+                    tool_binding_sha256=row["tool_binding_sha256"],
+                    required_grants_sha256=row["required_grants_sha256"],
+                    required_grants_count=row["required_grants_count"],
+                    missing_grants_sha256=row["missing_grants_sha256"],
+                    missing_grants_count=row["missing_grants_count"],
+                    authority_action=row["authority_action"],
+                    provider_id_sha256=row["provider_id_sha256"],
+                    provider_key_id_sha256=row["provider_key_id_sha256"],
+                    expected_head_transition_sha256=row["expected_head_transition_sha256"],
+                    receipt_id_sha256=row["receipt_id_sha256"],
+                    presented_receipt_sha256=row["presented_receipt_sha256"],
+                    evidence_id_sha256=row["evidence_id_sha256"],
+                    nonce_sha256=row["nonce_sha256"],
+                    evidence_observation_sha256=row["evidence_observation_sha256"],
+                    created_at=str(row["created_at"]),
+                    event_id=str(row["event_id"]),
+                    record_sha256=str(row["record_sha256"]),
+                )
+                previous = previous_by_key.get(audit.aggregation_key_sha256)
+                expected_ordinal = 0 if previous is None else previous[0] + 1
+                expected_previous = None if previous is None else previous[1]
+                if (
+                    audit.aggregation_ordinal != expected_ordinal
+                    or audit.previous_sha256 != expected_previous
+                ):
+                    raise MigrationError("schema-7 denial aggregation chain differs")
+                if audit.record_shape is AuthorityBlockRecordShape.FULL:
+                    if audit.aggregation_ordinal != 0:
+                        raise MigrationError("schema-7 denial full ordinal differs")
+                elif audit.aggregation_ordinal <= 0:
+                    raise MigrationError("schema-7 denial delta ordinal differs")
+                event = connection.execute(
+                    "SELECT * FROM harness_events WHERE event_id=? AND sequence=?",
+                    (row["event_id"], row["event_sequence"]),
+                ).fetchone()
+                expected_payload = canonicalize_event_payload(
+                    {
+                        "payload_schema_version": 1,
+                        "event_type": "authority.block_recorded",
+                        "source_kind": "authority_block_audit",
+                        "audit_id": audit.audit_id,
+                        "record_sha256": audit.record_sha256,
+                        "record_kind": audit.record_kind.value,
+                        "record_shape": audit.record_shape.value,
+                        "aggregation_key_sha256": audit.aggregation_key_sha256,
+                        "aggregation_ordinal": audit.aggregation_ordinal,
+                        "operation_task_sha256": audit.operation_task_sha256,
+                        "authority_time_version": audit.authority_time.authority_time_version,
+                    }
+                )
+                if not self._schema7_event_row_matches(
+                    event,
+                    event_type="authority.block_recorded",
+                    task_id=str(row["operation_task_sha256"]),
+                    actor=str(event["actor"]) if event is not None else "",
+                    trace_id=str(event["trace_id"]) if event is not None else "",
+                    payload_json=expected_payload,
+                    occurred_at=audit.created_at,
+                ):
+                    # Block events intentionally carry a digest-only task
+                    # envelope.  Their task_id is not part of the block
+                    # preimage, so compare the immutable payload and envelope
+                    # fields separately when the digest-only projection is
+                    # valid.
+                    if event is None or event["payload_json"] != expected_payload:
+                        raise MigrationError("schema-7 denial event differs")
+                previous_by_key[audit.aggregation_key_sha256] = (
+                    audit.aggregation_ordinal,
+                    audit.record_sha256,
+                )
+        except (StorageError, ValidationError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, MigrationError):
+                raise
+            raise MigrationError("schema-7 denial reconstruction failed") from exc
+
+    def read_current_task_authority(
+        self,
+        binding: AuthorityBinding,
+    ) -> tuple[TaskCapabilityLease, AuthorityHeadSnapshot] | None:
+        """Read one exact stable binding's immutable selected lease and head."""
+
+        if not isinstance(binding, AuthorityBinding):
+            raise ValidationError("binding", "must be an AuthorityBinding")
+        connection = self._require_schema7_ready()
+        try:
+            rows = connection.execute(
+                """
+                SELECT
+                    head.lease_family_id, head.head_kind, head.head_ordinal,
+                    head.head_transition_id, head.head_transition_sha256,
+                    head.selected_lease_version_id, head.selected_lease_sha256,
+                    head.selected_lease_version,
+                    lease.lease_schema_version, lease.project_id,
+                    lease.operation_task_id, lease.stable_principal_binding_id,
+                    lease.principal_binding_hmac_key_id,
+                    lease.principal_binding_hmac_sha256,
+                    lease.execution_target_id, lease.workspace_root_sha256,
+                    lease.grants_json, lease.grants_sha256, lease.grants_count,
+                    lease.issued_at, lease.not_before, lease.expires_at,
+                    lease.receipt_id, lease.previous_lease_sha256,
+                    lease.lease_sha256,
+                    receipt.authority_time_version AS lease_authority_time_version
+                FROM task_capability_lease_heads AS head
+                JOIN task_capability_lease_versions AS lease
+                  ON lease.lease_version_id = head.selected_lease_version_id
+                 AND lease.lease_sha256 = head.selected_lease_sha256
+                 AND lease.lease_version = head.selected_lease_version
+                 AND lease.lease_family_id = head.lease_family_id
+                JOIN authority_receipts AS receipt
+                  ON receipt.receipt_id = lease.receipt_id
+                 AND receipt.lease_family_id = lease.lease_family_id
+                 AND receipt.operation_task_id = lease.operation_task_id
+                WHERE head.project_id = ?
+                  AND head.operation_task_id = ?
+                  AND head.stable_principal_binding_id = ?
+                  AND head.execution_target_id = ?
+                  AND head.workspace_root_sha256 = ?
+                """,
+                binding.stable_family_key,
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise StorageError("current task authority read failed") from exc
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise StorageError("current task authority binding is ambiguous")
+        row = rows[0]
+        try:
+            stored_binding = AuthorityBinding(
+                project_id=row["project_id"],
+                operation_task_id=row["operation_task_id"],
+                stable_principal_binding_id=row["stable_principal_binding_id"],
+                principal_binding_hmac_key_id=row["principal_binding_hmac_key_id"],
+                principal_binding_hmac_sha256=row["principal_binding_hmac_sha256"],
+                execution_target_id=row["execution_target_id"],
+                workspace_root_sha256=row["workspace_root_sha256"],
+            )
+            if stored_binding.stable_family_key != binding.stable_family_key:
+                return None
+            observations = connection.execute(
+                """
+                SELECT observation_ordinal,
+                       old_principal_binding_hmac_key_id,
+                       old_principal_binding_hmac_sha256,
+                       new_principal_binding_hmac_key_id,
+                       new_principal_binding_hmac_sha256
+                FROM principal_binding_observations
+                WHERE lease_family_id = ? AND authority_time_version > ?
+                ORDER BY observation_ordinal ASC
+                """,
+                (row["lease_family_id"], row["lease_authority_time_version"]),
+            ).fetchall()
+            current_hmac = (
+                stored_binding.principal_binding_hmac_key_id,
+                stored_binding.principal_binding_hmac_sha256,
+            )
+            for observation in observations:
+                if (
+                    (
+                        observation["old_principal_binding_hmac_key_id"],
+                        observation["old_principal_binding_hmac_sha256"],
+                    )
+                    != current_hmac
+                ):
+                    raise StorageError(
+                        "persisted principal-binding observation chain is invalid"
+                    )
+                current_hmac = (
+                    str(observation["new_principal_binding_hmac_key_id"]),
+                    str(observation["new_principal_binding_hmac_sha256"]),
+                )
+            if current_hmac != (
+                binding.principal_binding_hmac_key_id,
+                binding.principal_binding_hmac_sha256,
+            ):
+                return None
+            grants = self._schema7_grants_from_json(row["grants_json"])
+            lease = TaskCapabilityLease(
+                lease_version_id=row["selected_lease_version_id"],
+                lease_family_id=row["lease_family_id"],
+                lease_version=row["selected_lease_version"],
+                binding=stored_binding,
+                grants=grants,
+                issued_at=row["issued_at"],
+                not_before=row["not_before"],
+                expires_at=row["expires_at"],
+                receipt_id=row["receipt_id"],
+                previous_lease_sha256=row["previous_lease_sha256"],
+                lease_sha256=row["lease_sha256"],
+            )
+            head = AuthorityHeadSnapshot(
+                head_kind=AuthorityHeadKind(row["head_kind"]),
+                selected_lease_version_id=row["selected_lease_version_id"],
+                selected_lease_sha256=row["selected_lease_sha256"],
+                selected_lease_version=row["selected_lease_version"],
+                head_ordinal=row["head_ordinal"],
+                head_transition_id=row["head_transition_id"],
+                head_transition_sha256=row["head_transition_sha256"],
+            )
+            if (
+                row["lease_schema_version"] != 1
+                or type(row["lease_authority_time_version"]) is not int
+                or row["grants_count"] != len(grants)
+                or lease.lease_sha256 != head.selected_lease_sha256
+                or lease.lease_version_id != head.selected_lease_version_id
+                or lease.lease_version != head.selected_lease_version
+            ):
+                raise ValueError
+            return lease, head
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted current task authority is invalid") from exc
+
+    @staticmethod
+    def _schema7_tool_invocation_from_row(row: sqlite3.Row) -> ToolInvocation:
+        try:
+            return ToolInvocation(
+                invocation_schema_version=int(row["invocation_schema_version"]),
+                invocation_id=str(row["invocation_id"]),
+                operation_task_id=str(row["operation_task_id"]),
+                operation_task_version=int(row["operation_task_version"]),
+                project_id=str(row["project_id"]),
+                stable_principal_binding_id=str(row["stable_principal_binding_id"]),
+                principal_binding_hmac_key_id=str(row["principal_binding_hmac_key_id"]),
+                principal_binding_hmac_sha256=str(row["principal_binding_hmac_sha256"]),
+                execution_target_id=str(row["execution_target_id"]),
+                workspace_root_sha256=str(row["workspace_root_sha256"]),
+                adapter_id=ToolAdapterId(str(row["adapter_id"])),
+                tool_name=str(row["tool_name"]),
+                effect=ToolEffect(str(row["effect"])),
+                arguments_sha256=str(row["arguments_sha256"]),
+                arguments_byte_count=int(row["arguments_byte_count"]),
+                arguments_item_count=int(row["arguments_item_count"]),
+                request_sha256=str(row["request_sha256"]),
+                tool_binding_sha256=str(row["tool_binding_sha256"]),
+                required_grants_json=str(row["required_grants_json"]),
+                required_grants_sha256=str(row["required_grants_sha256"]),
+                required_grants_count=int(row["required_grants_count"]),
+                deadline_at=str(row["deadline_at"]),
+                prepared_expires_at=str(row["prepared_expires_at"]),
+                retry_of_invocation_id=(
+                    None
+                    if row["retry_of_invocation_id"] is None
+                    else str(row["retry_of_invocation_id"])
+                ),
+                prepare_authorization_id=str(row["prepare_authorization_id"]),
+                prepare_authorization_sha256=str(row["prepare_authorization_sha256"]),
+                prepare_admission_id=str(row["prepare_admission_id"]),
+                prepare_admission_sha256=str(row["prepare_admission_sha256"]),
+                prepare_capability_lease_family_id=str(row["prepare_capability_lease_family_id"]),
+                prepare_capability_lease_version_id=str(row["prepare_capability_lease_version_id"]),
+                prepare_capability_lease_version=int(row["prepare_capability_lease_version"]),
+                prepare_capability_lease_sha256=str(row["prepare_capability_lease_sha256"]),
+                prepare_current_head_ordinal=int(row["prepare_current_head_ordinal"]),
+                prepare_current_head_transition_id=str(row["prepare_current_head_transition_id"]),
+                prepare_current_head_transition_sha256=str(row["prepare_current_head_transition_sha256"]),
+                dispatch_authorization_id=(None if row["dispatch_authorization_id"] is None else str(row["dispatch_authorization_id"])),
+                dispatch_authorization_sha256=(None if row["dispatch_authorization_sha256"] is None else str(row["dispatch_authorization_sha256"])),
+                dispatch_admission_id=(None if row["dispatch_admission_id"] is None else str(row["dispatch_admission_id"])),
+                dispatch_admission_sha256=(None if row["dispatch_admission_sha256"] is None else str(row["dispatch_admission_sha256"])),
+                dispatch_capability_lease_family_id=(None if row["dispatch_capability_lease_family_id"] is None else str(row["dispatch_capability_lease_family_id"])),
+                dispatch_capability_lease_version_id=(None if row["dispatch_capability_lease_version_id"] is None else str(row["dispatch_capability_lease_version_id"])),
+                dispatch_capability_lease_version=(None if row["dispatch_capability_lease_version"] is None else int(row["dispatch_capability_lease_version"])),
+                dispatch_capability_lease_sha256=(None if row["dispatch_capability_lease_sha256"] is None else str(row["dispatch_capability_lease_sha256"])),
+                dispatch_current_head_ordinal=(None if row["dispatch_current_head_ordinal"] is None else int(row["dispatch_current_head_ordinal"])),
+                dispatch_current_head_transition_id=(None if row["dispatch_current_head_transition_id"] is None else str(row["dispatch_current_head_transition_id"])),
+                dispatch_current_head_transition_sha256=(None if row["dispatch_current_head_transition_sha256"] is None else str(row["dispatch_current_head_transition_sha256"])),
+                state=ToolInvocationState(str(row["state"])),
+                state_version=int(row["state_version"]),
+                created_at=str(row["created_at"]),
+                updated_at=str(row["updated_at"]),
+                dispatched_at=(None if row["dispatched_at"] is None else str(row["dispatched_at"])),
+                terminal_at=(None if row["terminal_at"] is None else str(row["terminal_at"])),
+                actor=str(row["actor"]),
+                trace_id=str(row["trace_id"]),
+                current_transition_ordinal=int(row["current_transition_ordinal"]),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted Tool invocation violates its contract") from exc
+
+    @staticmethod
+    def _schema7_tool_outcome_from_row(row: sqlite3.Row) -> ToolOutcome:
+        try:
+            return ToolOutcome(
+                outcome_schema_version=int(row["outcome_schema_version"]),
+                invocation_id=str(row["invocation_id"]),
+                operation_task_id=str(row["operation_task_id"]),
+                terminal_transition_id=str(row["terminal_transition_id"]),
+                dispatch_claim_id=(None if row["dispatch_claim_id"] is None else str(row["dispatch_claim_id"])),
+                dispatch_claim_sha256=(None if row["dispatch_claim_sha256"] is None else str(row["dispatch_claim_sha256"])),
+                terminal_state=ToolInvocationState(str(row["terminal_state"])),
+                result_schema_version=(None if row["result_schema_version"] is None else int(row["result_schema_version"])),
+                digest_kind=ToolOutcomeDigestKind(str(row["digest_kind"])),
+                failure_code=(None if row["failure_code"] is None else ToolFailureCode(str(row["failure_code"]))),
+                tool_is_error=(None if row["tool_is_error"] is None else bool(row["tool_is_error"])),
+                complete_response_sha256=(None if row["complete_response_sha256"] is None else str(row["complete_response_sha256"])),
+                complete_response_byte_count=(None if row["complete_response_byte_count"] is None else int(row["complete_response_byte_count"])),
+                complete_response_item_count=(None if row["complete_response_item_count"] is None else int(row["complete_response_item_count"])),
+                untrusted_fragment_sha256=(None if row["untrusted_fragment_sha256"] is None else str(row["untrusted_fragment_sha256"])),
+                untrusted_fragment_byte_count=(None if row["untrusted_fragment_byte_count"] is None else int(row["untrusted_fragment_byte_count"])),
+                protocol_code=(None if row["protocol_code"] is None else int(row["protocol_code"])),
+                unknown_reason=(None if row["unknown_reason"] is None else ToolUnknownReason(str(row["unknown_reason"]))),
+                http_status_class=(None if row["http_status_class"] is None else int(row["http_status_class"])),
+                upstream_session_id_sha256=(None if row["upstream_session_id_sha256"] is None else str(row["upstream_session_id_sha256"])),
+                json_rpc_id_sha256=(None if row["json_rpc_id_sha256"] is None else str(row["json_rpc_id_sha256"])),
+                adapter_id=ToolAdapterId(str(row["adapter_id"])),
+                completed_at=str(row["completed_at"]),
+                outcome_sha256=str(row["outcome_sha256"]),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted Tool outcome violates its contract") from exc
+
+    @staticmethod
+    def _schema7_tool_transition_from_row(row: sqlite3.Row) -> ToolTransition:
+        try:
+            return ToolTransition(
+                transition_schema_version=int(row["transition_schema_version"]),
+                transition_id=str(row["transition_id"]),
+                invocation_id=str(row["invocation_id"]),
+                operation_task_id=str(row["operation_task_id"]),
+                ordinal=int(row["ordinal"]),
+                from_state=(
+                    None
+                    if row["from_state"] is None
+                    else ToolInvocationState(str(row["from_state"]))
+                ),
+                to_state=ToolInvocationState(str(row["to_state"])),
+                reason=ToolTransitionReason(str(row["reason"])),
+                dispatch_proof=(
+                    None
+                    if row["dispatch_proof"] is None
+                    else AdapterDispatchProof(str(row["dispatch_proof"]))
+                ),
+                authorization_id=(
+                    None
+                    if row["authorization_id"] is None
+                    else str(row["authorization_id"])
+                ),
+                authorization_sha256=(
+                    None
+                    if row["authorization_sha256"] is None
+                    else str(row["authorization_sha256"])
+                ),
+                admission_id=(
+                    None if row["admission_id"] is None else str(row["admission_id"])
+                ),
+                admission_sha256=(
+                    None
+                    if row["admission_sha256"] is None
+                    else str(row["admission_sha256"])
+                ),
+                occurred_at=str(row["occurred_at"]),
+                claim_source_now=(
+                    None
+                    if row["claim_source_now"] is None
+                    else str(row["claim_source_now"])
+                ),
+                claim_high_water_before=(
+                    None
+                    if row["claim_high_water_before"] is None
+                    else str(row["claim_high_water_before"])
+                ),
+                claim_effective_at=(
+                    None
+                    if row["claim_effective_at"] is None
+                    else str(row["claim_effective_at"])
+                ),
+                claim_high_water_after=(
+                    None
+                    if row["claim_high_water_after"] is None
+                    else str(row["claim_high_water_after"])
+                ),
+                claim_authority_time_version=(
+                    None
+                    if row["claim_authority_time_version"] is None
+                    else int(row["claim_authority_time_version"])
+                ),
+                actor=str(row["actor"]),
+                trace_id=str(row["trace_id"]),
+                harness_event_id=str(row["harness_event_id"]),
+                parent_event_id=(
+                    None
+                    if row["parent_event_id"] is None
+                    else str(row["parent_event_id"])
+                ),
+                previous_transition_sha256=(
+                    None
+                    if row["previous_transition_sha256"] is None
+                    else str(row["previous_transition_sha256"])
+                ),
+                outcome_sha256=(
+                    None
+                    if row["outcome_sha256"] is None
+                    else str(row["outcome_sha256"])
+                ),
+                transition_sha256=str(row["transition_sha256"]),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted Tool transition violates its contract") from exc
+
+    @staticmethod
+    def _schema7_tool_add_seconds(value: str, seconds: int) -> str:
+        try:
+            parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(
+                tzinfo=timezone.utc
+            )
+            if parsed.strftime("%Y-%m-%dT%H:%M:%S.%fZ") != value:
+                raise ValueError
+            return (parsed + timedelta(seconds=seconds)).strftime(
+                "%Y-%m-%dT%H:%M:%S.%fZ"
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValidationError("timestamp", "must be canonical UTC") from exc
+
+    @staticmethod
+    def _schema7_tool_operational_time(
+        connection: sqlite3.Connection,
+        source_now: str,
+        *,
+        floor_at: str,
+    ) -> str:
+        """Validate a pre-dispatch clock without creating AuthorityTime facts."""
+
+        if (
+            _harness_add_seconds(source_now, 0) != source_now
+            or _harness_add_seconds(floor_at, 0) != floor_at
+        ):
+            raise ValidationError(
+                "trusted_clock", "must return one canonical timestamp"
+            )
+        row = connection.execute(
+            "SELECT high_water_at FROM authority_time_high_water WHERE singleton = 1"
+        ).fetchone()
+        durable_floor = floor_at
+        if row is not None:
+            if type(row["high_water_at"]) is not str or (
+                _harness_add_seconds(row["high_water_at"], 0)
+                != row["high_water_at"]
+            ):
+                raise StorageError("authority high-water row is invalid")
+            durable_floor = max(durable_floor, str(row["high_water_at"]))
+        source_plus_skew = _harness_add_seconds(source_now, 30)
+        if source_plus_skew is None or source_plus_skew < durable_floor:
+            raise ValidationError(
+                "trusted_clock", "exceeds the trusted rollback bound"
+            )
+        return max(source_now, durable_floor)
+
+    @staticmethod
+    def _schema7_tool_validate_authorization(
+        decision: TaskAuthorizationDecision,
+        *,
+        phase: AuthorizationPhase,
+        request: ToolInvocationRequest,
+        binding: ToolBinding,
+        authority_binding: AuthorityBinding,
+        operation_task_version: int,
+        invocation: ToolInvocation | None,
+    ) -> None:
+        if not isinstance(decision, TaskAuthorizationDecision):
+            raise StorageError("Tool authority callback did not return a decision")
+        expected_state = "absent" if phase is AuthorizationPhase.PREPARE else "prepared"
+        expected_version = -1 if invocation is None else invocation.state_version
+        authorized_state = (
+            ToolInvocationState.PREPARED.value
+            if phase is AuthorizationPhase.PREPARE
+            else ToolInvocationState.DISPATCHING.value
+        )
+        authorized_version = 0 if invocation is None else invocation.state_version + 1
+        if (
+            decision.authorization_phase is not phase
+            or decision.invocation_id != request.invocation_id
+            or decision.operation_task_id != request.operation_task_id
+            or decision.operation_task_version != operation_task_version
+            or decision.invocation_expected_state != expected_state
+            or decision.invocation_expected_version != expected_version
+            or decision.invocation_authorized_state != authorized_state
+            or decision.invocation_authorized_version != authorized_version
+            or decision.binding != authority_binding
+            or decision.tool_binding_sha256 != binding.tool_binding_sha256
+            or decision.required_grants != binding.required_grants
+        ):
+            raise StorageError("Tool authorization decision is not transaction-bound")
+        if invocation is not None and decision.request_sha256 != invocation.request_sha256:
+            raise StorageError("Tool dispatch authorization request digest differs")
+
+    @staticmethod
+    def _schema7_make_tool_admission(
+        *,
+        phase: AuthorizationPhase,
+        decision: TaskAuthorizationDecision,
+        evidence: ToolAdmissionEvidence,
+        admission_id: str,
+    ) -> ToolAdmissionDecision:
+        evidence_value = evidence.canonical_value
+        evidence_sha256 = _authority_digest(
+            "harness.gateway.tool.admission-evidence.v1",
+            phase=phase.value,
+            evidence_json=evidence_value,
+            evidence_count=8,
+        )
+        admission_sha256 = _authority_digest(
+            "harness.gateway.tool.admission.v1",
+            admission_id=admission_id,
+            invocation_id=decision.invocation_id,
+            phase=phase.value,
+            request_sha256=decision.request_sha256,
+            operation_task_id=decision.operation_task_id,
+            operation_task_version=decision.operation_task_version,
+            invocation_expected_state=decision.invocation_expected_state,
+            invocation_expected_version=decision.invocation_expected_version,
+            invocation_authorized_state=decision.invocation_authorized_state,
+            invocation_authorized_version=decision.invocation_authorized_version,
+            invocation_transition_id=decision.invocation_transition_id,
+            transition_intent_sha256=decision.authorized_transition_intent_sha256,
+            evaluated_at=decision.authority_time.effective_authority_at,
+            authority_time_version=decision.authority_time.authority_time_version,
+            decision_code=evidence.decision_code().value,
+            evidence_json=evidence_value,
+            evidence_sha256=evidence_sha256,
+            evidence_count=8,
+        )
+        return ToolAdmissionDecision(
+            admission_id=admission_id,
+            invocation_id=decision.invocation_id,
+            phase=phase,
+            request_sha256=decision.request_sha256,
+            operation_task_id=decision.operation_task_id,
+            operation_task_version=decision.operation_task_version,
+            invocation_expected_state=decision.invocation_expected_state,
+            invocation_expected_version=decision.invocation_expected_version,
+            invocation_authorized_state=decision.invocation_authorized_state,
+            invocation_authorized_version=decision.invocation_authorized_version,
+            invocation_transition_id=decision.invocation_transition_id,
+            transition_intent_sha256=decision.authorized_transition_intent_sha256,
+            evaluated_at=decision.authority_time.effective_authority_at,
+            authority_time_version=decision.authority_time.authority_time_version,
+            evidence=evidence,
+            decision_code=evidence.decision_code(),
+            admission_sha256=admission_sha256,
+        )
+
+    @staticmethod
+    def _schema7_tool_admission_callback(
+        admit: Callable[..., object] | None,
+        *,
+        candidate: ToolAdmissionDecision,
+        request: ToolInvocationRequest,
+        binding: ToolBinding,
+        authorization: TaskAuthorizationDecision,
+        invocation: ToolInvocation | None,
+    ) -> ToolAdmissionDecision | ToolAdmissionBlock:
+        if admit is None:
+            return candidate
+        if not callable(admit):
+            raise ValidationError("admit", "must be callable")
+        returned = admit(
+            request=request,
+            binding=binding,
+            authorization=authorization,
+            invocation=invocation,
+            proposed_admission=candidate,
+            evidence=candidate.evidence,
+        )
+        if returned is None:
+            return candidate
+        if isinstance(returned, ToolAdmissionBlock):
+            return returned
+        if not isinstance(returned, ToolAdmissionDecision) or returned != candidate:
+            raise StorageError("Tool admission callback altered repository evidence")
+        return returned
+
+    @staticmethod
+    def _schema7_tool_event_payload(
+        invocation: ToolInvocation,
+        transition: ToolTransition,
+        outcome: ToolOutcome | None,
+    ) -> str:
+        payload = {
+            "payload_schema_version": 1,
+            "event_type": "tool.invocation_transitioned",
+            "source_kind": "tool_invocation_transition",
+            "invocation_id": invocation.invocation_id,
+            "operation_task_id": invocation.operation_task_id,
+            "ordinal": transition.ordinal,
+            "from_state": (
+                None if transition.from_state is None else transition.from_state.value
+            ),
+            "to_state": transition.to_state.value,
+            "reason": transition.reason.value,
+            "dispatch_proof": (
+                None
+                if transition.dispatch_proof is None
+                else transition.dispatch_proof.value
+            ),
+            "adapter_id": invocation.adapter_id.value,
+            "tool_name": invocation.tool_name,
+            "effect": invocation.effect.value,
+            "arguments_sha256": invocation.arguments_sha256,
+            "arguments_byte_count": invocation.arguments_byte_count,
+            "arguments_item_count": invocation.arguments_item_count,
+            "request_sha256": invocation.request_sha256,
+            "tool_binding_sha256": invocation.tool_binding_sha256,
+            "required_grants_sha256": invocation.required_grants_sha256,
+            "required_grants_count": invocation.required_grants_count,
+            "authorization_id": transition.authorization_id,
+            "authorization_sha256": transition.authorization_sha256,
+            "admission_id": transition.admission_id,
+            "admission_sha256": transition.admission_sha256,
+            "outcome_sha256": None if outcome is None else outcome.outcome_sha256,
+            "outcome_digest_kind": (
+                None if outcome is None else outcome.digest_kind.value
+            ),
+            "outcome_schema_version": (
+                None if outcome is None else outcome.outcome_schema_version
+            ),
+            "result_schema_version": (
+                None if outcome is None else outcome.result_schema_version
+            ),
+            "complete_response_sha256": (
+                None if outcome is None else outcome.complete_response_sha256
+            ),
+            "complete_response_byte_count": (
+                None if outcome is None else outcome.complete_response_byte_count
+            ),
+            "complete_response_item_count": (
+                None if outcome is None else outcome.complete_response_item_count
+            ),
+            "untrusted_fragment_sha256": (
+                None if outcome is None else outcome.untrusted_fragment_sha256
+            ),
+            "untrusted_fragment_byte_count": (
+                None if outcome is None else outcome.untrusted_fragment_byte_count
+            ),
+            "protocol_code": None if outcome is None else outcome.protocol_code,
+            "failure_code": (
+                None
+                if outcome is None or outcome.failure_code is None
+                else outcome.failure_code.value
+            ),
+            "unknown_reason": (
+                None
+                if outcome is None or outcome.unknown_reason is None
+                else outcome.unknown_reason.value
+            ),
+            "http_status_class": (
+                None if outcome is None else outcome.http_status_class
+            ),
+            "upstream_session_id_sha256": (
+                None if outcome is None else outcome.upstream_session_id_sha256
+            ),
+            "json_rpc_id_sha256": (
+                None if outcome is None else outcome.json_rpc_id_sha256
+            ),
+            "transition_sha256": transition.transition_sha256,
+            "claim_source_now": transition.claim_source_now,
+            "claim_high_water_before": transition.claim_high_water_before,
+            "claim_effective_at": transition.claim_effective_at,
+            "claim_high_water_after": transition.claim_high_water_after,
+            "claim_authority_time_version": transition.claim_authority_time_version,
+        }
+        payload_json = canonicalize_tool_transition_event_payload(payload)
+        if len(payload_json.encode("utf-8")) > _SCHEMA7_MAX_TOOL_AUDIT_PAYLOAD_BYTES:
+            raise StorageError("Tool event payload exceeds its frozen bound")
+        return payload_json
+
+    def _schema7_build_tool_transition(
+        self,
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        *,
+        transition_id: str,
+        event_id: str,
+        to_state: ToolInvocationState,
+        reason: ToolTransitionReason,
+        dispatch_proof: AdapterDispatchProof | None,
+        occurred_at: str,
+        authorization: TaskAuthorizationDecision | None,
+        admission: ToolAdmissionDecision | None,
+        authority_time: AuthorityTime | None,
+        outcome: ToolOutcome | None,
+    ) -> ToolTransition:
+        previous = connection.execute(
+            """
+            SELECT transition_sha256, harness_event_id, to_state
+            FROM tool_invocation_transitions
+            WHERE invocation_id = ? AND ordinal = ?
+            """,
+            (invocation.invocation_id, invocation.current_transition_ordinal),
+        ).fetchone()
+        if previous is None:
+            if invocation.state is not ToolInvocationState.PREPARED or invocation.state_version != 0:
+                raise StorageError("Tool prepare projection has no initial edge")
+            ordinal = 0
+            from_state = None
+            parent_event_id = None
+            previous_sha256 = None
+        else:
+            ordinal = invocation.current_transition_ordinal + 1
+            from_state = invocation.state
+            parent_event_id = str(previous["harness_event_id"])
+            previous_sha256 = str(previous["transition_sha256"])
+            if str(previous["to_state"]) != invocation.state.value:
+                raise StorageError("Tool transition projection is stale")
+        authorization_id = None if authorization is None else authorization.authorization_id
+        authorization_sha256 = (
+            None if authorization is None else authorization.authorization_sha256
+        )
+        admission_id = None if admission is None else admission.admission_id
+        admission_sha256 = None if admission is None else admission.admission_sha256
+        outcome_sha256 = None if outcome is None else outcome.outcome_sha256
+        time_values = (
+            (None, None, None, None, None)
+            if authority_time is None
+            else (
+                authority_time.source_now,
+                authority_time.authority_time_high_water_before,
+                authority_time.effective_authority_at,
+                authority_time.authority_time_high_water_after,
+                authority_time.authority_time_version,
+            )
+        )
+        digest = tool_transition_sha256(
+            transition_id=transition_id,
+            invocation_id=invocation.invocation_id,
+            operation_task_id=invocation.operation_task_id,
+            ordinal=ordinal,
+            from_state=from_state,
+            to_state=to_state,
+            reason=reason,
+            dispatch_proof=dispatch_proof,
+            authorization_id=authorization_id,
+            authorization_sha256=authorization_sha256,
+            admission_id=admission_id,
+            admission_sha256=admission_sha256,
+            occurred_at=occurred_at,
+            claim_source_now=time_values[0],
+            claim_high_water_before=time_values[1],
+            claim_effective_at=time_values[2],
+            claim_high_water_after=time_values[3],
+            claim_authority_time_version=time_values[4],
+            actor=invocation.actor,
+            trace_id=invocation.trace_id,
+            previous_transition_sha256=previous_sha256,
+            outcome_sha256=outcome_sha256,
+        )
+        transition = ToolTransition(
+            transition_schema_version=TOOL_TRANSITION_SCHEMA_VERSION,
+            transition_id=transition_id,
+            invocation_id=invocation.invocation_id,
+            operation_task_id=invocation.operation_task_id,
+            ordinal=ordinal,
+            from_state=from_state,
+            to_state=to_state,
+            reason=reason,
+            dispatch_proof=dispatch_proof,
+            authorization_id=authorization_id,
+            authorization_sha256=authorization_sha256,
+            admission_id=admission_id,
+            admission_sha256=admission_sha256,
+            occurred_at=occurred_at,
+            claim_source_now=time_values[0],
+            claim_high_water_before=time_values[1],
+            claim_effective_at=time_values[2],
+            claim_high_water_after=time_values[3],
+            claim_authority_time_version=time_values[4],
+            actor=invocation.actor,
+            trace_id=invocation.trace_id,
+            harness_event_id=event_id,
+            parent_event_id=parent_event_id,
+            previous_transition_sha256=previous_sha256,
+            outcome_sha256=outcome_sha256,
+            transition_sha256=digest,
+        )
+        validate_tool_transition_outcome(transition, outcome)
+        return transition
+
+    def _schema7_insert_tool_event(
+        self,
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        transition: ToolTransition,
+        outcome: ToolOutcome | None,
+    ) -> HarnessEvent:
+        payload_json = self._schema7_tool_event_payload(
+            invocation, transition, outcome
+        )
+        return self._insert_schema7_event(
+            connection,
+            event_id=transition.harness_event_id,
+            task_id=transition.operation_task_id,
+            event_type="tool.invocation_transitioned",
+            actor=transition.actor,
+            trace_id=transition.trace_id,
+            parent_event_id=transition.parent_event_id,
+            payload_json=payload_json,
+            occurred_at=transition.occurred_at,
+            schema_version=EVENT_SCHEMA_VERSION,
+        )
+
+    @staticmethod
+    def _schema7_insert_tool_transition_row(
+        connection: sqlite3.Connection,
+        transition: ToolTransition,
+        *,
+        event_sequence: int,
+    ) -> None:
+        sequence_row = connection.execute(
+            "SELECT COALESCE(MAX(transition_sequence), 0) + 1 AS value FROM tool_invocation_transitions"
+        ).fetchone()
+        if sequence_row is None or type(sequence_row["value"]) is not int:
+            raise StorageError("Tool transition sequence allocation failed")
+        connection.execute(
+            """
+            INSERT INTO tool_invocation_transitions (
+                transition_id, transition_schema_version, transition_sequence,
+                invocation_id, operation_task_id, ordinal, from_state, to_state,
+                reason, dispatch_proof, authorization_id, authorization_sha256,
+                admission_id, admission_sha256, occurred_at, claim_source_now,
+                claim_high_water_before, claim_effective_at,
+                claim_high_water_after, claim_authority_time_version, actor,
+                trace_id, harness_event_id, harness_event_sequence,
+                previous_transition_sha256, outcome_sha256, transition_sha256
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                transition.transition_id,
+                transition.transition_schema_version,
+                sequence_row["value"],
+                transition.invocation_id,
+                transition.operation_task_id,
+                transition.ordinal,
+                None if transition.from_state is None else transition.from_state.value,
+                transition.to_state.value,
+                transition.reason.value,
+                (
+                    None
+                    if transition.dispatch_proof is None
+                    else transition.dispatch_proof.value
+                ),
+                transition.authorization_id,
+                transition.authorization_sha256,
+                transition.admission_id,
+                transition.admission_sha256,
+                transition.occurred_at,
+                transition.claim_source_now,
+                transition.claim_high_water_before,
+                transition.claim_effective_at,
+                transition.claim_high_water_after,
+                transition.claim_authority_time_version,
+                transition.actor,
+                transition.trace_id,
+                transition.harness_event_id,
+                event_sequence,
+                transition.previous_transition_sha256,
+                transition.outcome_sha256,
+                transition.transition_sha256,
+            ),
+        )
+
+    def _schema7_insert_tool_transition(
+        self,
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        transition: ToolTransition,
+        outcome: ToolOutcome | None,
+    ) -> None:
+        event = self._schema7_insert_tool_event(
+            connection, invocation, transition, outcome
+        )
+        self._schema7_insert_tool_transition_row(
+            connection, transition, event_sequence=event.sequence
+        )
+
+    @staticmethod
+    def _schema7_make_tool_outcome(
+        invocation: ToolInvocation,
+        *,
+        transition_id: str,
+        claim: DispatchClaim | None,
+        terminal_state: ToolInvocationState,
+        completed_at: str,
+        digest_kind: ToolOutcomeDigestKind,
+        failure_code: ToolFailureCode | None,
+        tool_is_error: bool | None,
+        result_schema_version: int | None = None,
+        complete_response_sha256: str | None = None,
+        complete_response_byte_count: int | None = None,
+        complete_response_item_count: int | None = None,
+        unknown_reason: ToolUnknownReason | None = None,
+    ) -> ToolOutcome:
+        values = {
+            "invocation_id": invocation.invocation_id,
+            "operation_task_id": invocation.operation_task_id,
+            "terminal_transition_id": transition_id,
+            "dispatch_claim_id": None if claim is None else claim.claim_id,
+            "dispatch_claim_sha256": None if claim is None else claim.claim_sha256,
+            "terminal_state": terminal_state,
+            "result_schema_version": result_schema_version,
+            "digest_kind": digest_kind,
+            "failure_code": failure_code,
+            "tool_is_error": tool_is_error,
+            "complete_response_sha256": complete_response_sha256,
+            "complete_response_byte_count": complete_response_byte_count,
+            "complete_response_item_count": complete_response_item_count,
+            "untrusted_fragment_sha256": None,
+            "untrusted_fragment_byte_count": None,
+            "protocol_code": None,
+            "unknown_reason": unknown_reason,
+            "http_status_class": None,
+            "upstream_session_id_sha256": None,
+            "json_rpc_id_sha256": None,
+            "adapter_id": invocation.adapter_id,
+            "completed_at": completed_at,
+        }
+        return ToolOutcome(
+            outcome_schema_version=TOOL_OUTCOME_SCHEMA_VERSION,
+            **values,
+            outcome_sha256=tool_outcome_sha256(**values),
+        )
+
+    @staticmethod
+    def _schema7_insert_tool_outcome(
+        connection: sqlite3.Connection, outcome: ToolOutcome
+    ) -> None:
+        connection.execute(
+            """
+            INSERT INTO tool_invocation_outcomes (
+                invocation_id, outcome_schema_version, operation_task_id,
+                terminal_transition_id, dispatch_claim_id,
+                dispatch_claim_sha256, terminal_state, result_schema_version,
+                digest_kind, failure_code, tool_is_error,
+                complete_response_sha256, complete_response_byte_count,
+                complete_response_item_count, untrusted_fragment_sha256,
+                untrusted_fragment_byte_count, protocol_code, unknown_reason,
+                http_status_class, upstream_session_id_sha256,
+                json_rpc_id_sha256, adapter_id, completed_at, outcome_sha256
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                outcome.invocation_id,
+                outcome.outcome_schema_version,
+                outcome.operation_task_id,
+                outcome.terminal_transition_id,
+                outcome.dispatch_claim_id,
+                outcome.dispatch_claim_sha256,
+                outcome.terminal_state.value,
+                outcome.result_schema_version,
+                outcome.digest_kind.value,
+                None if outcome.failure_code is None else outcome.failure_code.value,
+                None if outcome.tool_is_error is None else int(outcome.tool_is_error),
+                outcome.complete_response_sha256,
+                outcome.complete_response_byte_count,
+                outcome.complete_response_item_count,
+                outcome.untrusted_fragment_sha256,
+                outcome.untrusted_fragment_byte_count,
+                outcome.protocol_code,
+                None if outcome.unknown_reason is None else outcome.unknown_reason.value,
+                outcome.http_status_class,
+                outcome.upstream_session_id_sha256,
+                outcome.json_rpc_id_sha256,
+                outcome.adapter_id.value,
+                outcome.completed_at,
+                outcome.outcome_sha256,
+            ),
+        )
+
+    @staticmethod
+    def _schema7_dispatch_claim_from_row(row: sqlite3.Row) -> DispatchClaim:
+        try:
+            if (
+                int(row["claim_schema_version"]) != 1
+                or row["previous_claim_sha256"] is not None
+            ):
+                raise ValueError
+            return DispatchClaim(
+                claim_id=str(row["claim_id"]),
+                invocation_id=str(row["invocation_id"]),
+                worker_instance_hmac_sha256=str(row["worker_instance_hmac_sha256"]),
+                nonce_sha256=str(row["nonce_sha256"]),
+                claim_seconds=int(row["claim_seconds"]),
+                claimed_at=str(row["claimed_at"]),
+                dispatch_claim_expires_at=str(row["dispatch_claim_expires_at"]),
+                dispatch_transition_id=str(row["dispatch_transition_id"]),
+                dispatch_transition_sha256=str(row["dispatch_transition_sha256"]),
+                claim_sha256=str(row["claim_sha256"]),
+                released_at=(
+                    None if row["released_at"] is None else str(row["released_at"])
+                ),
+                release_kind=(
+                    None
+                    if row["release_kind"] is None
+                    else DispatchClaimReleaseKind(str(row["release_kind"]))
+                ),
+                release_transition_id=(
+                    None
+                    if row["release_transition_id"] is None
+                    else str(row["release_transition_id"])
+                ),
+                release_transition_sha256=(
+                    None
+                    if row["release_transition_sha256"] is None
+                    else str(row["release_transition_sha256"])
+                ),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted DispatchClaim violates its contract") from exc
+
+    def _schema7_verify_tool_history(
+        self,
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        outcome: ToolOutcome | None,
+    ) -> tuple[ToolTransition, ...]:
+        rows = connection.execute(
+            """
+            SELECT transition.*, event.parent_event_id
+            FROM tool_invocation_transitions AS transition
+            JOIN harness_events AS event
+              ON event.event_id = transition.harness_event_id
+             AND event.sequence = transition.harness_event_sequence
+             AND event.task_id = transition.operation_task_id
+            WHERE transition.invocation_id = ?
+            ORDER BY transition.ordinal ASC
+            """,
+            (invocation.invocation_id,),
+        ).fetchall()
+        if len(rows) != invocation.current_transition_ordinal + 1:
+            raise StorageError("Tool transition history length differs")
+        transitions = tuple(
+            self._schema7_tool_transition_from_row(row) for row in rows
+        )
+        previous: ToolTransition | None = None
+        for ordinal, transition in enumerate(transitions):
+            if (
+                transition.ordinal != ordinal
+                or transition.invocation_id != invocation.invocation_id
+                or transition.operation_task_id != invocation.operation_task_id
+                or transition.actor != invocation.actor
+                or transition.trace_id != invocation.trace_id
+            ):
+                raise StorageError("Tool transition history identity differs")
+            if previous is None:
+                if (
+                    transition.from_state is not None
+                    or transition.previous_transition_sha256 is not None
+                    or transition.parent_event_id is not None
+                ):
+                    raise StorageError("Tool initial transition chain differs")
+            elif (
+                transition.from_state is not previous.to_state
+                or transition.previous_transition_sha256
+                != previous.transition_sha256
+                or transition.parent_event_id != previous.harness_event_id
+                or transition.occurred_at < previous.occurred_at
+            ):
+                raise StorageError("Tool transition digest/event chain differs")
+            transition_outcome = (
+                outcome
+                if transition.to_state in _SCHEMA7_TOOL_TERMINAL_STATES
+                else None
+            )
+            event_row = connection.execute(
+                """
+                SELECT event_type, actor, trace_id, parent_event_id,
+                       payload_json, occurred_at, schema_version
+                FROM harness_events
+                WHERE event_id = ? AND sequence = ? AND task_id = ?
+                """,
+                (
+                    transition.harness_event_id,
+                    rows[ordinal]["harness_event_sequence"],
+                    invocation.operation_task_id,
+                ),
+            ).fetchone()
+            if event_row is None or (
+                str(event_row["event_type"]) != "tool.invocation_transitioned"
+                or int(event_row["schema_version"]) != EVENT_SCHEMA_VERSION
+                or str(event_row["actor"]) != transition.actor
+                or str(event_row["trace_id"]) != transition.trace_id
+                or event_row["parent_event_id"] != transition.parent_event_id
+                or str(event_row["occurred_at"]) != transition.occurred_at
+                or str(event_row["payload_json"])
+                != self._schema7_tool_event_payload(
+                    invocation, transition, transition_outcome
+                )
+            ):
+                raise StorageError("Tool transition event parity differs")
+            validate_tool_transition_outcome(transition, transition_outcome)
+            previous = transition
+        if not transitions:
+            raise StorageError("Tool invocation lacks its prepare transition")
+        last = transitions[-1]
+        if (
+            transitions[0].to_state is not ToolInvocationState.PREPARED
+            or last.to_state is not invocation.state
+            or last.ordinal != invocation.current_transition_ordinal
+            or last.occurred_at != invocation.updated_at
+        ):
+            raise StorageError("Tool invocation projection differs from history")
+        if invocation.state in _SCHEMA7_TOOL_TERMINAL_STATES:
+            if outcome is None or invocation.terminal_at != outcome.completed_at:
+                raise StorageError("Tool terminal outcome projection differs")
+        elif outcome is not None:
+            raise StorageError("nonterminal Tool invocation has an outcome")
+        if outcome is not None:
+            if invocation.state is ToolInvocationState.SUCCEEDED and (
+                outcome.digest_kind is not ToolOutcomeDigestKind.NORMALIZED_RESULT
+                or outcome.tool_is_error is not False
+                or outcome.failure_code is not None
+                or outcome.unknown_reason is not None
+            ):
+                raise StorageError("successful Tool outcome matrix differs")
+            if invocation.state is ToolInvocationState.TOOL_ERROR and (
+                outcome.digest_kind is not ToolOutcomeDigestKind.NORMALIZED_RESULT
+                or outcome.tool_is_error is not True
+                or outcome.failure_code is not ToolFailureCode.TOOL_ERROR
+                or outcome.unknown_reason is not None
+            ):
+                raise StorageError("Tool-error outcome matrix differs")
+            if invocation.state is ToolInvocationState.OUTCOME_UNKNOWN and (
+                outcome.tool_is_error is not None
+                or outcome.unknown_reason is None
+                or _SCHEMA7_TOOL_UNKNOWN_FAILURES.get(outcome.unknown_reason)
+                is not outcome.failure_code
+            ):
+                raise StorageError("unknown Tool outcome matrix differs")
+            if invocation.state in {
+                ToolInvocationState.REJECTED,
+                ToolInvocationState.CANCELLED,
+                ToolInvocationState.TIMED_OUT,
+            } and (
+                outcome.digest_kind is not ToolOutcomeDigestKind.NONE
+                or outcome.tool_is_error is not None
+                or outcome.failure_code is None
+                or outcome.unknown_reason is not None
+                or outcome.dispatch_claim_id is not None
+                or outcome.dispatch_claim_sha256 is not None
+            ):
+                raise StorageError("pre-dispatch Tool outcome matrix differs")
+
+        alias_checks = (
+            ("prepare", invocation.prepare_authorization_id, invocation.prepare_authorization_sha256, invocation.prepare_admission_id, invocation.prepare_admission_sha256),
+            ("dispatch", invocation.dispatch_authorization_id, invocation.dispatch_authorization_sha256, invocation.dispatch_admission_id, invocation.dispatch_admission_sha256),
+        )
+        for phase, authorization_id, authorization_sha, admission_id, admission_sha in alias_checks:
+            if authorization_id is None:
+                if phase == "prepare":
+                    raise StorageError("Tool prepare evidence is absent")
+                continue
+            linked = connection.execute(
+                """
+                SELECT authorization.authorization_sha256,
+                       authorization.invocation_transition_id AS authorization_transition_id,
+                       admission.admission_sha256,
+                       admission.invocation_transition_id AS admission_transition_id
+                FROM task_authorization_decisions AS authorization
+                JOIN tool_admission_decisions AS admission
+                  ON admission.invocation_id = authorization.invocation_id
+                 AND admission.phase = authorization.authorization_phase
+                WHERE authorization.authorization_id = ?
+                  AND admission.admission_id = ?
+                  AND authorization.invocation_id = ?
+                  AND authorization.authorization_phase = ?
+                """,
+                (
+                    authorization_id,
+                    admission_id,
+                    invocation.invocation_id,
+                    phase,
+                ),
+            ).fetchone()
+            expected_transition = transitions[0 if phase == "prepare" else 1]
+            if linked is None or (
+                str(linked["authorization_sha256"]) != authorization_sha
+                or str(linked["admission_sha256"]) != admission_sha
+                or str(linked["authorization_transition_id"])
+                != str(linked["admission_transition_id"])
+                or str(linked["authorization_transition_id"])
+                != expected_transition.transition_id
+            ):
+                raise StorageError("Tool authorization/admission alias differs")
+
+        claim_row = connection.execute(
+            """
+            SELECT claim.*, transition.transition_sha256
+                   AS dispatch_transition_sha256
+            FROM tool_dispatch_claims AS claim
+            JOIN tool_invocation_transitions AS transition
+              ON transition.transition_id = claim.dispatch_transition_id
+            WHERE claim.invocation_id = ?
+            """,
+            (invocation.invocation_id,),
+        ).fetchone()
+        if invocation.dispatch_authorization_id is None:
+            if claim_row is not None:
+                raise StorageError("pre-dispatch Tool invocation has a claim")
+        else:
+            if claim_row is None:
+                raise StorageError("dispatched Tool invocation lacks a claim")
+            claim = self._schema7_dispatch_claim_from_row(claim_row)
+            dispatch_transition = transitions[1]
+            if (
+                claim.dispatch_transition_id != dispatch_transition.transition_id
+                or claim.dispatch_transition_sha256
+                != dispatch_transition.transition_sha256
+                or claim.claimed_at != dispatch_transition.occurred_at
+            ):
+                raise StorageError("DispatchClaim transition parity differs")
+            if invocation.state is ToolInvocationState.DISPATCHING:
+                if claim.released_at is not None:
+                    raise StorageError("live DispatchClaim is already released")
+            else:
+                expected_release_kind = (
+                    DispatchClaimReleaseKind.DISPATCH_CLAIM_EXPIRED
+                    if outcome is not None
+                    and outcome.unknown_reason
+                    is ToolUnknownReason.DISPATCH_CLAIM_EXPIRED
+                    else DispatchClaimReleaseKind.WORKER_RESULT
+                )
+                if (
+                    claim.released_at != last.occurred_at
+                    or claim.release_kind is not expected_release_kind
+                    or claim.release_transition_id != last.transition_id
+                    or claim.release_transition_sha256 != last.transition_sha256
+                    or outcome is None
+                    or outcome.dispatch_claim_id != claim.claim_id
+                    or outcome.dispatch_claim_sha256 != claim.claim_sha256
+                ):
+                    raise StorageError("released DispatchClaim parity differs")
+                if (
+                    expected_release_kind
+                    is DispatchClaimReleaseKind.DISPATCH_CLAIM_EXPIRED
+                ) != (last.occurred_at >= claim.dispatch_claim_expires_at):
+                    raise StorageError("DispatchClaim half-open release fence differs")
+        return transitions
+
+    def _schema7_load_tool_response(
+        self,
+        connection: sqlite3.Connection,
+        invocation_id: str,
+    ) -> ToolDispatchResponse | None:
+        row = connection.execute(
+            "SELECT * FROM tool_invocations WHERE invocation_id = ?",
+            (invocation_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        invocation = self._schema7_tool_invocation_from_row(row)
+        outcome_row = connection.execute(
+            "SELECT * FROM tool_invocation_outcomes WHERE invocation_id = ?",
+            (invocation_id,),
+        ).fetchone()
+        outcome = (
+            None
+            if outcome_row is None
+            else self._schema7_tool_outcome_from_row(outcome_row)
+        )
+        self._schema7_verify_tool_history(connection, invocation, outcome)
+        return ToolDispatchResponse(
+            invocation=invocation,
+            outcome=outcome,
+            result_available=False,
+            result=None,
+        )
+
+    @staticmethod
+    def _schema7_insert_tool_invocation(
+        connection: sqlite3.Connection, invocation: ToolInvocation
+    ) -> None:
+        connection.execute(
+            """
+            INSERT INTO tool_invocations (
+                invocation_id, invocation_schema_version, operation_task_id,
+                operation_task_version, project_id,
+                stable_principal_binding_id, principal_binding_hmac_key_id,
+                principal_binding_hmac_sha256, execution_target_id,
+                workspace_root_sha256, adapter_id, tool_name, effect,
+                arguments_sha256, arguments_byte_count, arguments_item_count,
+                request_sha256, tool_binding_sha256, required_grants_json,
+                required_grants_sha256, required_grants_count, deadline_at,
+                prepared_expires_at, retry_of_invocation_id,
+                prepare_authorization_id, prepare_authorization_sha256,
+                prepare_admission_id, prepare_admission_sha256,
+                prepare_capability_lease_family_id,
+                prepare_capability_lease_version_id,
+                prepare_capability_lease_version,
+                prepare_capability_lease_sha256,
+                prepare_current_head_ordinal,
+                prepare_current_head_transition_id,
+                prepare_current_head_transition_sha256,
+                dispatch_authorization_id, dispatch_authorization_sha256,
+                dispatch_admission_id, dispatch_admission_sha256,
+                dispatch_capability_lease_family_id,
+                dispatch_capability_lease_version_id,
+                dispatch_capability_lease_version,
+                dispatch_capability_lease_sha256,
+                dispatch_current_head_ordinal,
+                dispatch_current_head_transition_id,
+                dispatch_current_head_transition_sha256, state, state_version,
+                created_at, updated_at, dispatched_at, terminal_at, actor,
+                trace_id, current_transition_ordinal
+            ) VALUES (
+                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+            )
+            """,
+            (
+                invocation.invocation_id,
+                invocation.invocation_schema_version,
+                invocation.operation_task_id,
+                invocation.operation_task_version,
+                invocation.project_id,
+                invocation.stable_principal_binding_id,
+                invocation.principal_binding_hmac_key_id,
+                invocation.principal_binding_hmac_sha256,
+                invocation.execution_target_id,
+                invocation.workspace_root_sha256,
+                invocation.adapter_id.value,
+                invocation.tool_name,
+                invocation.effect.value,
+                invocation.arguments_sha256,
+                invocation.arguments_byte_count,
+                invocation.arguments_item_count,
+                invocation.request_sha256,
+                invocation.tool_binding_sha256,
+                invocation.required_grants_json,
+                invocation.required_grants_sha256,
+                invocation.required_grants_count,
+                invocation.deadline_at,
+                invocation.prepared_expires_at,
+                invocation.retry_of_invocation_id,
+                invocation.prepare_authorization_id,
+                invocation.prepare_authorization_sha256,
+                invocation.prepare_admission_id,
+                invocation.prepare_admission_sha256,
+                invocation.prepare_capability_lease_family_id,
+                invocation.prepare_capability_lease_version_id,
+                invocation.prepare_capability_lease_version,
+                invocation.prepare_capability_lease_sha256,
+                invocation.prepare_current_head_ordinal,
+                invocation.prepare_current_head_transition_id,
+                invocation.prepare_current_head_transition_sha256,
+                invocation.dispatch_authorization_id,
+                invocation.dispatch_authorization_sha256,
+                invocation.dispatch_admission_id,
+                invocation.dispatch_admission_sha256,
+                invocation.dispatch_capability_lease_family_id,
+                invocation.dispatch_capability_lease_version_id,
+                invocation.dispatch_capability_lease_version,
+                invocation.dispatch_capability_lease_sha256,
+                invocation.dispatch_current_head_ordinal,
+                invocation.dispatch_current_head_transition_id,
+                invocation.dispatch_current_head_transition_sha256,
+                invocation.state.value,
+                invocation.state_version,
+                invocation.created_at,
+                invocation.updated_at,
+                invocation.dispatched_at,
+                invocation.terminal_at,
+                invocation.actor,
+                invocation.trace_id,
+                invocation.current_transition_ordinal,
+            ),
+        )
+
+    def read_tool_invocation(
+        self,
+        invocation_id: str,
+    ) -> ToolDispatchResponse | None:
+        """Read one durable invocation and terminal outcome without raw rows."""
+
+        connection = self._require_schema7_ready()
+        if not isinstance(invocation_id, str):
+            raise ValidationError("invocation_id", "must be text")
+        try:
+            with self._read_transaction() as transaction:
+                return self._schema7_load_tool_response(transaction, invocation_id)
+        except StorageError:
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("Tool invocation read failed") from exc
+
+    def read_active_tool_task_version(self, operation_task_id: str) -> int | None:
+        connection = self._require_schema7_ready()
+        if not isinstance(operation_task_id, str):
+            raise ValidationError("operation_task_id", "must be text")
+        try:
+            row = connection.execute(
+                "SELECT version, status FROM tasks WHERE task_id = ?",
+                (operation_task_id,),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise StorageError("active task version read failed") from exc
+        if row is None:
+            return None
+        status = str(row["status"])
+        if status != TaskStatus.ACTIVE.value:
+            return None
+        return int(row["version"])
+
+    def reopen_after_uncertain_tool_commit(
+        self, *, trusted_clock: Callable[[], str] | None = None
+    ) -> None:
+        """Cold-reopen, verify history, and optionally bind restart orphans.
+
+        The existing no-argument broker path remains a pure cold-read
+        reconciliation.  A recovery owner may supply only the trusted clock;
+        invocation, claim, trigger, source, and ordering are all selected by
+        the repository under ``BEGIN IMMEDIATE``.
+        """
+
+        if trusted_clock is not None and not callable(trusted_clock):
+            raise ValidationError("trusted_clock", "must be callable")
+        self.close()
+        self.initialize()
+        try:
+            # First repair the eventless subordinate fact for any request that
+            # lost a later terminal race.  This consumes neither a clock nor a
+            # high-water version.
+            with self._transaction() as connection:
+                rows = connection.execute(
+                    "SELECT * FROM containment_requests ORDER BY request_sequence"
+                ).fetchall()
+                for row in rows:
+                    self._schema7_reconcile_containment_attempt(
+                        connection,
+                        self._schema7_containment_request_from_row(row),
+                    )
+            if trusted_clock is None:
+                return
+
+            # One request per write lock keeps the high-water primary
+            # unambiguous and preserves deterministic invocation ordering.
+            for _index in range(MAX_TOOL_INVOCATIONS_PER_TASK + 1):
+                with self._transaction() as connection:
+                    candidate = connection.execute(
+                        """
+                        SELECT invocation.invocation_id
+                        FROM tool_invocations AS invocation
+                        JOIN tool_dispatch_claims AS claim
+                          ON claim.invocation_id = invocation.invocation_id
+                        WHERE invocation.state = 'dispatching'
+                          AND claim.released_at IS NULL
+                          AND NOT EXISTS (
+                              SELECT 1 FROM containment_requests AS request
+                              WHERE request.operation_id = invocation.invocation_id
+                                AND request.dispatch_claim_sha256 = claim.claim_sha256
+                          )
+                        ORDER BY invocation.invocation_id ASC
+                        LIMIT 1
+                        """
+                    ).fetchone()
+                    if candidate is None:
+                        break
+                    if _index == MAX_TOOL_INVOCATIONS_PER_TASK:
+                        raise StorageError(
+                            "restart containment scan exceeded its bound"
+                        )
+                    source_now = self._schema7_read_trusted_clock(
+                        trusted_clock=trusted_clock, source_now=None
+                    )
+                    authority_time = self._schema7_capture_authority_time(
+                        connection, source_now
+                    )
+                    operation_id = str(candidate["invocation_id"])
+                    self._schema7_insert_containment_request(
+                        connection,
+                        operation_id=operation_id,
+                        trigger_kind=ContainmentTriggerKind.RESTART_ORPHAN,
+                        source_fact_kind=ContainmentSourceFactKind.RESTART_SCAN,
+                        source_fact_id=operation_id,
+                        source_fact_sha256=None,
+                        authority_time=authority_time,
+                        advance_high_water=True,
+                    )
+        except (StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("restart containment invariant failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("restart containment scan failed") from exc
+
+    def prepare_tool_invocation(
+        self,
+        *,
+        request: ToolInvocationRequest,
+        binding: ToolBinding,
+        arguments_sha256: str,
+        arguments_byte_count: int,
+        arguments_item_count: int,
+        authorize: Callable[..., object],
+        admit: Callable[..., object] | None,
+        trusted_clock: Callable[[], str],
+        principal_binding: AuthorityBinding | None = None,
+        principal_binding_hmac_key_id: str | None = None,
+        principal_binding_hmac_sha256: str | None = None,
+        **_: object,
+    ) -> object:
+        """Atomically persist one authorized absent-to-prepared transition."""
+
+        self._require_schema7_ready()
+        if (
+            not isinstance(request, ToolInvocationRequest)
+            or not isinstance(binding, ToolBinding)
+            or not isinstance(principal_binding, AuthorityBinding)
+            or not callable(authorize)
+            or not callable(trusted_clock)
+            or (admit is not None and not callable(admit))
+        ):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        try:
+            canonical_arguments, checked_sha, checked_bytes, checked_items = (
+                tool_argument_facts(request.arguments_json)
+            )
+            del canonical_arguments
+        except ValidationError as exc:
+            raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS) from exc
+        if (
+            (checked_sha, checked_bytes, checked_items)
+            != (arguments_sha256, arguments_byte_count, arguments_item_count)
+            or principal_binding_hmac_key_id
+            != principal_binding.principal_binding_hmac_key_id
+            or principal_binding_hmac_sha256
+            != principal_binding.principal_binding_hmac_sha256
+            or binding.adapter_id != ToolAdapterId.OFFLINE_FAKE.value
+            or binding.effect is not ToolEffect.READ_ONLY
+            or binding.execution_target_id != principal_binding.execution_target_id
+            or request.tool_name != binding.tool_name
+        ):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        try:
+            with self._transaction() as connection:
+                existing = self._schema7_load_tool_response(
+                    connection, request.invocation_id
+                )
+                if existing is not None:
+                    return existing, False
+                task_row = connection.execute(
+                    "SELECT * FROM tasks WHERE task_id = ?",
+                    (request.operation_task_id,),
+                ).fetchone()
+                if task_row is None:
+                    return ToolAdmissionBlock(AdmissionDecisionCode.TASK_INELIGIBLE)
+                task = self._task_from_row(task_row)
+                if task.status is not TaskStatus.ACTIVE:
+                    return ToolAdmissionBlock(AdmissionDecisionCode.TASK_INELIGIBLE)
+                if (
+                    request.expected_operation_task_version is not None
+                    and request.expected_operation_task_version != task.version
+                ):
+                    raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                if (
+                    principal_binding.operation_task_id != task.task_id
+                    or principal_binding.workspace_root_sha256
+                    != workspace_root_resource_sha256(task.workspace_root)
+                ):
+                    raise ToolBrokerError(ToolFailureCode.INGRESS_FORBIDDEN)
+                invocation_count = int(
+                    connection.execute(
+                        "SELECT count(*) FROM tool_invocations WHERE operation_task_id = ?",
+                        (task.task_id,),
+                    ).fetchone()[0]
+                )
+                prepared_count = int(
+                    connection.execute(
+                        """
+                        SELECT count(*) FROM tool_invocations
+                        WHERE operation_task_id = ? AND state = 'prepared'
+                        """,
+                        (task.task_id,),
+                    ).fetchone()[0]
+                )
+                decision = authorize(
+                    request=request,
+                    binding=binding,
+                    principal_binding=principal_binding,
+                    principal_binding_hmac_key_id=principal_binding_hmac_key_id,
+                    principal_binding_hmac_sha256=principal_binding_hmac_sha256,
+                    operation_task_version=task.version,
+                    arguments_sha256=arguments_sha256,
+                    arguments_byte_count=arguments_byte_count,
+                    arguments_item_count=arguments_item_count,
+                )
+                if isinstance(decision, ToolAuthorizationBlock):
+                    return decision
+                self._schema7_tool_validate_authorization(
+                    decision,
+                    phase=AuthorizationPhase.PREPARE,
+                    request=request,
+                    binding=binding,
+                    authority_binding=principal_binding,
+                    operation_task_version=task.version,
+                    invocation=None,
+                )
+                assert isinstance(decision, TaskAuthorizationDecision)
+                effective_at = decision.authority_time.effective_authority_at
+                quota_ok = (
+                    invocation_count < MAX_TOOL_INVOCATIONS_PER_TASK
+                    and prepared_count < MAX_PREPARED_PER_TASK
+                )
+                evidence = ToolAdmissionEvidence(
+                    task_lifecycle=task.status.value,
+                    kill_switch="clear",
+                    integration_readiness="ready",
+                    enforcement_readiness="ready",
+                    quota_state="within_budget" if quota_ok else "exhausted",
+                    deadline_state=(
+                        "within_deadline"
+                        if effective_at < request.deadline_at
+                        else "expired"
+                    ),
+                    cancellation_state="not_cancelled",
+                    adapter_budget="available",
+                )
+                if evidence.decision_code() is not AdmissionDecisionCode.ALLOW:
+                    return ToolAdmissionBlock(evidence.decision_code())
+                candidate_admission = self._schema7_make_tool_admission(
+                    phase=AuthorizationPhase.PREPARE,
+                    decision=decision,
+                    evidence=evidence,
+                    admission_id=str(uuid4()),
+                )
+                admission = self._schema7_tool_admission_callback(
+                    admit,
+                    candidate=candidate_admission,
+                    request=request,
+                    binding=binding,
+                    authorization=decision,
+                    invocation=None,
+                )
+                if isinstance(admission, ToolAdmissionBlock):
+                    return admission
+                prepared_expires_at = min(
+                    self._schema7_tool_add_seconds(
+                        effective_at, PREPARED_TTL_SECONDS
+                    ),
+                    request.deadline_at,
+                )
+                invocation = ToolInvocation(
+                    invocation_schema_version=TOOL_INVOCATION_SCHEMA_VERSION,
+                    invocation_id=request.invocation_id,
+                    operation_task_id=request.operation_task_id,
+                    operation_task_version=task.version,
+                    project_id=principal_binding.project_id,
+                    stable_principal_binding_id=principal_binding.stable_principal_binding_id,
+                    principal_binding_hmac_key_id=principal_binding.principal_binding_hmac_key_id,
+                    principal_binding_hmac_sha256=principal_binding.principal_binding_hmac_sha256,
+                    execution_target_id=principal_binding.execution_target_id,
+                    workspace_root_sha256=principal_binding.workspace_root_sha256,
+                    adapter_id=ToolAdapterId.OFFLINE_FAKE,
+                    tool_name=binding.tool_name,
+                    effect=binding.effect,
+                    arguments_sha256=arguments_sha256,
+                    arguments_byte_count=arguments_byte_count,
+                    arguments_item_count=arguments_item_count,
+                    request_sha256=decision.request_sha256,
+                    tool_binding_sha256=binding.tool_binding_sha256,
+                    required_grants_json=binding.required_grants_json,
+                    required_grants_sha256=binding.required_grants_sha256,
+                    required_grants_count=binding.required_grants_count,
+                    deadline_at=request.deadline_at,
+                    prepared_expires_at=prepared_expires_at,
+                    retry_of_invocation_id=request.retry_of_invocation_id,
+                    prepare_authorization_id=decision.authorization_id,
+                    prepare_authorization_sha256=decision.authorization_sha256,
+                    prepare_admission_id=admission.admission_id,
+                    prepare_admission_sha256=admission.admission_sha256,
+                    prepare_capability_lease_family_id=decision.lease.lease_family_id,
+                    prepare_capability_lease_version_id=decision.lease.lease_version_id,
+                    prepare_capability_lease_version=decision.lease.lease_version,
+                    prepare_capability_lease_sha256=decision.lease.lease_sha256,
+                    prepare_current_head_ordinal=decision.head.head_ordinal,
+                    prepare_current_head_transition_id=decision.head.head_transition_id,
+                    prepare_current_head_transition_sha256=decision.head.head_transition_sha256,
+                    dispatch_authorization_id=None,
+                    dispatch_authorization_sha256=None,
+                    dispatch_admission_id=None,
+                    dispatch_admission_sha256=None,
+                    dispatch_capability_lease_family_id=None,
+                    dispatch_capability_lease_version_id=None,
+                    dispatch_capability_lease_version=None,
+                    dispatch_capability_lease_sha256=None,
+                    dispatch_current_head_ordinal=None,
+                    dispatch_current_head_transition_id=None,
+                    dispatch_current_head_transition_sha256=None,
+                    state=ToolInvocationState.PREPARED,
+                    state_version=0,
+                    created_at=effective_at,
+                    updated_at=effective_at,
+                    dispatched_at=None,
+                    terminal_at=None,
+                    actor=request.actor,
+                    trace_id=request.trace_id,
+                    current_transition_ordinal=0,
+                )
+                transition = self._schema7_build_tool_transition(
+                    connection,
+                    invocation,
+                    transition_id=decision.invocation_transition_id,
+                    event_id=str(uuid4()),
+                    to_state=ToolInvocationState.PREPARED,
+                    reason=ToolTransitionReason.INVOCATION_PREPARED,
+                    dispatch_proof=None,
+                    occurred_at=effective_at,
+                    authorization=decision,
+                    admission=admission,
+                    authority_time=None,
+                    outcome=None,
+                )
+                event = self._schema7_insert_tool_event(
+                    connection, invocation, transition, None
+                )
+                self._insert_authorization_bundle(
+                    connection, decision=decision, admission=admission
+                )
+                self._schema7_insert_tool_invocation(connection, invocation)
+                self._schema7_insert_tool_transition_row(
+                    connection, transition, event_sequence=event.sequence
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    decision.authority_time,
+                    last_fact_kind="authorization_decision",
+                    last_fact_id=decision.authorization_id,
+                    last_fact_sha256=decision.authorization_sha256,
+                )
+                response = self._schema7_load_tool_response(
+                    connection, invocation.invocation_id
+                )
+                if response is None:
+                    raise StorageError("prepared Tool invocation disappeared")
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("Tool prepare foreign-key check failed")
+                return response, True
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Tool prepare transaction failed") from exc
+
+    def _schema7_predispatch_terminal(
+        self,
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        *,
+        failure_code: ToolFailureCode,
+        completed_at: str,
+    ) -> ToolDispatchResponse:
+        if invocation.state is not ToolInvocationState.PREPARED:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+        if failure_code is ToolFailureCode.REQUEST_CANCELLED_BEFORE_DISPATCH:
+            terminal_state = ToolInvocationState.CANCELLED
+            reason = ToolTransitionReason.PREDISPATCH_CANCELLED
+        elif failure_code is ToolFailureCode.REQUEST_TIMEOUT_BEFORE_DISPATCH:
+            terminal_state = ToolInvocationState.TIMED_OUT
+            reason = ToolTransitionReason.PREDISPATCH_TIMED_OUT
+        else:
+            terminal_state = ToolInvocationState.REJECTED
+            reason = ToolTransitionReason.PREDISPATCH_REJECTED
+        transition_id = str(uuid4())
+        outcome = self._schema7_make_tool_outcome(
+            invocation,
+            transition_id=transition_id,
+            claim=None,
+            terminal_state=terminal_state,
+            completed_at=completed_at,
+            digest_kind=ToolOutcomeDigestKind.NONE,
+            failure_code=failure_code,
+            tool_is_error=None,
+        )
+        transition = self._schema7_build_tool_transition(
+            connection,
+            invocation,
+            transition_id=transition_id,
+            event_id=str(uuid4()),
+            to_state=terminal_state,
+            reason=reason,
+            dispatch_proof=AdapterDispatchProof.NOT_SENT,
+            occurred_at=completed_at,
+            authorization=None,
+            admission=None,
+            authority_time=None,
+            outcome=outcome,
+        )
+        self._schema7_insert_tool_transition(
+            connection, invocation, transition, outcome
+        )
+        self._schema7_insert_tool_outcome(connection, outcome)
+        cursor = connection.execute(
+            """
+            UPDATE tool_invocations
+            SET state = ?, state_version = state_version + 1,
+                current_transition_ordinal = current_transition_ordinal + 1,
+                updated_at = ?, terminal_at = ?
+            WHERE invocation_id = ? AND state = 'prepared'
+              AND state_version = ?
+            """,
+            (
+                terminal_state.value,
+                completed_at,
+                completed_at,
+                invocation.invocation_id,
+                invocation.state_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+        response = self._schema7_load_tool_response(
+            connection, invocation.invocation_id
+        )
+        if response is None or response.outcome != outcome:
+            raise StorageError("pre-dispatch Tool terminal reconstruction differs")
+        return response
+
+    def reject_prepared_tool_invocation(
+        self,
+        *,
+        invocation_id: str,
+        expected_state_version: int,
+        failure_code: ToolFailureCode,
+        trusted_clock: Callable[[], str],
+        actor: str | None = None,
+        trace_id: str | None = None,
+        **_: object,
+    ) -> ToolDispatchResponse:
+        self._require_schema7_ready()
+        if not callable(trusted_clock):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        try:
+            failure = ToolFailureCode(failure_code)
+        except (TypeError, ValueError) as exc:
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT) from exc
+        try:
+            with self._transaction() as connection:
+                response = self._schema7_load_tool_response(connection, invocation_id)
+                if response is None:
+                    raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+                invocation = response.invocation
+                if invocation.state in _SCHEMA7_TOOL_TERMINAL_STATES:
+                    return response
+                if (
+                    invocation.state is not ToolInvocationState.PREPARED
+                    or invocation.state_version != expected_state_version
+                    or (actor is not None and actor != invocation.actor)
+                    or (trace_id is not None and trace_id != invocation.trace_id)
+                ):
+                    raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                completed_at = self._schema7_tool_operational_time(
+                    connection,
+                    source_now,
+                    floor_at=invocation.updated_at,
+                )
+                terminal = self._schema7_predispatch_terminal(
+                    connection,
+                    invocation,
+                    failure_code=failure,
+                    completed_at=completed_at,
+                )
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("Tool rejection foreign-key check failed")
+                return terminal
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Tool rejection transaction failed") from exc
+
+    def claim_tool_invocation_dispatch(
+        self,
+        *,
+        invocation_id: str,
+        expected_state_version: int,
+        request: ToolInvocationRequest,
+        binding: ToolBinding,
+        authorize: Callable[..., object],
+        admit: Callable[..., object] | None,
+        trusted_clock: Callable[[], str],
+        worker_instance_hmac_sha256: str,
+        worker_nonce: bytes,
+        cancel_requested: bool = False,
+        principal_binding: AuthorityBinding | None = None,
+        principal_binding_hmac_key_id: str | None = None,
+        principal_binding_hmac_sha256: str | None = None,
+        **_: object,
+    ) -> object:
+        """Atomically authorize and fence one prepared adapter dispatch."""
+
+        self._require_schema7_ready()
+        if (
+            not isinstance(request, ToolInvocationRequest)
+            or not isinstance(binding, ToolBinding)
+            or not isinstance(principal_binding, AuthorityBinding)
+            or not callable(authorize)
+            or not callable(trusted_clock)
+            or (admit is not None and not callable(admit))
+            or type(worker_nonce) is not bytes
+            or len(worker_nonce) < 32
+            or type(cancel_requested) is not bool
+            or re.fullmatch(r"[0-9a-f]{64}", worker_instance_hmac_sha256)
+            is None
+        ):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        nonce_sha256 = hashlib.sha256(worker_nonce).hexdigest()
+        try:
+            with self._transaction() as connection:
+                response = self._schema7_load_tool_response(connection, invocation_id)
+                if response is None:
+                    raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+                invocation = response.invocation
+                if invocation.state is not ToolInvocationState.PREPARED:
+                    return response, False
+                if invocation.state_version != expected_state_version:
+                    return response, False
+                _, argument_sha, argument_bytes, argument_items = tool_argument_facts(
+                    request.arguments_json
+                )
+                request_matches = (
+                    request.invocation_id == invocation.invocation_id
+                    and request.operation_task_id == invocation.operation_task_id
+                    and request.tool_name == invocation.tool_name
+                    and request.deadline_at == invocation.deadline_at
+                    and request.retry_of_invocation_id
+                    == invocation.retry_of_invocation_id
+                    and (argument_sha, argument_bytes, argument_items)
+                    == (
+                        invocation.arguments_sha256,
+                        invocation.arguments_byte_count,
+                        invocation.arguments_item_count,
+                    )
+                )
+                if not request_matches:
+                    raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                binding_matches = (
+                    binding.adapter_id == invocation.adapter_id.value
+                    and binding.tool_name == invocation.tool_name
+                    and binding.effect is invocation.effect
+                    and binding.tool_binding_sha256
+                    == invocation.tool_binding_sha256
+                    and binding.required_grants_json
+                    == invocation.required_grants_json
+                    and binding.required_grants_sha256
+                    == invocation.required_grants_sha256
+                    and binding.required_grants_count
+                    == invocation.required_grants_count
+                    and binding.execution_target_id
+                    == invocation.execution_target_id
+                )
+                principal_matches = (
+                    principal_binding.project_id == invocation.project_id
+                    and principal_binding.operation_task_id
+                    == invocation.operation_task_id
+                    and principal_binding.stable_principal_binding_id
+                    == invocation.stable_principal_binding_id
+                    and principal_binding_hmac_key_id
+                    == invocation.principal_binding_hmac_key_id
+                    and principal_binding_hmac_sha256
+                    == invocation.principal_binding_hmac_sha256
+                    and principal_binding.execution_target_id
+                    == invocation.execution_target_id
+                    and principal_binding.workspace_root_sha256
+                    == invocation.workspace_root_sha256
+                )
+                if not principal_matches:
+                    raise ToolBrokerError(ToolFailureCode.INGRESS_FORBIDDEN)
+                task_row = connection.execute(
+                    "SELECT * FROM tasks WHERE task_id = ?",
+                    (invocation.operation_task_id,),
+                ).fetchone()
+                task = None if task_row is None else self._task_from_row(task_row)
+                if (
+                    task is None
+                    or task.status is not TaskStatus.ACTIVE
+                    or task.version != invocation.operation_task_version
+                ):
+                    source_now = self._schema7_read_trusted_clock(
+                        trusted_clock=trusted_clock, source_now=None
+                    )
+                    completed_at = self._schema7_tool_operational_time(
+                        connection,
+                        source_now,
+                        floor_at=invocation.updated_at,
+                    )
+                    terminal = self._schema7_predispatch_terminal(
+                        connection,
+                        invocation,
+                        failure_code=ToolFailureCode.TASK_NOT_DISPATCHABLE,
+                        completed_at=completed_at,
+                    )
+                    return terminal, False
+                if not binding_matches:
+                    source_now = self._schema7_read_trusted_clock(
+                        trusted_clock=trusted_clock, source_now=None
+                    )
+                    completed_at = self._schema7_tool_operational_time(
+                        connection,
+                        source_now,
+                        floor_at=invocation.updated_at,
+                    )
+                    terminal = self._schema7_predispatch_terminal(
+                        connection,
+                        invocation,
+                        failure_code=ToolFailureCode.CATALOG_DRIFT,
+                        completed_at=completed_at,
+                    )
+                    return terminal, False
+                decision = authorize(
+                    request=request,
+                    binding=binding,
+                    principal_binding=principal_binding,
+                    principal_binding_hmac_key_id=principal_binding_hmac_key_id,
+                    principal_binding_hmac_sha256=principal_binding_hmac_sha256,
+                    invocation=invocation,
+                )
+                if isinstance(decision, ToolAuthorizationBlock):
+                    return decision
+                self._schema7_tool_validate_authorization(
+                    decision,
+                    phase=AuthorizationPhase.DISPATCH,
+                    request=request,
+                    binding=binding,
+                    authority_binding=principal_binding,
+                    operation_task_version=invocation.operation_task_version,
+                    invocation=invocation,
+                )
+                assert isinstance(decision, TaskAuthorizationDecision)
+                effective_at = decision.authority_time.effective_authority_at
+                if effective_at >= invocation.prepared_expires_at or effective_at >= invocation.deadline_at:
+                    terminal = self._schema7_predispatch_terminal(
+                        connection,
+                        invocation,
+                        failure_code=ToolFailureCode.REQUEST_TIMEOUT_BEFORE_DISPATCH,
+                        completed_at=effective_at,
+                    )
+                    return terminal, False
+                if cancel_requested:
+                    terminal = self._schema7_predispatch_terminal(
+                        connection,
+                        invocation,
+                        failure_code=ToolFailureCode.REQUEST_CANCELLED_BEFORE_DISPATCH,
+                        completed_at=effective_at,
+                    )
+                    return terminal, False
+                global_live = int(
+                    connection.execute(
+                        "SELECT count(*) FROM tool_invocations WHERE state = 'dispatching'"
+                    ).fetchone()[0]
+                )
+                task_live = int(
+                    connection.execute(
+                        """
+                        SELECT count(*) FROM tool_invocations
+                        WHERE operation_task_id = ? AND state = 'dispatching'
+                        """,
+                        (invocation.operation_task_id,),
+                    ).fetchone()[0]
+                )
+                adapter_available = (
+                    global_live < MAX_GLOBAL_ADAPTER_CALLS
+                    and task_live < MAX_TASK_ADAPTER_CALLS
+                )
+                evidence = ToolAdmissionEvidence(
+                    task_lifecycle=task.status.value,
+                    kill_switch="clear",
+                    integration_readiness="ready",
+                    enforcement_readiness="ready",
+                    quota_state="within_budget",
+                    deadline_state="within_deadline",
+                    cancellation_state="not_cancelled",
+                    adapter_budget=(
+                        "available" if adapter_available else "exhausted"
+                    ),
+                )
+                if evidence.decision_code() is not AdmissionDecisionCode.ALLOW:
+                    return ToolAdmissionBlock(evidence.decision_code())
+                candidate_admission = self._schema7_make_tool_admission(
+                    phase=AuthorizationPhase.DISPATCH,
+                    decision=decision,
+                    evidence=evidence,
+                    admission_id=str(uuid4()),
+                )
+                admission = self._schema7_tool_admission_callback(
+                    admit,
+                    candidate=candidate_admission,
+                    request=request,
+                    binding=binding,
+                    authorization=decision,
+                    invocation=invocation,
+                )
+                if isinstance(admission, ToolAdmissionBlock):
+                    return admission
+                transition = self._schema7_build_tool_transition(
+                    connection,
+                    invocation,
+                    transition_id=decision.invocation_transition_id,
+                    event_id=str(uuid4()),
+                    to_state=ToolInvocationState.DISPATCHING,
+                    reason=ToolTransitionReason.DISPATCH_CLAIMED,
+                    dispatch_proof=None,
+                    occurred_at=effective_at,
+                    authorization=decision,
+                    admission=admission,
+                    authority_time=None,
+                    outcome=None,
+                )
+                claim_id = str(uuid4())
+                expires_at = self._schema7_tool_add_seconds(
+                    effective_at, DISPATCH_CLAIM_SECONDS
+                )
+                claim = DispatchClaim(
+                    claim_id=claim_id,
+                    invocation_id=invocation.invocation_id,
+                    worker_instance_hmac_sha256=worker_instance_hmac_sha256,
+                    nonce_sha256=nonce_sha256,
+                    claim_seconds=DISPATCH_CLAIM_SECONDS,
+                    claimed_at=effective_at,
+                    dispatch_claim_expires_at=expires_at,
+                    dispatch_transition_id=transition.transition_id,
+                    dispatch_transition_sha256=transition.transition_sha256,
+                    claim_sha256=dispatch_claim_sha256(
+                        claim_id=claim_id,
+                        invocation_id=invocation.invocation_id,
+                        worker_instance_hmac_sha256=worker_instance_hmac_sha256,
+                        nonce_sha256=nonce_sha256,
+                        claim_seconds=DISPATCH_CLAIM_SECONDS,
+                        claimed_at=effective_at,
+                        dispatch_claim_expires_at=expires_at,
+                        dispatch_transition_id=transition.transition_id,
+                        dispatch_transition_sha256=transition.transition_sha256,
+                    ),
+                )
+                event = self._schema7_insert_tool_event(
+                    connection, invocation, transition, None
+                )
+                self._insert_authorization_bundle(
+                    connection, decision=decision, admission=admission
+                )
+                self._schema7_insert_tool_transition_row(
+                    connection, transition, event_sequence=event.sequence
+                )
+                connection.execute(
+                    """
+                    INSERT INTO tool_dispatch_claims (
+                        claim_id, claim_schema_version, invocation_id,
+                        worker_instance_hmac_sha256, nonce_sha256, claim_seconds,
+                        claimed_at, dispatch_claim_expires_at, released_at,
+                        release_kind, dispatch_transition_id,
+                        release_transition_id, release_transition_sha256,
+                        previous_claim_sha256, claim_sha256
+                    ) VALUES (?,1,?,?,?,?,?,?,NULL,NULL,?,NULL,NULL,NULL,?)
+                    """,
+                    (
+                        claim.claim_id,
+                        claim.invocation_id,
+                        claim.worker_instance_hmac_sha256,
+                        claim.nonce_sha256,
+                        claim.claim_seconds,
+                        claim.claimed_at,
+                        claim.dispatch_claim_expires_at,
+                        claim.dispatch_transition_id,
+                        claim.claim_sha256,
+                    ),
+                )
+                cursor = connection.execute(
+                    """
+                    UPDATE tool_invocations
+                    SET dispatch_authorization_id = ?,
+                        dispatch_authorization_sha256 = ?,
+                        dispatch_admission_id = ?, dispatch_admission_sha256 = ?,
+                        dispatch_capability_lease_family_id = ?,
+                        dispatch_capability_lease_version_id = ?,
+                        dispatch_capability_lease_version = ?,
+                        dispatch_capability_lease_sha256 = ?,
+                        dispatch_current_head_ordinal = ?,
+                        dispatch_current_head_transition_id = ?,
+                        dispatch_current_head_transition_sha256 = ?,
+                        state = 'dispatching', state_version = state_version + 1,
+                        current_transition_ordinal = current_transition_ordinal + 1,
+                        updated_at = ?, dispatched_at = ?
+                    WHERE invocation_id = ? AND state = 'prepared'
+                      AND state_version = ?
+                    """,
+                    (
+                        decision.authorization_id,
+                        decision.authorization_sha256,
+                        admission.admission_id,
+                        admission.admission_sha256,
+                        decision.lease.lease_family_id,
+                        decision.lease.lease_version_id,
+                        decision.lease.lease_version,
+                        decision.lease.lease_sha256,
+                        decision.head.head_ordinal,
+                        decision.head.head_transition_id,
+                        decision.head.head_transition_sha256,
+                        effective_at,
+                        effective_at,
+                        invocation.invocation_id,
+                        invocation.state_version,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                self._schema7_advance_authority_time(
+                    connection,
+                    decision.authority_time,
+                    last_fact_kind="authorization_decision",
+                    last_fact_id=decision.authorization_id,
+                    last_fact_sha256=decision.authorization_sha256,
+                )
+                claimed = self._schema7_load_tool_response(
+                    connection, invocation.invocation_id
+                )
+                if claimed is None or claimed.invocation.state is not ToolInvocationState.DISPATCHING:
+                    raise StorageError("Tool dispatch claim reconstruction differs")
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("Tool dispatch foreign-key check failed")
+                return claimed, True
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Tool dispatch transaction failed") from exc
+
+    @staticmethod
+    def _schema7_require_matching_tool_claim(
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        *,
+        expected_state_version: int,
+        worker_instance_hmac_sha256: str | None,
+        worker_nonce: bytes | None,
+    ) -> DispatchClaim:
+        """Reconstruct and fence the invocation's sole immutable claim."""
+
+        if (
+            invocation.state is not ToolInvocationState.DISPATCHING
+            or invocation.state_version != expected_state_version
+            or invocation.current_transition_ordinal != expected_state_version
+        ):
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+        row = connection.execute(
+            """
+            SELECT claim.*, transition.transition_sha256
+                   AS dispatch_transition_sha256
+            FROM tool_dispatch_claims AS claim
+            JOIN tool_invocation_transitions AS transition
+              ON transition.transition_id = claim.dispatch_transition_id
+            WHERE claim.invocation_id = ?
+            """,
+            (invocation.invocation_id,),
+        ).fetchone()
+        if row is None:
+            raise StorageError("dispatching Tool invocation lacks its claim")
+        claim = SQLiteStorage._schema7_dispatch_claim_from_row(row)
+        if claim.released_at is not None:
+            raise StorageError("dispatching Tool claim is already released")
+        transition_row = connection.execute(
+            """
+            SELECT transition_id, transition_sha256, ordinal, to_state
+            FROM tool_invocation_transitions
+            WHERE invocation_id = ? AND ordinal = ?
+            """,
+            (invocation.invocation_id, invocation.current_transition_ordinal),
+        ).fetchone()
+        if transition_row is None or (
+            str(transition_row["transition_id"]) != claim.dispatch_transition_id
+            or str(transition_row["transition_sha256"])
+            != claim.dispatch_transition_sha256
+            or int(transition_row["ordinal"])
+            != invocation.current_transition_ordinal
+            or str(transition_row["to_state"])
+            != ToolInvocationState.DISPATCHING.value
+        ):
+            raise StorageError("DispatchClaim does not own the current transition")
+        if worker_instance_hmac_sha256 is not None or worker_nonce is not None:
+            if (
+                type(worker_instance_hmac_sha256) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", worker_instance_hmac_sha256)
+                is None
+                or type(worker_nonce) is not bytes
+                or len(worker_nonce) < 32
+            ):
+                raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+            nonce_sha256 = hashlib.sha256(worker_nonce).hexdigest()
+            if not hmac.compare_digest(
+                claim.worker_instance_hmac_sha256, worker_instance_hmac_sha256
+            ) or not hmac.compare_digest(claim.nonce_sha256, nonce_sha256):
+                raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+        return claim
+
+    def _schema7_terminalize_dispatched_tool(
+        self,
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        claim: DispatchClaim,
+        *,
+        authority_time: AuthorityTime,
+        terminal_state: ToolInvocationState,
+        reason: ToolTransitionReason,
+        dispatch_proof: AdapterDispatchProof,
+        release_kind: DispatchClaimReleaseKind,
+        digest_kind: ToolOutcomeDigestKind,
+        failure_code: ToolFailureCode | None,
+        tool_is_error: bool | None,
+        result_schema_version: int | None = None,
+        complete_response_sha256: str | None = None,
+        complete_response_byte_count: int | None = None,
+        complete_response_item_count: int | None = None,
+        unknown_reason: ToolUnknownReason | None = None,
+    ) -> ToolDispatchResponse:
+        """Append one terminal edge, release its claim, and advance time."""
+
+        completed_at = authority_time.effective_authority_at
+        transition_id = str(uuid4())
+        outcome = self._schema7_make_tool_outcome(
+            invocation,
+            transition_id=transition_id,
+            claim=claim,
+            terminal_state=terminal_state,
+            completed_at=completed_at,
+            digest_kind=digest_kind,
+            failure_code=failure_code,
+            tool_is_error=tool_is_error,
+            result_schema_version=result_schema_version,
+            complete_response_sha256=complete_response_sha256,
+            complete_response_byte_count=complete_response_byte_count,
+            complete_response_item_count=complete_response_item_count,
+            unknown_reason=unknown_reason,
+        )
+        transition = self._schema7_build_tool_transition(
+            connection,
+            invocation,
+            transition_id=transition_id,
+            event_id=str(uuid4()),
+            to_state=terminal_state,
+            reason=reason,
+            dispatch_proof=dispatch_proof,
+            occurred_at=completed_at,
+            authorization=None,
+            admission=None,
+            authority_time=authority_time,
+            outcome=outcome,
+        )
+        # Exact order: event -> terminal transition -> outcome -> claim release
+        # -> invocation projection -> authority-time high-water projection.
+        self._schema7_insert_tool_transition(
+            connection, invocation, transition, outcome
+        )
+        self._schema7_insert_tool_outcome(connection, outcome)
+        claim_cursor = connection.execute(
+            """
+            UPDATE tool_dispatch_claims
+            SET released_at = ?, release_kind = ?, release_transition_id = ?,
+                release_transition_sha256 = ?
+            WHERE claim_id = ? AND invocation_id = ? AND claim_sha256 = ?
+              AND released_at IS NULL
+            """,
+            (
+                completed_at,
+                release_kind.value,
+                transition.transition_id,
+                transition.transition_sha256,
+                claim.claim_id,
+                invocation.invocation_id,
+                claim.claim_sha256,
+            ),
+        )
+        if claim_cursor.rowcount != 1:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+        invocation_cursor = connection.execute(
+            """
+            UPDATE tool_invocations
+            SET state = ?, state_version = state_version + 1,
+                current_transition_ordinal = current_transition_ordinal + 1,
+                updated_at = ?, terminal_at = ?
+            WHERE invocation_id = ? AND state = 'dispatching'
+              AND state_version = ? AND current_transition_ordinal = ?
+            """,
+            (
+                terminal_state.value,
+                completed_at,
+                completed_at,
+                invocation.invocation_id,
+                invocation.state_version,
+                invocation.current_transition_ordinal,
+            ),
+        )
+        if invocation_cursor.rowcount != 1:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+        self._schema7_advance_authority_time(
+            connection,
+            authority_time,
+            last_fact_kind="tool_transition",
+            last_fact_id=transition.transition_id,
+            last_fact_sha256=transition.transition_sha256,
+        )
+        containment_row = connection.execute(
+            """
+            SELECT * FROM containment_requests
+            WHERE operation_id = ? AND dispatch_claim_sha256 = ?
+            """,
+            (invocation.invocation_id, claim.claim_sha256),
+        ).fetchone()
+        if containment_row is not None:
+            self._schema7_reconcile_containment_attempt(
+                connection,
+                self._schema7_containment_request_from_row(containment_row),
+            )
+        response = self._schema7_load_tool_response(
+            connection, invocation.invocation_id
+        )
+        if response is None or response.outcome != outcome:
+            raise StorageError("terminal Tool reconstruction differs")
+        return response
+
+    def _schema7_expire_dispatched_tool(
+        self,
+        connection: sqlite3.Connection,
+        invocation: ToolInvocation,
+        claim: DispatchClaim,
+        authority_time: AuthorityTime,
+    ) -> ToolDispatchResponse:
+        if authority_time.effective_authority_at < claim.dispatch_claim_expires_at:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+        response = self._schema7_terminalize_dispatched_tool(
+            connection,
+            invocation,
+            claim,
+            authority_time=authority_time,
+            terminal_state=ToolInvocationState.OUTCOME_UNKNOWN,
+            reason=ToolTransitionReason.DISPATCH_OUTCOME_AMBIGUOUS,
+            dispatch_proof=AdapterDispatchProof.AMBIGUOUS,
+            release_kind=DispatchClaimReleaseKind.DISPATCH_CLAIM_EXPIRED,
+            digest_kind=ToolOutcomeDigestKind.NONE,
+            failure_code=ToolFailureCode.INTERNAL_BOUNDED_ERROR,
+            tool_is_error=None,
+            unknown_reason=ToolUnknownReason.DISPATCH_CLAIM_EXPIRED,
+        )
+        if response.outcome is None:
+            raise StorageError("expired dispatch lacks its terminal outcome")
+        transition_row = connection.execute(
+            """
+            SELECT transition_sha256
+            FROM tool_invocation_transitions WHERE transition_id = ?
+            """,
+            (response.outcome.terminal_transition_id,),
+        ).fetchone()
+        if transition_row is None:
+            raise StorageError("expired dispatch transition is unavailable")
+        self._schema7_insert_containment_request(
+            connection,
+            operation_id=invocation.invocation_id,
+            trigger_kind=ContainmentTriggerKind.DISPATCH_CLAIM_EXPIRED,
+            source_fact_kind=ContainmentSourceFactKind.TOOL_TRANSITION,
+            source_fact_id=response.outcome.terminal_transition_id,
+            source_fact_sha256=str(transition_row["transition_sha256"]),
+            authority_time=authority_time,
+            advance_high_water=False,
+        )
+        return response
+
+    def commit_tool_invocation_result(
+        self,
+        *,
+        invocation_id: str,
+        expected_state_version: int,
+        worker_instance_hmac_sha256: str,
+        worker_nonce: bytes,
+        result_sha256: str,
+        result_byte_count: int,
+        result_item_count: int,
+        tool_is_error: bool,
+        trusted_clock: Callable[[], str],
+        **_: object,
+    ) -> tuple[ToolDispatchResponse, bool]:
+        """Persist only normalized result facts for one matching live claim."""
+
+        self._require_schema7_ready()
+        if (
+            type(invocation_id) is not str
+            or type(expected_state_version) is not int
+            or expected_state_version < 0
+            or re.fullmatch(r"[0-9a-f]{64}", result_sha256) is None
+            or type(result_byte_count) is not int
+            or not 1 <= result_byte_count <= MAX_TOOL_RESULT_BYTES
+            or type(result_item_count) is not int
+            or not 0 <= result_item_count <= MAX_TOOL_RESULT_ITEMS
+            or type(tool_is_error) is not bool
+            or not callable(trusted_clock)
+        ):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        try:
+            with self._transaction() as connection:
+                response = self._schema7_load_tool_response(connection, invocation_id)
+                if response is None:
+                    raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+                if response.invocation.state in _SCHEMA7_TOOL_TERMINAL_STATES:
+                    return response, False
+                claim = self._schema7_require_matching_tool_claim(
+                    connection,
+                    response.invocation,
+                    expected_state_version=expected_state_version,
+                    worker_instance_hmac_sha256=worker_instance_hmac_sha256,
+                    worker_nonce=worker_nonce,
+                )
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, source_now
+                )
+                if authority_time.effective_authority_at >= claim.dispatch_claim_expires_at:
+                    terminal = self._schema7_expire_dispatched_tool(
+                        connection, response.invocation, claim, authority_time
+                    )
+                    return terminal, False
+                terminal_state = (
+                    ToolInvocationState.TOOL_ERROR
+                    if tool_is_error
+                    else ToolInvocationState.SUCCEEDED
+                )
+                terminal = self._schema7_terminalize_dispatched_tool(
+                    connection,
+                    response.invocation,
+                    claim,
+                    authority_time=authority_time,
+                    terminal_state=terminal_state,
+                    reason=(
+                        ToolTransitionReason.RESULT_TOOL_ERROR
+                        if tool_is_error
+                        else ToolTransitionReason.RESULT_SUCCEEDED
+                    ),
+                    dispatch_proof=AdapterDispatchProof.COMPLETE_RESULT,
+                    release_kind=DispatchClaimReleaseKind.WORKER_RESULT,
+                    digest_kind=ToolOutcomeDigestKind.NORMALIZED_RESULT,
+                    failure_code=(
+                        ToolFailureCode.TOOL_ERROR if tool_is_error else None
+                    ),
+                    tool_is_error=tool_is_error,
+                    result_schema_version=TOOL_RESULT_SCHEMA_VERSION,
+                    complete_response_sha256=result_sha256,
+                    complete_response_byte_count=result_byte_count,
+                    complete_response_item_count=result_item_count,
+                )
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("Tool result foreign-key check failed")
+                return terminal, True
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Tool result transaction failed") from exc
+
+    def commit_tool_invocation_unknown(
+        self,
+        *,
+        invocation_id: str,
+        expected_state_version: int,
+        worker_instance_hmac_sha256: str,
+        worker_nonce: bytes,
+        unknown_reason: ToolUnknownReason,
+        failure_code: ToolFailureCode,
+        trusted_clock: Callable[[], str],
+        **_: object,
+    ) -> tuple[ToolDispatchResponse, bool]:
+        """Persist one facts-only ambiguous post-dispatch observation."""
+
+        self._require_schema7_ready()
+        try:
+            reason_value = ToolUnknownReason(unknown_reason)
+            failure_value = ToolFailureCode(failure_code)
+        except (TypeError, ValueError) as exc:
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT) from exc
+        if (
+            type(invocation_id) is not str
+            or type(expected_state_version) is not int
+            or expected_state_version < 0
+            or _SCHEMA7_TOOL_UNKNOWN_FAILURES.get(reason_value) is not failure_value
+            or not callable(trusted_clock)
+        ):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        try:
+            with self._transaction() as connection:
+                response = self._schema7_load_tool_response(connection, invocation_id)
+                if response is None:
+                    raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+                if response.invocation.state in _SCHEMA7_TOOL_TERMINAL_STATES:
+                    return response, False
+                claim = self._schema7_require_matching_tool_claim(
+                    connection,
+                    response.invocation,
+                    expected_state_version=expected_state_version,
+                    worker_instance_hmac_sha256=worker_instance_hmac_sha256,
+                    worker_nonce=worker_nonce,
+                )
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, source_now
+                )
+                if authority_time.effective_authority_at >= claim.dispatch_claim_expires_at:
+                    terminal = self._schema7_expire_dispatched_tool(
+                        connection, response.invocation, claim, authority_time
+                    )
+                    return terminal, False
+                terminal = self._schema7_terminalize_dispatched_tool(
+                    connection,
+                    response.invocation,
+                    claim,
+                    authority_time=authority_time,
+                    terminal_state=ToolInvocationState.OUTCOME_UNKNOWN,
+                    reason=ToolTransitionReason.DISPATCH_OUTCOME_AMBIGUOUS,
+                    dispatch_proof=AdapterDispatchProof.AMBIGUOUS,
+                    release_kind=DispatchClaimReleaseKind.WORKER_RESULT,
+                    digest_kind=ToolOutcomeDigestKind.NONE,
+                    failure_code=failure_value,
+                    tool_is_error=None,
+                    unknown_reason=reason_value,
+                )
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("Tool unknown foreign-key check failed")
+                return terminal, True
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Tool unknown transaction failed") from exc
+
+    def recover_expired_tool_invocations(
+        self,
+        *,
+        trusted_clock: Callable[[], str],
+        limit: int = 100,
+        **_: object,
+    ) -> tuple[ToolDispatchResponse, ...]:
+        """Terminalize bounded expired prepared/claimed rows without replay."""
+
+        self._require_schema7_ready()
+        if (
+            not callable(trusted_clock)
+            or type(limit) is not int
+            or not 1 <= limit <= 100
+        ):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        recovered: list[ToolDispatchResponse] = []
+        try:
+            for _index in range(limit):
+                with self._transaction() as connection:
+                    source_now = self._schema7_read_trusted_clock(
+                        trusted_clock=trusted_clock, source_now=None
+                    )
+                    effective_at = self._schema7_tool_operational_time(
+                        connection, source_now, floor_at=source_now
+                    )
+                    candidate = connection.execute(
+                        """
+                        SELECT invocation_id, due_at, recovery_kind
+                        FROM (
+                            SELECT invocation_id, prepared_expires_at AS due_at,
+                                   'prepared' AS recovery_kind
+                            FROM tool_invocations
+                            WHERE state = 'prepared' AND prepared_expires_at <= ?
+                            UNION ALL
+                            SELECT invocation.invocation_id,
+                                   claim.dispatch_claim_expires_at AS due_at,
+                                   'dispatching' AS recovery_kind
+                            FROM tool_invocations AS invocation
+                            JOIN tool_dispatch_claims AS claim
+                              ON claim.invocation_id = invocation.invocation_id
+                            WHERE invocation.state = 'dispatching'
+                              AND claim.released_at IS NULL
+                              AND claim.dispatch_claim_expires_at <= ?
+                        )
+                        ORDER BY due_at ASC, invocation_id ASC
+                        LIMIT 1
+                        """,
+                        (effective_at, effective_at),
+                    ).fetchone()
+                    if candidate is None:
+                        break
+                    response = self._schema7_load_tool_response(
+                        connection, str(candidate["invocation_id"])
+                    )
+                    if response is None:
+                        raise StorageError("Tool recovery candidate disappeared")
+                    if str(candidate["recovery_kind"]) == "prepared":
+                        if response.invocation.state is not ToolInvocationState.PREPARED:
+                            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                        completed_at = self._schema7_tool_operational_time(
+                            connection,
+                            source_now,
+                            floor_at=response.invocation.updated_at,
+                        )
+                        terminal = self._schema7_predispatch_terminal(
+                            connection,
+                            response.invocation,
+                            failure_code=ToolFailureCode.REQUEST_TIMEOUT_BEFORE_DISPATCH,
+                            completed_at=completed_at,
+                        )
+                    else:
+                        authority_time = self._schema7_capture_authority_time(
+                            connection, source_now
+                        )
+                        claim = self._schema7_require_matching_tool_claim(
+                            connection,
+                            response.invocation,
+                            expected_state_version=response.invocation.state_version,
+                            worker_instance_hmac_sha256=None,
+                            worker_nonce=None,
+                        )
+                        terminal = self._schema7_expire_dispatched_tool(
+                            connection, response.invocation, claim, authority_time
+                        )
+                    if connection.execute("PRAGMA foreign_key_check").fetchall():
+                        raise StorageError("Tool recovery foreign-key check failed")
+                    recovered.append(terminal)
+            return tuple(recovered)
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Tool recovery transaction failed") from exc
 
     def create_task(
         self,
@@ -5239,6 +13399,22 @@ class SQLiteStorage:
                 _harness_canonical_json,
                 deterministic=True,
             )
+            connection.create_function(
+                "harness_add_seconds",
+                2,
+                _harness_add_seconds,
+                deterministic=True,
+            )
+            # This intentionally remains connection-local and non-deterministic.
+            # Schema-7 reserved Harness events are accepted only while the
+            # repository has opened its narrow private write gate around one
+            # owned insert.  Other connections do not have the function and
+            # therefore fail closed in the migration trigger.
+            connection.create_function(
+                "harness_schema7_event_write_allowed",
+                0,
+                self._schema7_event_write_allowed,
+            )
             probe = connection.execute(
                 "SELECT harness_sha256_utf8(?) AS digest", ("harness",)
             ).fetchone()
@@ -5250,6 +13426,20 @@ class SQLiteStorage:
             ).fetchone()
             if canonical_probe is None or canonical_probe["payload"] != '{"a":1,"b":2}':
                 raise StorageError("deterministic canonical JSON SQLite function is unavailable")
+            time_probe = connection.execute(
+                "SELECT harness_add_seconds(?, ?) AS value",
+                ("2026-08-14T00:00:00.123456Z", 660),
+            ).fetchone()
+            if (
+                time_probe is None
+                or time_probe["value"] != "2026-08-14T00:11:00.123456Z"
+            ):
+                raise StorageError("deterministic timestamp SQLite function is unavailable")
+            gate_probe = connection.execute(
+                "SELECT harness_schema7_event_write_allowed() AS allowed"
+            ).fetchone()
+            if gate_probe is None or gate_probe["allowed"] != 0:
+                raise StorageError("schema-7 event write gate is unavailable")
         except (sqlite3.Error, TypeError) as exc:
             raise StorageError("deterministic SHA-256 SQLite function is unavailable") from exc
         connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
@@ -7182,6 +15372,521 @@ class SQLiteStorage:
         except (KeyError, IndexError, TypeError, ValueError, sqlite3.Error) as exc:
             raise MigrationError("code schema readiness inspection failed") from exc
 
+    def _verify_schema7_readiness(
+        self,
+        connection: sqlite3.Connection,
+        expected_definitions: dict[str, str],
+        *,
+        verify_persisted_rows: bool = True,
+    ) -> None:
+        """Verify the exact additive schema-7 object and integrity surface."""
+
+        required_names = (
+            _SCHEMA7_REQUIRED_TABLE_NAMES
+            | _SCHEMA7_REQUIRED_INDEX_NAMES
+            | _SCHEMA7_REQUIRED_TRIGGER_NAMES
+        )
+        if frozenset(expected_definitions) != required_names:
+            raise MigrationError("schema-7 definition set is invalid")
+        placeholders = ",".join("?" for _ in required_names)
+        try:
+            rows = connection.execute(
+                f"""
+                SELECT name, type, tbl_name, sql
+                FROM sqlite_schema
+                WHERE name IN ({placeholders})
+                """,
+                tuple(sorted(required_names)),
+            ).fetchall()
+            objects: dict[str, sqlite3.Row] = {}
+            for row in rows:
+                name = row["name"]
+                if type(name) is not str or name in objects:
+                    raise MigrationError("schema-7 object set is invalid")
+                objects[name] = row
+            if frozenset(objects) != required_names:
+                raise MigrationError("schema-7 object set is incomplete")
+
+            for name, row in objects.items():
+                expected_type = (
+                    "table"
+                    if name in _SCHEMA7_REQUIRED_TABLE_NAMES
+                    else "index"
+                    if name in _SCHEMA7_REQUIRED_INDEX_NAMES
+                    else "trigger"
+                )
+                definition = row["sql"]
+                if (
+                    row["type"] != expected_type
+                    or type(row["tbl_name"]) is not str
+                    or type(definition) is not str
+                    or _canonical_schema_sql(definition)
+                    != expected_definitions[name]
+                ):
+                    raise MigrationError("schema-7 schema object differs")
+
+            reserved_event_trigger = objects[
+                "trg_harness_events_schema7_reserved_insert_guard"
+            ]["sql"]
+            if (
+                type(reserved_event_trigger) is not str
+                or re.search(
+                    r"\bharness_schema7_event_write_allowed\s*\(\s*\)",
+                    reserved_event_trigger,
+                    re.IGNORECASE,
+                )
+                is None
+            ):
+                raise MigrationError("schema-7 reserved event write gate is absent")
+
+            owned_rows = connection.execute(
+                """
+                SELECT name, type, tbl_name, sql
+                FROM sqlite_schema
+                WHERE (type = 'table' AND (
+                        name GLOB 'task_capability_*'
+                     OR name GLOB 'task_authorization_*'
+                     OR name GLOB 'authority_*'
+                     OR name GLOB 'principal_binding_*'
+                     OR name GLOB 'containment_*'
+                     OR name GLOB 'tool_*'))
+                   OR (type IN ('index','trigger','view') AND (
+                        name GLOB 'idx_task_capability_*'
+                     OR name GLOB 'ux_task_capability_*'
+                     OR name GLOB 'trg_task_capability_*'
+                     OR name GLOB 'idx_task_authorization_*'
+                     OR name GLOB 'ux_task_authorization_*'
+                     OR name GLOB 'trg_task_authorization_*'
+                     OR name GLOB 'idx_authority_*'
+                     OR name GLOB 'ux_authority_*'
+                     OR name GLOB 'trg_authority_*'
+                     OR name GLOB 'idx_principal_binding_*'
+                     OR name GLOB 'ux_principal_binding_*'
+                     OR name GLOB 'trg_principal_binding_*'
+                     OR name GLOB 'idx_containment_*'
+                     OR name GLOB 'ux_containment_*'
+                     OR name GLOB 'trg_containment_*'
+                     OR name GLOB 'idx_tool_*'
+                     OR name GLOB 'ux_tool_*'
+                     OR name GLOB 'trg_tool_*'
+                     OR name = 'trg_harness_events_schema7_reserved_insert_guard'))
+                """
+            ).fetchall()
+            for row in owned_rows:
+                name = row["name"]
+                if type(name) is not str:
+                    raise MigrationError("schema-7 owned object name is invalid")
+                if name.startswith("sqlite_autoindex_"):
+                    continue
+                if name not in required_names:
+                    raise MigrationError("schema-7 has an unexpected owned object")
+
+            gate_probe = connection.execute(
+                "SELECT harness_schema7_event_write_allowed() AS allowed"
+            ).fetchone()
+            if gate_probe is None or gate_probe["allowed"] != 0:
+                raise MigrationError("schema-7 reserved event write gate is open")
+
+            if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+                raise MigrationError("schema-7 foreign-key enforcement is disabled")
+            if verify_persisted_rows:
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise MigrationError("schema-7 foreign-key readiness failed")
+                self._verify_schema7_persisted_rows(connection)
+            else:
+                for table_name in sorted(_SCHEMA7_REQUIRED_TABLE_NAMES):
+                    if connection.execute(
+                        f'PRAGMA foreign_key_check("{table_name}")'
+                    ).fetchall():
+                        raise MigrationError("schema-7 migration foreign-key check failed")
+        except MigrationError:
+            raise
+        except (KeyError, IndexError, TypeError, ValueError, sqlite3.Error) as exc:
+            raise MigrationError("schema-7 readiness inspection failed") from exc
+
+    def _verify_schema7_persisted_rows(
+        self,
+        connection: sqlite3.Connection,
+    ) -> None:
+        """Perform bounded cross-row checks not expressible by SQLite FKs."""
+
+        # Every schema-7 source event has exactly one same-task source row.
+        source_queries = {
+            "authority.lifecycle_transitioned": """
+                SELECT event_id FROM task_capability_transitions
+                WHERE event_id = event.event_id AND event_sequence = event.sequence
+                  AND operation_task_id = event.task_id
+            """,
+            "authority.principal_binding_observed": """
+                SELECT event_id FROM principal_binding_observations
+                WHERE event_id = event.event_id AND event_sequence = event.sequence
+                  AND operation_task_id = event.task_id
+            """,
+            "authority.evidence_observed": """
+                SELECT event_id FROM authority_evidence_observations
+                WHERE event_id = event.event_id AND event_sequence = event.sequence
+                  AND operation_task_id = event.task_id
+            """,
+            "authority.block_recorded": """
+                SELECT event_id FROM authority_block_audits
+                WHERE event_id = event.event_id AND event_sequence = event.sequence
+            """,
+            "authority.containment_requested": """
+                SELECT event_id FROM containment_requests
+                WHERE event_id = event.event_id AND event_sequence = event.sequence
+                  AND operation_task_id = event.task_id
+            """,
+            "tool.invocation_transitioned": """
+                SELECT harness_event_id FROM tool_invocation_transitions
+                WHERE harness_event_id = event.event_id
+                  AND harness_event_sequence = event.sequence
+                  AND operation_task_id = event.task_id
+            """,
+        }
+        for event_type, source_query in source_queries.items():
+            if connection.execute(
+                f"""
+                SELECT 1
+                FROM harness_events AS event
+                WHERE event.event_type = ?
+                  AND NOT EXISTS ({source_query})
+                LIMIT 1
+                """,
+                (event_type,),
+            ).fetchone() is not None:
+                raise MigrationError("schema-7 reserved event is orphaned")
+
+        # The append-only families must retain contiguous zero-based ordinals.
+        ordinal_families = (
+            ("task_capability_transitions", "lease_family_id", "head_ordinal"),
+            ("authority_expiry_observations", "lease_family_id", "observation_ordinal"),
+            ("authority_evidence_observations", "evidence_id_sha256", "evidence_ordinal"),
+            ("principal_binding_observations", "lease_family_id", "observation_ordinal"),
+            ("tool_invocation_transitions", "invocation_id", "ordinal"),
+        )
+        for table, family, ordinal in ordinal_families:
+            if connection.execute(
+                f"""
+                SELECT 1 FROM {table}
+                GROUP BY {family}
+                HAVING min({ordinal}) <> 0
+                    OR max({ordinal}) <> count(*) - 1
+                LIMIT 1
+                """
+            ).fetchone() is not None:
+                raise MigrationError("schema-7 append-only ordinal chain differs")
+
+        # Tool transition parent_event_id is the immutable Harness-event
+        # envelope field (the transition table intentionally has no duplicate
+        # column).  Reconstruct and verify the contiguous same-invocation
+        # event chain on every reopen.
+        if connection.execute(
+            """
+            WITH ordered AS (
+                SELECT
+                    transition.invocation_id,
+                    transition.ordinal,
+                    event.event_id,
+                    event.parent_event_id,
+                    lag(event.event_id) OVER (
+                        PARTITION BY transition.invocation_id
+                        ORDER BY transition.ordinal
+                    ) AS previous_event_id
+                FROM tool_invocation_transitions AS transition
+                JOIN harness_events AS event
+                  ON event.event_id = transition.harness_event_id
+                 AND event.sequence = transition.harness_event_sequence
+                 AND event.task_id = transition.operation_task_id
+            )
+            SELECT 1 FROM ordered
+            WHERE (ordinal = 0 AND parent_event_id IS NOT NULL)
+               OR (ordinal > 0 AND (
+                    parent_event_id IS NULL OR previous_event_id IS NULL
+                    OR parent_event_id <> previous_event_id
+               ))
+            LIMIT 1
+            """
+        ).fetchone() is not None:
+            raise MigrationError("schema-7 Tool event parent chain differs")
+
+        # Readers accept the frozen 1..1260 compatibility window and the exact
+        # per-row equation.  The replacement-E1 writer remains fixed at 660.
+        if connection.execute(
+            """
+            SELECT 1 FROM tool_dispatch_claims
+            WHERE claim_seconds < 1 OR claim_seconds > 1260
+               OR dispatch_claim_expires_at
+                    <> harness_add_seconds(claimed_at, claim_seconds)
+            LIMIT 1
+            """
+        ).fetchone() is not None:
+            raise MigrationError("schema-7 dispatch claim equation differs")
+
+        # Reconstruct the monotonic trusted-time chain from every persisted
+        # authority-time-bearing fact.  Several subordinate facts may share a
+        # version, but their complete four-tuple must be byte-identical.
+        time_sources = (
+            (
+                "task_capability_transitions",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "authority_receipts",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "authority_expiry_observations",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "authority_evidence_observations",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "principal_binding_observations",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "task_authorization_decisions",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "authority_block_audits",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "containment_requests",
+                "source_now",
+                "authority_time_high_water_before",
+                "effective_authority_at",
+                "authority_time_high_water_after",
+                "authority_time_version",
+                None,
+            ),
+            (
+                "tool_invocation_transitions",
+                "claim_source_now",
+                "claim_high_water_before",
+                "claim_effective_at",
+                "claim_high_water_after",
+                "claim_authority_time_version",
+                "claim_authority_time_version IS NOT NULL",
+            ),
+        )
+        tuples_by_version: dict[int, tuple[str, str, str, str]] = {}
+        for (
+            table,
+            source_column,
+            before_column,
+            effective_column,
+            after_column,
+            version_column,
+            predicate,
+        ) in time_sources:
+            where = "" if predicate is None else f" WHERE {predicate}"
+            rows = connection.execute(
+                f"""
+                SELECT {source_column} AS source_now,
+                       {before_column} AS high_water_before,
+                       {effective_column} AS effective_at,
+                       {after_column} AS high_water_after,
+                       {version_column} AS authority_version
+                FROM {table}{where}
+                """
+            ).fetchall()
+            for row in rows:
+                if (
+                    type(row["source_now"]) is not str
+                    or type(row["high_water_before"]) is not str
+                    or type(row["effective_at"]) is not str
+                    or type(row["high_water_after"]) is not str
+                    or type(row["authority_version"]) is not int
+                    or row["authority_version"] < 1
+                ):
+                    raise MigrationError("schema-7 authority-time tuple is invalid")
+                value = (
+                    row["source_now"],
+                    row["high_water_before"],
+                    row["effective_at"],
+                    row["high_water_after"],
+                )
+                prior = tuples_by_version.setdefault(row["authority_version"], value)
+                if prior != value:
+                    raise MigrationError("schema-7 authority-time version forked")
+
+        high_water_row = connection.execute(
+            """
+            SELECT high_water_at, last_fact_kind, last_fact_id,
+                   last_fact_sha256, version
+            FROM authority_time_high_water WHERE singleton = 1
+            """
+        ).fetchone()
+        if not tuples_by_version:
+            if high_water_row is not None:
+                raise MigrationError("schema-7 high-water mark has no source fact")
+        else:
+            versions = sorted(tuples_by_version)
+            if versions != list(range(1, versions[-1] + 1)):
+                raise MigrationError("schema-7 authority-time version chain has a gap")
+            previous_after: str | None = None
+            for version in versions:
+                source, before, effective, after = tuples_by_version[version]
+                try:
+                    expected = capture_authority_time(
+                        source,
+                        high_water_before=previous_after,
+                        previous_version=version - 1,
+                    )
+                except ValidationError as exc:
+                    raise MigrationError(
+                        "schema-7 authority-time edge is invalid"
+                    ) from exc
+                if (
+                    expected.authority_time_high_water_before != before
+                    or expected.effective_authority_at != effective
+                    or expected.authority_time_high_water_after != after
+                    or expected.authority_time_version != version
+                ):
+                    raise MigrationError("schema-7 authority-time edge differs")
+                previous_after = after
+            if (
+                high_water_row is None
+                or high_water_row["version"] != versions[-1]
+                or high_water_row["high_water_at"] != previous_after
+            ):
+                raise MigrationError("schema-7 high-water projection differs")
+            fact_sources = {
+                "receipt": (
+                    "authority_receipts", "receipt_id", "receipt_sha256",
+                    "authority_time_version",
+                ),
+                "expiry_observation": (
+                    "authority_expiry_observations",
+                    "observation_id",
+                    "observation_sha256",
+                    "authority_time_version",
+                ),
+                "authorization_decision": (
+                    "task_authorization_decisions",
+                    "authorization_id",
+                    "authorization_sha256",
+                    "authority_time_version",
+                ),
+                "evidence_observation": (
+                    "authority_evidence_observations",
+                    "observation_id",
+                    "observation_sha256",
+                    "authority_time_version",
+                ),
+                "principal_binding_observation": (
+                    "principal_binding_observations",
+                    "observation_id",
+                    "observation_sha256",
+                    "authority_time_version",
+                ),
+                "authority_block_audit": (
+                    "authority_block_audits",
+                    "audit_id",
+                    "record_sha256",
+                    "authority_time_version",
+                ),
+                "containment_request": (
+                    "containment_requests",
+                    "request_id",
+                    "request_sha256",
+                    "authority_time_version",
+                ),
+                "tool_transition": (
+                    "tool_invocation_transitions",
+                    "transition_id",
+                    "transition_sha256",
+                    "claim_authority_time_version",
+                ),
+            }
+            source = fact_sources.get(str(high_water_row["last_fact_kind"]))
+            if source is None:
+                raise MigrationError("schema-7 high-water fact kind is invalid")
+            fact_table, fact_id_column, fact_sha_column, fact_version_column = source
+            if connection.execute(
+                f"""
+                SELECT 1 FROM {fact_table}
+                WHERE {fact_id_column} = ? AND {fact_sha_column} = ?
+                  AND {fact_version_column} = ?
+                LIMIT 1
+                """,
+                (
+                    high_water_row["last_fact_id"],
+                    high_water_row["last_fact_sha256"],
+                    high_water_row["version"],
+                ),
+            ).fetchone() is None:
+                raise MigrationError("schema-7 high-water fact is unreachable")
+
+        # Reconstruct the authority lease/receipt/transition/head DAG before
+        # validating subordinate observations.  Keeping this call in the
+        # reopen path is important: SQLite triggers enforce shape and FK
+        # ownership, while the typed reconstruction enforces digest, CAS,
+        # classifier, result-head, and lifecycle-event parity.
+        self._verify_schema7_lifecycle_rows(connection)
+        self._verify_schema7_observation_rows(connection)
+        self._verify_schema7_block_rows(connection)
+
+        self._verify_schema7_containment_rows(connection)
+
+        # Reconstruct every Tool projection from its immutable transition/event,
+        # authorization/admission, outcome, and claim rows.  This is intentionally
+        # last: all generic ordinal/time-chain checks above provide the bounded
+        # prerequisites used by the typed reconstruction.
+        invocation_rows = connection.execute(
+            "SELECT invocation_id FROM tool_invocations ORDER BY invocation_id"
+        ).fetchall()
+        for invocation_row in invocation_rows:
+            try:
+                response = self._schema7_load_tool_response(
+                    connection, str(invocation_row["invocation_id"])
+                )
+            except (StorageError, ValidationError, KeyError, TypeError, ValueError) as exc:
+                raise MigrationError(
+                    "schema-7 Tool history reconstruction failed"
+                ) from exc
+            if response is None:
+                raise MigrationError("schema-7 Tool invocation disappeared")
+
     def _ensure_schema_migrations_table(self) -> None:
         try:
             with self._transaction() as transaction:
@@ -7198,12 +15903,14 @@ class SQLiteStorage:
         code_schema_definitions: dict[str, str] | None,
         code_graph_schema_definitions: dict[str, str] | None,
         code_graph_upgrade_data_version: int | None,
-    ) -> tuple[bool, bool, bool, bool]:
+        schema7_schema_definitions: dict[str, str] | None,
+    ) -> tuple[bool, bool, bool, bool, bool]:
         discovered = {migration.version: migration for migration in migrations}
         memory_migration_applied = False
         skill_migration_applied = False
         code_migration_applied = False
         code_graph_migration_applied = False
+        schema7_migration_applied = False
         try:
             with self._transaction() as transaction:
                 if code_graph_upgrade_data_version is not None:
@@ -7281,6 +15988,13 @@ class SQLiteStorage:
                     # As for schema 5, inspect all historical graph rows only
                     # after this checksum transaction releases its write lock.
                     code_graph_migration_applied = False
+                if (
+                    _SCHEMA7_MIGRATION_VERSION in applied_versions
+                    and schema7_schema_definitions is not None
+                ):
+                    # Full semantic history validation runs after the migration
+                    # checksum transaction releases its write lock.
+                    schema7_migration_applied = False
 
                 if (
                     _SKILL_MIGRATION_VERSION in discovered
@@ -7376,6 +16090,20 @@ class SQLiteStorage:
                             verify_persisted_rows=False,
                         )
                         code_graph_migration_applied = True
+                    if (
+                        migration.version == _SCHEMA7_MIGRATION_VERSION
+                        and migration.name == _SCHEMA7_MIGRATION_NAME
+                    ):
+                        if schema7_schema_definitions is None:
+                            raise MigrationError(
+                                "schema-7 migration definitions are unavailable"
+                            )
+                        self._verify_schema7_readiness(
+                            transaction,
+                            schema7_schema_definitions,
+                            verify_persisted_rows=False,
+                        )
+                        schema7_migration_applied = True
                 if (
                     _RECOVERY_MIGRATION_VERSION in discovered
                     and recovery_schema_definitions is not None
@@ -7401,6 +16129,7 @@ class SQLiteStorage:
             skill_migration_applied,
             code_migration_applied,
             code_graph_migration_applied,
+            schema7_migration_applied,
         )
 
     def _discover_migrations(self) -> list[_Migration]:
@@ -7483,12 +16212,50 @@ class SQLiteStorage:
                 f"migration version {_CODE_GRAPH_MIGRATION_VERSION:04d} must be "
                 f"named {_CODE_GRAPH_MIGRATION_NAME}"
             )
+        if len(ordered) >= _SCHEMA7_MIGRATION_VERSION and (
+            ordered[_SCHEMA7_MIGRATION_VERSION - 1].name != _SCHEMA7_MIGRATION_NAME
+        ):
+            raise MigrationError(
+                f"migration version {_SCHEMA7_MIGRATION_VERSION:04d} must be "
+                f"named {_SCHEMA7_MIGRATION_NAME}"
+            )
         return ordered
 
     @staticmethod
     def _execute_sql_script(connection: sqlite3.Connection, script: str) -> None:
         for statement in _sql_statements(script):
             connection.execute(statement)
+
+    def _schema7_event_write_allowed(self) -> int:
+        """Return the private connection's fail-closed reserved-event gate."""
+
+        connection = self._connection
+        if not self._schema7_event_write_gate_active or connection is None:
+            return 0
+        try:
+            return 1 if connection.in_transaction else 0
+        except sqlite3.Error:
+            return 0
+
+    @contextmanager
+    def _schema7_event_write_gate(
+        self,
+        connection: sqlite3.Connection,
+    ) -> Iterator[None]:
+        """Narrowly admit one repository-owned schema-7 event insert."""
+
+        owned_connection = self._require_connection()
+        if connection is not owned_connection:
+            raise StorageError("schema-7 event write gate requires the owned connection")
+        if not connection.in_transaction:
+            raise StorageError("schema-7 event write gate requires an active transaction")
+        if self._schema7_event_write_gate_active:
+            raise StorageError("schema-7 event write gate is already active")
+        self._schema7_event_write_gate_active = True
+        try:
+            yield
+        finally:
+            self._schema7_event_write_gate_active = False
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -7573,6 +16340,41 @@ class SQLiteStorage:
             occurred_at=occurred_at,
             schema_version=schema_version,
         )
+
+    def _insert_schema7_event(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        event_id: str,
+        task_id: str,
+        event_type: str,
+        actor: str,
+        trace_id: str,
+        parent_event_id: str | None,
+        payload_json: str,
+        occurred_at: str,
+        schema_version: int,
+    ) -> HarnessEvent:
+        """Insert one reserved schema-7 event through the private write gate."""
+
+        owned_connection = self._require_schema7_ready()
+        if connection is not owned_connection:
+            raise StorageError("schema-7 event insert requires the owned connection")
+        if event_type not in _SCHEMA7_RESERVED_EVENT_TYPES:
+            raise StorageError("schema-7 event insert requires a reserved event type")
+        with self._schema7_event_write_gate(connection):
+            return self._insert_event(
+                connection,
+                event_id=event_id,
+                task_id=task_id,
+                event_type=event_type,
+                actor=actor,
+                trace_id=trace_id,
+                parent_event_id=parent_event_id,
+                payload_json=payload_json,
+                occurred_at=occurred_at,
+                schema_version=schema_version,
+            )
 
     @staticmethod
     def _task_from_row(row: sqlite3.Row) -> TaskRecord:
@@ -12151,3 +20953,9 @@ class SQLiteStorage:
         if self._connection is None:
             raise StorageClosedError("SQLite storage is not initialized")
         return self._connection
+
+    def _require_schema7_ready(self) -> sqlite3.Connection:
+        connection = self._require_connection()
+        if not self._schema7_repository_ready:
+            raise StorageError("schema-7 repository is not initialized")
+        return connection

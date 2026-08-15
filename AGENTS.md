@@ -245,9 +245,8 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   `bootstrap/codex` now carry that exact state.
 - E0-R changes documentation only. It adds no runtime, migration, dependency,
   deployment, or experiment and moves no permanent reference.
-- E1 is paused. The uncommitted local `task/post-v3-tool-broker` worktree is a
-  read-only salvage source and must not be modified, committed, or pushed by
-  E0-R.
+- The historical uncommitted `task/post-v3-tool-broker` worktree remains a
+  read-only salvage source and is not the active implementation workspace.
 - The user subsequently authorized replacement-E1-only implementation
   preparation. The clean `task/post-v3-tool-broker-authority` branch is based
   on the remotely verified `b25cc7c476a76609b4051231a8da7a304d22c341` and its
@@ -268,10 +267,24 @@ authorized V2.0. ChatGPT then accepted the deterministic Context Foundation at
   runtime source, permanent-ref movement, E2+, deployment, experiment, or V4
   work starts.
 - E0-R review, closeout, permanent-ref normalization, and separate
-  replacement-E1 authorization are complete. The clean
-  `task/post-v3-tool-broker-authority` branch now carries the documentation-only
-  activating plan and must pass its exact-SHA review before selective runtime
-  porting begins. E2-E5 and V4 remain inactive.
+  replacement-E1 authorization are complete. On 2026-08-16 the user cancelled
+  ChatGPT Web review as a development gate and directed Desktop Codex to finish
+  the established local sequence continuously through E4 without intermediate
+  Web or user approval gates. Remote push and VPS delivery occur only after E4
+  is complete and verified.
+- The active `task/post-v3-tool-broker-authority` worktree now contains the
+  uncommitted replacement-E1 implementation candidate. Slices A-C are complete:
+  deterministic authority/Tool contracts, additive schema 7 and SQLite
+  authority/Tool transactions, and the transport-free Tool Broker with a real
+  `offline.echo` AuthorityService -> SQLite -> adapter vertical path. Slice D
+  documentation, concurrency/crash verification, semantic reopen checks,
+  containment, trust-boundary hardening, and transaction artifacts are complete
+  locally. The intermediate identity is `pending-local-commit`, with no remote
+  push.
+- The same linear local development now proceeds through E2, E3, and
+  E4. Those slices are authorized next but are not yet implemented. E5 and V4
+  remain inactive, and no deployment, experiment, model/Agent loop, delegation,
+  or production service change is part of the current candidate.
 
 ## Non-negotiable boundaries
 
@@ -399,9 +412,8 @@ that task branch, and never merge or force-push. A local `bootstrap/codex` or
 explicitly synchronized to that same remotely verified value.
 
 A permanent-ref fast-forward is a separate closeout operation, not part of the
-task implementation workflow. It requires explicit user authorization and
-ChatGPT acceptance of the exact documentation-only closeout SHA, and it must be
-atomic and fast-forward-only.
+task implementation workflow. It requires explicit user authorization and must
+be atomic and fast-forward-only.
 
 ## Engineering requirements
 
@@ -427,7 +439,8 @@ atomic and fast-forward-only.
 4. Run focused tests, then the documented broader tests.
 5. Update `research/DEVLOG.md` and `research/PROJECT_STATE.md` factually.
 6. Review `git diff --check`, complete diff, and status.
-7. Create one scoped commit and push only the task branch.
+7. Keep intermediate work local through E4. Create and push the verified task
+   history only at the E4 completion/delivery gate.
 
 Every new task-branch handoff reports:
 
@@ -438,6 +451,6 @@ Every new task-branch handoff reports:
 - storage and security impact
 - remaining work
 - `change_origin: codex-bootstrap`
-- `review_status: pending-chatgpt-review`
-- `implementation_review_status: pending-chatgpt-review`
+- `review_status: local-development-continuing-to-e4`
+- `implementation_review_status: local-development-continuing-to-e4`
 - `experiment_eligible: false`

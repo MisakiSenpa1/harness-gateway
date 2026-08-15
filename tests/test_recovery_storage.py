@@ -68,7 +68,7 @@ class RecoveryStorageTests(unittest.TestCase):
             clock=lambda: self.task.created_at,
         )
         manifest = service.capture_context(RecoveryCaptureRequest(self.operation, packet))
-        self.assertEqual(6, self.storage.schema_version())
+        self.assertEqual(7, self.storage.schema_version())
         self.storage.close()
         self.storage = SQLiteStorage(self.database)
         self.storage.initialize()

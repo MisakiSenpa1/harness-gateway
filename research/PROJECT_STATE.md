@@ -1771,3 +1771,75 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 remaining_work: validate, commit/push, and submit the fourth correction for the next exact-SHA Web plan review using committed Git-blob identity, then implementation only after acceptance
 next_action: submit the next exact committed-blob plan SHA after one linear documentation-only commit; do not create migration 7 before acceptance
 ~~~
+
+## Current replacement-E1 local implementation candidate (2026-08-16, authoritative)
+
+The user cancelled ChatGPT Web review as a development gate and directed the
+existing plan to continue locally through E4 without intermediate Web or user
+approval gates. This section is authoritative for current work; the pending-
+review section above remains historical audit context.
+
+Slices A-C are complete in the uncommitted
+`task/post-v3-tool-broker-authority` worktree:
+
+- Slice A provides the closed deterministic authority and Tool contracts,
+  canonical digests, finite matrices, and exact event contracts.
+- Slice B adds immutable `0007_tool_invocations.sql`, schema-7 SQLite readiness,
+  authority/denial/admission/Tool transactions, DispatchClaim fencing and
+  recovery, trusted-time high water, and containment facts while preserving
+  migrations 0001-0006.
+- Slice C provides the transport-free Tool Broker and deterministic offline
+  providers. Its real read-only `offline.echo` vertical path crosses
+  AuthorityService, SQLite prepare/dispatch claim, a single post-commit adapter
+  entry, and terminal persistence. The path uses exact 45-key Tool events and
+  parent chaining, does not replay the adapter, and persists no raw arguments or
+  results.
+
+Slice D is complete locally. It owns factual documentation, deterministic
+concurrency/crash verification, schema-7 semantic reopen checks, containment
+producers, the authority trust boundary, and transaction artifacts. The E1
+candidate remains local; there is no remote push before E4 completion.
+
+The accepted permanent refs remain at the E0-R documentation state
+`b25cc7c476a76609b4051231a8da7a304d22c341` with schema 6. The unmerged local
+candidate is schema 7. After Slice D the same linear local work continues into
+E2, E3, and E4; those slices are authorized next but are not yet implemented.
+Remote push and VPS delivery wait for verified E4 completion. E5 and V4 remain
+inactive, and no dependency, deployment, experiment, model/Agent loop,
+delegation, permanent-ref movement, or production-service modification is
+present.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+implementation_scope: replacement-e1-through-e4-continuous-local-build
+implementation_authorized: replacement-e1-through-e4
+implementation_present: true
+candidate_commit: pending-local-commit-after-final-d-check
+slice_a_status: complete
+slice_b_status: complete
+slice_c_status: complete
+slice_d_status: complete-local-verification
+development_sequence: e1-slice-d -> e2 -> e3 -> e4
+remote_push_status: not-started-until-e4-complete
+intermediate_approval_gate: none
+schema_status: local-candidate-schema-7; permanent-refs-schema-6
+offline_vertical: real-offline.echo-authority-sqlite-broker-adapter-terminal
+web_review_gate: cancelled-by-user
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-e1-sealed-e2-starting
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+dependency_impact: none
+production_impact: none
+e2_status: authorized-next-not-started
+e3_status: authorized-after-e2-not-started
+e4_status: authorized-after-e3-not-started
+e5_v4_status: inactive
+known_environment_skip: one existing Windows directory-link privilege fixture
+remaining_work: implement and verify E2, E3, and E4 locally, then push and perform VPS delivery once
+next_action: begin E2 fixed Coding Tools MCP VPS adapter on the same linear local branch; no remote push until E4
+~~~
