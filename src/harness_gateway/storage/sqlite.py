@@ -8050,7 +8050,13 @@ class SQLiteStorage:
         complete_response_sha256: str | None = None,
         complete_response_byte_count: int | None = None,
         complete_response_item_count: int | None = None,
+        untrusted_fragment_sha256: str | None = None,
+        untrusted_fragment_byte_count: int | None = None,
+        protocol_code: int | None = None,
         unknown_reason: ToolUnknownReason | None = None,
+        http_status_class: int | None = None,
+        upstream_session_id_sha256: str | None = None,
+        json_rpc_id_sha256: str | None = None,
     ) -> ToolOutcome:
         values = {
             "invocation_id": invocation.invocation_id,
@@ -8066,13 +8072,13 @@ class SQLiteStorage:
             "complete_response_sha256": complete_response_sha256,
             "complete_response_byte_count": complete_response_byte_count,
             "complete_response_item_count": complete_response_item_count,
-            "untrusted_fragment_sha256": None,
-            "untrusted_fragment_byte_count": None,
-            "protocol_code": None,
+            "untrusted_fragment_sha256": untrusted_fragment_sha256,
+            "untrusted_fragment_byte_count": untrusted_fragment_byte_count,
+            "protocol_code": protocol_code,
             "unknown_reason": unknown_reason,
-            "http_status_class": None,
-            "upstream_session_id_sha256": None,
-            "json_rpc_id_sha256": None,
+            "http_status_class": http_status_class,
+            "upstream_session_id_sha256": upstream_session_id_sha256,
+            "json_rpc_id_sha256": json_rpc_id_sha256,
             "adapter_id": invocation.adapter_id,
             "completed_at": completed_at,
         }
@@ -8686,7 +8692,11 @@ class SQLiteStorage:
             != principal_binding.principal_binding_hmac_key_id
             or principal_binding_hmac_sha256
             != principal_binding.principal_binding_hmac_sha256
-            or binding.adapter_id != ToolAdapterId.OFFLINE_FAKE.value
+            or binding.adapter_id
+            not in {
+                ToolAdapterId.OFFLINE_FAKE.value,
+                ToolAdapterId.CODING_TOOLS_VPS.value,
+            }
             or binding.effect is not ToolEffect.READ_ONLY
             or binding.execution_target_id != principal_binding.execution_target_id
             or request.tool_name != binding.tool_name
@@ -8811,7 +8821,7 @@ class SQLiteStorage:
                     principal_binding_hmac_sha256=principal_binding.principal_binding_hmac_sha256,
                     execution_target_id=principal_binding.execution_target_id,
                     workspace_root_sha256=principal_binding.workspace_root_sha256,
-                    adapter_id=ToolAdapterId.OFFLINE_FAKE,
+                    adapter_id=ToolAdapterId(binding.adapter_id),
                     tool_name=binding.tool_name,
                     effect=binding.effect,
                     arguments_sha256=arguments_sha256,
@@ -9475,7 +9485,13 @@ class SQLiteStorage:
         complete_response_sha256: str | None = None,
         complete_response_byte_count: int | None = None,
         complete_response_item_count: int | None = None,
+        untrusted_fragment_sha256: str | None = None,
+        untrusted_fragment_byte_count: int | None = None,
+        protocol_code: int | None = None,
         unknown_reason: ToolUnknownReason | None = None,
+        http_status_class: int | None = None,
+        upstream_session_id_sha256: str | None = None,
+        json_rpc_id_sha256: str | None = None,
     ) -> ToolDispatchResponse:
         """Append one terminal edge, release its claim, and advance time."""
 
@@ -9494,7 +9510,13 @@ class SQLiteStorage:
             complete_response_sha256=complete_response_sha256,
             complete_response_byte_count=complete_response_byte_count,
             complete_response_item_count=complete_response_item_count,
+            untrusted_fragment_sha256=untrusted_fragment_sha256,
+            untrusted_fragment_byte_count=untrusted_fragment_byte_count,
+            protocol_code=protocol_code,
             unknown_reason=unknown_reason,
+            http_status_class=http_status_class,
+            upstream_session_id_sha256=upstream_session_id_sha256,
+            json_rpc_id_sha256=json_rpc_id_sha256,
         )
         transition = self._schema7_build_tool_transition(
             connection,
@@ -9639,6 +9661,9 @@ class SQLiteStorage:
         result_byte_count: int,
         result_item_count: int,
         tool_is_error: bool,
+        http_status_class: int | None = None,
+        upstream_session_id_sha256: str | None = None,
+        json_rpc_id_sha256: str | None = None,
         trusted_clock: Callable[[], str],
         **_: object,
     ) -> tuple[ToolDispatchResponse, bool]:
@@ -9655,6 +9680,22 @@ class SQLiteStorage:
             or type(result_item_count) is not int
             or not 0 <= result_item_count <= MAX_TOOL_RESULT_ITEMS
             or type(tool_is_error) is not bool
+            or (
+                http_status_class is not None
+                and (
+                    type(http_status_class) is not int
+                    or not 1 <= http_status_class <= 5
+                )
+            )
+            or (
+                upstream_session_id_sha256 is not None
+                and re.fullmatch(r"[0-9a-f]{64}", upstream_session_id_sha256)
+                is None
+            )
+            or (
+                json_rpc_id_sha256 is not None
+                and re.fullmatch(r"[0-9a-f]{64}", json_rpc_id_sha256) is None
+            )
             or not callable(trusted_clock)
         ):
             raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
@@ -9710,6 +9751,9 @@ class SQLiteStorage:
                     complete_response_sha256=result_sha256,
                     complete_response_byte_count=result_byte_count,
                     complete_response_item_count=result_item_count,
+                    http_status_class=http_status_class,
+                    upstream_session_id_sha256=upstream_session_id_sha256,
+                    json_rpc_id_sha256=json_rpc_id_sha256,
                 )
                 if connection.execute("PRAGMA foreign_key_check").fetchall():
                     raise StorageError("Tool result foreign-key check failed")
@@ -9721,6 +9765,116 @@ class SQLiteStorage:
         except sqlite3.Error as exc:
             raise StorageError("Tool result transaction failed") from exc
 
+    def commit_tool_invocation_nonexecution(
+        self,
+        *,
+        invocation_id: str,
+        expected_state_version: int,
+        worker_instance_hmac_sha256: str,
+        worker_nonce: bytes,
+        failure_code: ToolFailureCode,
+        digest_kind: ToolOutcomeDigestKind,
+        complete_response_sha256: str,
+        complete_response_byte_count: int,
+        protocol_code: int | None,
+        http_status_class: int,
+        upstream_session_id_sha256: str | None,
+        json_rpc_id_sha256: str | None,
+        trusted_clock: Callable[[], str],
+        **_: object,
+    ) -> tuple[ToolDispatchResponse, bool]:
+        """Persist one complete response that proves the target did not execute."""
+
+        self._require_schema7_ready()
+        try:
+            failure_value = ToolFailureCode(failure_code)
+            digest_value = ToolOutcomeDigestKind(digest_kind)
+        except (TypeError, ValueError) as exc:
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT) from exc
+        if (
+            type(invocation_id) is not str
+            or type(expected_state_version) is not int
+            or expected_state_version < 0
+            or digest_value
+            not in {
+                ToolOutcomeDigestKind.NORMALIZED_PROTOCOL_ERROR,
+                ToolOutcomeDigestKind.NORMALIZED_HTTP_NONEXECUTION,
+            }
+            or re.fullmatch(r"[0-9a-f]{64}", complete_response_sha256) is None
+            or type(complete_response_byte_count) is not int
+            or not 1 <= complete_response_byte_count <= MAX_TOOL_RESULT_BYTES
+            or type(http_status_class) is not int
+            or not 1 <= http_status_class <= 5
+            or (
+                protocol_code is not None
+                and type(protocol_code) is not int
+            )
+            or (
+                upstream_session_id_sha256 is not None
+                and re.fullmatch(r"[0-9a-f]{64}", upstream_session_id_sha256)
+                is None
+            )
+            or (
+                json_rpc_id_sha256 is not None
+                and re.fullmatch(r"[0-9a-f]{64}", json_rpc_id_sha256) is None
+            )
+            or not callable(trusted_clock)
+        ):
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        try:
+            with self._transaction() as connection:
+                response = self._schema7_load_tool_response(connection, invocation_id)
+                if response is None:
+                    raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+                if response.invocation.state in _SCHEMA7_TOOL_TERMINAL_STATES:
+                    return response, False
+                claim = self._schema7_require_matching_tool_claim(
+                    connection,
+                    response.invocation,
+                    expected_state_version=expected_state_version,
+                    worker_instance_hmac_sha256=worker_instance_hmac_sha256,
+                    worker_nonce=worker_nonce,
+                )
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, source_now
+                )
+                if authority_time.effective_authority_at >= claim.dispatch_claim_expires_at:
+                    terminal = self._schema7_expire_dispatched_tool(
+                        connection, response.invocation, claim, authority_time
+                    )
+                    return terminal, False
+                terminal = self._schema7_terminalize_dispatched_tool(
+                    connection,
+                    response.invocation,
+                    claim,
+                    authority_time=authority_time,
+                    terminal_state=ToolInvocationState.PROTOCOL_ERROR,
+                    reason=ToolTransitionReason.PROTOCOL_NONEXECUTION,
+                    dispatch_proof=AdapterDispatchProof.COMPLETE_NONEXECUTION,
+                    release_kind=DispatchClaimReleaseKind.WORKER_RESULT,
+                    digest_kind=digest_value,
+                    failure_code=failure_value,
+                    tool_is_error=None,
+                    complete_response_sha256=complete_response_sha256,
+                    complete_response_byte_count=complete_response_byte_count,
+                    protocol_code=protocol_code,
+                    http_status_class=http_status_class,
+                    upstream_session_id_sha256=upstream_session_id_sha256,
+                    json_rpc_id_sha256=json_rpc_id_sha256,
+                )
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise StorageError("Tool nonexecution foreign-key check failed")
+                return terminal, True
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Tool nonexecution transaction failed") from exc
+
     def commit_tool_invocation_unknown(
         self,
         *,
@@ -9730,6 +9884,14 @@ class SQLiteStorage:
         worker_nonce: bytes,
         unknown_reason: ToolUnknownReason,
         failure_code: ToolFailureCode,
+        digest_kind: ToolOutcomeDigestKind = ToolOutcomeDigestKind.NONE,
+        complete_response_sha256: str | None = None,
+        complete_response_byte_count: int | None = None,
+        complete_response_item_count: int | None = None,
+        untrusted_fragment_sha256: str | None = None,
+        untrusted_fragment_byte_count: int | None = None,
+        http_status_class: int | None = None,
+        json_rpc_id_sha256: str | None = None,
         trusted_clock: Callable[[], str],
         **_: object,
     ) -> tuple[ToolDispatchResponse, bool]:
@@ -9739,6 +9901,7 @@ class SQLiteStorage:
         try:
             reason_value = ToolUnknownReason(unknown_reason)
             failure_value = ToolFailureCode(failure_code)
+            digest_value = ToolOutcomeDigestKind(digest_kind)
         except (TypeError, ValueError) as exc:
             raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT) from exc
         if (
@@ -9746,6 +9909,12 @@ class SQLiteStorage:
             or type(expected_state_version) is not int
             or expected_state_version < 0
             or _SCHEMA7_TOOL_UNKNOWN_FAILURES.get(reason_value) is not failure_value
+            or digest_value
+            not in {
+                ToolOutcomeDigestKind.NONE,
+                ToolOutcomeDigestKind.UNSUPPORTED_COMPLETE_RESULT,
+                ToolOutcomeDigestKind.UNTRUSTED_RESPONSE_FRAGMENT,
+            }
             or not callable(trusted_clock)
         ):
             raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
@@ -9783,10 +9952,17 @@ class SQLiteStorage:
                     reason=ToolTransitionReason.DISPATCH_OUTCOME_AMBIGUOUS,
                     dispatch_proof=AdapterDispatchProof.AMBIGUOUS,
                     release_kind=DispatchClaimReleaseKind.WORKER_RESULT,
-                    digest_kind=ToolOutcomeDigestKind.NONE,
+                    digest_kind=digest_value,
                     failure_code=failure_value,
                     tool_is_error=None,
+                    complete_response_sha256=complete_response_sha256,
+                    complete_response_byte_count=complete_response_byte_count,
+                    complete_response_item_count=complete_response_item_count,
+                    untrusted_fragment_sha256=untrusted_fragment_sha256,
+                    untrusted_fragment_byte_count=untrusted_fragment_byte_count,
                     unknown_reason=reason_value,
+                    http_status_class=http_status_class,
+                    json_rpc_id_sha256=json_rpc_id_sha256,
                 )
                 if connection.execute("PRAGMA foreign_key_check").fetchall():
                     raise StorageError("Tool unknown foreign-key check failed")

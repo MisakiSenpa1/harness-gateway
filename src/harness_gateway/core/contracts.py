@@ -13,6 +13,7 @@ import os
 import re
 import unicodedata
 from dataclasses import InitVar, dataclass, field
+from decimal import Decimal, DecimalException
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from functools import wraps
@@ -10027,6 +10028,13 @@ class ToolBinding:
     required_grants_sha256: str
     required_grants_count: int
     tool_binding_sha256: str
+    binding_schema_version: int = 1
+    endpoint_sha256: str | None = None
+    profile_id: str | None = None
+    protocol_version: str | None = None
+    catalog_lock_sha256: str | None = None
+    policy_sha256: str | None = None
+    dispatch_claim_seconds: int | None = None
 
     def __post_init__(self) -> None:
         _authority_token(self.adapter_id, "adapter_id", MAX_TOOL_ADAPTER_ID_BYTES)
@@ -10048,15 +10056,72 @@ class ToolBinding:
             or self.required_grants_count != count
         ):
             raise ValidationError("required_grants", "projection facts do not match")
-        expected = _authority_digest(
-            "harness.gateway.tool.binding.v1",
-            adapter_id=self.adapter_id,
-            tool_name=self.tool_name,
-            effect=effect.value,
-            execution_target_id=self.execution_target_id,
-            required_grants_sha256=digest,
-            required_grants_count=count,
+        adapter = _tool_enum(self.adapter_id, ToolAdapterId, "adapter_id")
+        integration_group = (
+            self.endpoint_sha256,
+            self.profile_id,
+            self.protocol_version,
+            self.catalog_lock_sha256,
+            self.policy_sha256,
+            self.dispatch_claim_seconds,
         )
+        if adapter is ToolAdapterId.OFFLINE_FAKE:
+            if self.binding_schema_version != 1 or any(
+                value is not None for value in integration_group
+            ):
+                raise ValidationError(
+                    "binding_schema_version",
+                    "offline bindings must retain the exact schema-1 projection",
+                )
+            expected = _authority_digest(
+                "harness.gateway.tool.binding.v1",
+                adapter_id=self.adapter_id,
+                tool_name=self.tool_name,
+                effect=effect.value,
+                execution_target_id=self.execution_target_id,
+                required_grants_sha256=digest,
+                required_grants_count=count,
+            )
+        else:
+            if self.binding_schema_version != 2 or not all(
+                value is not None for value in integration_group
+            ):
+                raise ValidationError(
+                    "binding_schema_version",
+                    "Coding Tools bindings require the complete schema-2 projection",
+                )
+            endpoint_sha256 = _tool_sha(self.endpoint_sha256, "endpoint_sha256")
+            profile_id = _authority_token(
+                self.profile_id, "profile_id", MAX_TOOL_ADAPTER_ID_BYTES
+            )
+            protocol_version = _tool_text(
+                self.protocol_version, "protocol_version", 64, ascii_only=True
+            )
+            catalog_lock_sha256 = _tool_sha(
+                self.catalog_lock_sha256, "catalog_lock_sha256"
+            )
+            policy_sha256 = _tool_sha(self.policy_sha256, "policy_sha256")
+            claim_seconds = _tool_integer(
+                self.dispatch_claim_seconds,
+                "dispatch_claim_seconds",
+                1,
+                MAX_DISPATCH_CLAIM_SECONDS,
+            )
+            expected = _authority_digest(
+                "harness.gateway.tool.binding.v2",
+                adapter_id=self.adapter_id,
+                tool_name=self.tool_name,
+                effect=effect.value,
+                execution_target_id=self.execution_target_id,
+                required_grants_sha256=digest,
+                required_grants_count=count,
+                endpoint_sha256=endpoint_sha256,
+                profile_id=profile_id,
+                protocol_version=protocol_version,
+                catalog_lock_sha256=catalog_lock_sha256,
+                policy_sha256=policy_sha256,
+                dispatch_claim_seconds=claim_seconds,
+            )
         _tool_sha(self.tool_binding_sha256, "tool_binding_sha256")
         if expected != self.tool_binding_sha256:
             raise ValidationError("tool_binding_sha256", "does not match binding")
@@ -10074,20 +10139,77 @@ class ToolBinding:
         effect: "ToolEffect",
         execution_target_id: str,
         required_grants: Iterable[TaskCapabilityGrant],
+        endpoint_sha256: str | None = None,
+        profile_id: str | None = None,
+        protocol_version: str | None = None,
+        catalog_lock_sha256: str | None = None,
+        policy_sha256: str | None = None,
+        dispatch_claim_seconds: int | None = None,
     ) -> "ToolBinding":
         grants, canonical, digest, count = task_capability_grant_facts(
             required_grants, require_nonempty=True
         )
         effect_value = _tool_enum(effect, ToolEffect, "effect")
-        binding_digest = _authority_digest(
-            "harness.gateway.tool.binding.v1",
-            adapter_id=adapter_id,
-            tool_name=tool_name,
-            effect=effect_value.value,
-            execution_target_id=execution_target_id,
-            required_grants_sha256=digest,
-            required_grants_count=count,
-        )
+        adapter = _tool_enum(adapter_id, ToolAdapterId, "adapter_id")
+        if adapter is ToolAdapterId.OFFLINE_FAKE:
+            if any(
+                value is not None
+                for value in (
+                    endpoint_sha256,
+                    profile_id,
+                    protocol_version,
+                    catalog_lock_sha256,
+                    policy_sha256,
+                    dispatch_claim_seconds,
+                )
+            ):
+                raise ValidationError(
+                    "adapter_id", "offline bindings cannot carry integration facts"
+                )
+            binding_schema_version = 1
+            binding_digest = _authority_digest(
+                "harness.gateway.tool.binding.v1",
+                adapter_id=adapter_id,
+                tool_name=tool_name,
+                effect=effect_value.value,
+                execution_target_id=execution_target_id,
+                required_grants_sha256=digest,
+                required_grants_count=count,
+            )
+        else:
+            binding_schema_version = 2
+            endpoint_sha256 = _tool_sha(endpoint_sha256, "endpoint_sha256")
+            profile_id = _authority_token(
+                profile_id, "profile_id", MAX_TOOL_ADAPTER_ID_BYTES
+            )
+            protocol_version = _tool_text(
+                protocol_version, "protocol_version", 64, ascii_only=True
+            )
+            catalog_lock_sha256 = _tool_sha(
+                catalog_lock_sha256, "catalog_lock_sha256"
+            )
+            policy_sha256 = _tool_sha(policy_sha256, "policy_sha256")
+            dispatch_claim_seconds = _tool_integer(
+                dispatch_claim_seconds,
+                "dispatch_claim_seconds",
+                1,
+                MAX_DISPATCH_CLAIM_SECONDS,
+            )
+            binding_digest = _authority_digest(
+                "harness.gateway.tool.binding.v2",
+                adapter_id=adapter_id,
+                tool_name=tool_name,
+                effect=effect_value.value,
+                execution_target_id=execution_target_id,
+                required_grants_sha256=digest,
+                required_grants_count=count,
+                endpoint_sha256=endpoint_sha256,
+                profile_id=profile_id,
+                protocol_version=protocol_version,
+                catalog_lock_sha256=catalog_lock_sha256,
+                policy_sha256=policy_sha256,
+                dispatch_claim_seconds=dispatch_claim_seconds,
+            )
         return cls(
             adapter_id=adapter_id,
             tool_name=tool_name,
@@ -10098,6 +10220,13 @@ class ToolBinding:
             required_grants_sha256=digest,
             required_grants_count=count,
             tool_binding_sha256=binding_digest,
+            binding_schema_version=binding_schema_version,
+            endpoint_sha256=endpoint_sha256,
+            profile_id=profile_id,
+            protocol_version=protocol_version,
+            catalog_lock_sha256=catalog_lock_sha256,
+            policy_sha256=policy_sha256,
+            dispatch_claim_seconds=dispatch_claim_seconds,
         )
 
 
@@ -10702,6 +10831,15 @@ def canonicalize_tool_json(
     require_object: bool = False,
 ) -> str:
     if isinstance(value, str):
+        def finite_decimal(token: str) -> Decimal:
+            try:
+                number = Decimal(token)
+            except DecimalException as exc:
+                raise ValueError("invalid JSON number") from exc
+            if not number.is_finite():
+                raise ValueError("non-finite JSON number")
+            return number
+
         try:
             parsed = json.loads(
                 value,
@@ -10709,8 +10847,9 @@ def canonicalize_tool_json(
                     ValueError("non-finite constant")
                 ),
                 object_pairs_hook=_tool_json_pairs,
+                parse_float=finite_decimal,
             )
-        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        except (TypeError, ValueError, json.JSONDecodeError, DecimalException) as exc:
             raise ValidationError("json", "must be valid duplicate-free JSON") from exc
     else:
         parsed = value
@@ -10731,6 +10870,10 @@ def canonicalize_tool_json(
             if not math.isfinite(cast(float, item)):
                 raise ValidationError("json", "numbers must be finite")
             return cast(float, item)
+        if isinstance(item, Decimal):
+            if not item.is_finite():
+                raise ValidationError("json", "numbers must be finite")
+            return cast(JsonValue, item)
         if isinstance(item, Mapping):
             identity = id(item)
             if identity in active:
@@ -10760,7 +10903,65 @@ def canonicalize_tool_json(
     normalized = normalize(parsed, 0)
     if require_object and not isinstance(normalized, dict):
         raise ValidationError("json", "must have an object root")
-    canonical = _authority_canonical_json(cast(object, normalized))
+    def decimal_text(number: Decimal) -> str:
+        if number.is_zero():
+            return "0"
+        parts = number.as_tuple()
+        digits = list(parts.digits)
+        exponent = parts.exponent
+        if not isinstance(exponent, int):
+            raise ValidationError("json", "has an invalid decimal exponent")
+        while len(digits) > 1 and digits[-1] == 0:
+            digits.pop()
+            exponent += 1
+        coefficient = "".join(str(digit) for digit in digits)
+        scientific_exponent = len(coefficient) + exponent - 1
+        if -6 <= scientific_exponent < 21:
+            decimal_point = len(coefficient) + exponent
+            if decimal_point <= 0:
+                text = "0." + ("0" * -decimal_point) + coefficient
+            elif decimal_point >= len(coefficient):
+                text = coefficient + ("0" * (decimal_point - len(coefficient)))
+            else:
+                text = coefficient[:decimal_point] + "." + coefficient[decimal_point:]
+        else:
+            mantissa = coefficient[0]
+            if len(coefficient) > 1:
+                mantissa += "." + coefficient[1:]
+            text = f"{mantissa}e{scientific_exponent}"
+        return "-" + text if parts.sign else text
+
+    def encode(item: object) -> str:
+        if item is None:
+            return "null"
+        if type(item) is bool:
+            return "true" if item else "false"
+        if type(item) is int:
+            return str(item)
+        if isinstance(item, Decimal):
+            return decimal_text(item)
+        if type(item) is float:
+            if not math.isfinite(cast(float, item)):
+                raise ValidationError("json", "numbers must be finite")
+            return decimal_text(Decimal(repr(item)))
+        if isinstance(item, str):
+            return json.dumps(item, ensure_ascii=False)
+        if isinstance(item, list):
+            return "[" + ",".join(encode(child) for child in item) + "]"
+        if isinstance(item, dict):
+            return "{" + ",".join(
+                f"{json.dumps(key, ensure_ascii=False)}:{encode(item[key])}"
+                for key in sorted(item)
+            ) + "}"
+        raise ValidationError("json", "contains a non-JSON value")
+
+    try:
+        canonical = encode(normalized)
+        canonical.encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError, DecimalException) as exc:
+        if isinstance(exc, ValidationError):
+            raise
+        raise ValidationError("json", "must be finite UTF-8 JSON") from exc
     if len(canonical.encode("utf-8")) > maximum_bytes:
         raise ValidationError("json", "exceeds its byte bound")
     return canonical
@@ -11037,42 +11238,95 @@ class ToolAdmissionBlock:
 @dataclass(frozen=True, slots=True, repr=False)
 class ToolTextContent:
     text: str
+    annotations_json: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _tool_text(self.text, "text", MAX_TOOL_CONTENT_ITEM_BYTES)
+        if self.annotations_json is not None:
+            canonical = canonicalize_tool_json(
+                self.annotations_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+            if canonical != self.annotations_json:
+                raise ValidationError("annotations_json", "must use canonical JSON")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ToolImageContent:
     data_base64: str
     mime_type: str
+    annotations_json: str | None = field(default=None, repr=False)
+    decoded_byte_count: int = field(init=False)
+    sha256: str = field(init=False)
 
     def __post_init__(self) -> None:
         _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
-        _validated_base64(self.data_base64, "data_base64")
+        decoded = _validated_base64(self.data_base64, "data_base64")
+        object.__setattr__(self, "decoded_byte_count", len(decoded))
+        object.__setattr__(self, "sha256", hashlib.sha256(decoded).hexdigest())
+        if self.annotations_json is not None:
+            canonical = canonicalize_tool_json(
+                self.annotations_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+            if canonical != self.annotations_json:
+                raise ValidationError("annotations_json", "must use canonical JSON")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ToolAudioContent:
     data_base64: str
     mime_type: str
+    annotations_json: str | None = field(default=None, repr=False)
+    decoded_byte_count: int = field(init=False)
+    sha256: str = field(init=False)
 
     def __post_init__(self) -> None:
         _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
-        _validated_base64(self.data_base64, "data_base64")
+        decoded = _validated_base64(self.data_base64, "data_base64")
+        object.__setattr__(self, "decoded_byte_count", len(decoded))
+        object.__setattr__(self, "sha256", hashlib.sha256(decoded).hexdigest())
+        if self.annotations_json is not None:
+            canonical = canonicalize_tool_json(
+                self.annotations_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+            if canonical != self.annotations_json:
+                raise ValidationError("annotations_json", "must use canonical JSON")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ToolResourceLinkContent:
     uri: str
     name: str
+    title: str | None = None
+    description: str | None = None
     mime_type: str | None = None
+    size: int | None = None
+    annotations_json: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _validated_absolute_uri(self.uri, "uri")
         _tool_text(self.name, "name", 1_024)
+        if self.title is not None:
+            _tool_text(self.title, "title", 1_024)
+        if self.description is not None:
+            _tool_text(self.description, "description", 8_192)
         if self.mime_type is not None:
             _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+        if self.size is not None:
+            _tool_integer(self.size, "size", 0, MAX_TOOL_RESULT_BYTES)
+        if self.annotations_json is not None:
+            canonical = canonicalize_tool_json(
+                self.annotations_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+            if canonical != self.annotations_json:
+                raise ValidationError("annotations_json", "must use canonical JSON")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -11080,12 +11334,21 @@ class ToolEmbeddedTextResourceContent:
     uri: str
     text: str
     mime_type: str | None = None
+    annotations_json: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _validated_absolute_uri(self.uri, "uri")
         _tool_text(self.text, "text", MAX_TOOL_CONTENT_ITEM_BYTES)
         if self.mime_type is not None:
             _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+        if self.annotations_json is not None:
+            canonical = canonicalize_tool_json(
+                self.annotations_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+            if canonical != self.annotations_json:
+                raise ValidationError("annotations_json", "must use canonical JSON")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -11093,12 +11356,25 @@ class ToolEmbeddedBlobResourceContent:
     uri: str
     blob_base64: str
     mime_type: str | None = None
+    annotations_json: str | None = field(default=None, repr=False)
+    decoded_byte_count: int = field(init=False)
+    sha256: str = field(init=False)
 
     def __post_init__(self) -> None:
         _validated_absolute_uri(self.uri, "uri")
-        _validated_base64(self.blob_base64, "blob_base64")
+        decoded = _validated_base64(self.blob_base64, "blob_base64")
+        object.__setattr__(self, "decoded_byte_count", len(decoded))
+        object.__setattr__(self, "sha256", hashlib.sha256(decoded).hexdigest())
         if self.mime_type is not None:
             _tool_text(self.mime_type, "mime_type", 256, ascii_only=True)
+        if self.annotations_json is not None:
+            canonical = canonicalize_tool_json(
+                self.annotations_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+            if canonical != self.annotations_json:
+                raise ValidationError("annotations_json", "must use canonical JSON")
 
 
 ToolContent: TypeAlias = (
@@ -11111,7 +11387,7 @@ ToolContent: TypeAlias = (
 )
 
 
-def _validated_base64(value: object, field_name: str) -> str:
+def _validated_base64(value: object, field_name: str) -> bytes:
     if not isinstance(value, str) or not value:
         raise ValidationError(field_name, "must be nonempty base64")
     try:
@@ -11122,7 +11398,7 @@ def _validated_base64(value: object, field_name: str) -> str:
         raise ValidationError(field_name, "must use canonical padded base64")
     if len(decoded) > MAX_TOOL_CONTENT_ITEM_BYTES:
         raise ValidationError(field_name, "decoded content exceeds bound")
-    return value
+    return decoded
 
 
 def _validated_absolute_uri(value: object, field_name: str) -> str:
@@ -11135,17 +11411,58 @@ def _validated_absolute_uri(value: object, field_name: str) -> str:
 
 def tool_content_value(content: ToolContent) -> dict[str, JsonValue]:
     if isinstance(content, ToolTextContent):
-        return {"type": "text", "text": content.text}
+        return {
+            "type": "text",
+            "text": content.text,
+            "annotations_json": content.annotations_json,
+        }
     if isinstance(content, ToolImageContent):
-        return {"type": "image", "data": content.data_base64, "mimeType": content.mime_type}
+        return {
+            "type": "image",
+            "mime_type": content.mime_type,
+            "data_base64": content.data_base64,
+            "decoded_byte_count": content.decoded_byte_count,
+            "sha256": content.sha256,
+            "annotations_json": content.annotations_json,
+        }
     if isinstance(content, ToolAudioContent):
-        return {"type": "audio", "data": content.data_base64, "mimeType": content.mime_type}
+        return {
+            "type": "audio",
+            "mime_type": content.mime_type,
+            "data_base64": content.data_base64,
+            "decoded_byte_count": content.decoded_byte_count,
+            "sha256": content.sha256,
+            "annotations_json": content.annotations_json,
+        }
     if isinstance(content, ToolResourceLinkContent):
-        return {"type": "resource_link", "uri": content.uri, "name": content.name, "mimeType": content.mime_type}
+        return {
+            "type": "resource_link",
+            "uri": content.uri,
+            "name": content.name,
+            "title": content.title,
+            "description": content.description,
+            "mime_type": content.mime_type,
+            "size": content.size,
+            "annotations_json": content.annotations_json,
+        }
     if isinstance(content, ToolEmbeddedTextResourceContent):
-        return {"type": "resource", "resource": {"uri": content.uri, "text": content.text, "mimeType": content.mime_type}}
+        return {
+            "type": "embedded_text_resource",
+            "uri": content.uri,
+            "text": content.text,
+            "mime_type": content.mime_type,
+            "annotations_json": content.annotations_json,
+        }
     if isinstance(content, ToolEmbeddedBlobResourceContent):
-        return {"type": "resource", "resource": {"uri": content.uri, "blob": content.blob_base64, "mimeType": content.mime_type}}
+        return {
+            "type": "embedded_blob_resource",
+            "uri": content.uri,
+            "blob_base64": content.blob_base64,
+            "decoded_byte_count": content.decoded_byte_count,
+            "sha256": content.sha256,
+            "mime_type": content.mime_type,
+            "annotations_json": content.annotations_json,
+        }
     raise ValidationError("content", "uses an unsupported Tool content type")
 
 
@@ -11154,6 +11471,8 @@ class ToolResult:
     content: tuple[ToolContent, ...]
     is_error: bool = False
     structured_content_json: str | None = field(default=None, repr=False)
+    metadata_json: str | None = field(default=None, repr=False)
+    result_schema_version: int = 1
 
     def __post_init__(self) -> None:
         content = tuple(self.content)
@@ -11164,14 +11483,23 @@ class ToolResult:
             raise ValidationError("content", "contains invalid or too many items")
         if type(self.is_error) is not bool:
             raise ValidationError("is_error", "must be a boolean")
+        if self.result_schema_version != TOOL_RESULT_SCHEMA_VERSION:
+            raise ValidationError("result_schema_version", "must equal 1")
         if self.structured_content_json is not None:
             canonical = canonicalize_tool_json(
                 self.structured_content_json,
                 maximum_bytes=MAX_TOOL_RESULT_BYTES,
-                require_object=True,
             )
             if canonical != self.structured_content_json:
                 raise ValidationError("structured_content_json", "must use canonical JSON")
+        if self.metadata_json is not None:
+            canonical = canonicalize_tool_json(
+                self.metadata_json,
+                maximum_bytes=MAX_TOOL_ERROR_METADATA_BYTES,
+                require_object=True,
+            )
+            if canonical != self.metadata_json:
+                raise ValidationError("metadata_json", "must use canonical JSON")
         object.__setattr__(self, "content", content)
         if self.byte_count > MAX_TOOL_RESULT_BYTES:
             raise ValidationError("result", "canonical result exceeds byte bound")
@@ -11179,11 +11507,11 @@ class ToolResult:
     @property
     def canonical_json(self) -> str:
         value: dict[str, object] = {
+            "result_schema_version": self.result_schema_version,
+            "is_error": self.is_error,
             "content": [tool_content_value(item) for item in self.content],
-            "isError": self.is_error,
-            "structuredContent": (
-                None if self.structured_content_json is None else json.loads(self.structured_content_json)
-            ),
+            "structured_content_json": self.structured_content_json,
+            "metadata_json": self.metadata_json,
         }
         return _authority_canonical_json(value)
 
@@ -11592,15 +11920,207 @@ def tool_outcome_sha256(
             "unknown_reason",
             "is allowed only for outcome_unknown",
         )
-    result_group = (complete_response_sha256, complete_response_byte_count, complete_response_item_count, tool_is_error)
-    if kind is ToolOutcomeDigestKind.NORMALIZED_RESULT:
-        if not all(value is not None for value in result_group) or result_schema_version != 1:
-            raise ValidationError("complete_response_sha256", "normalized result needs complete facts")
-    elif any(value is not None for value in result_group):
-        raise ValidationError("complete_response_sha256", "non-result outcome cannot carry result facts")
     for value, name in ((complete_response_sha256, "complete_response_sha256"), (untrusted_fragment_sha256, "untrusted_fragment_sha256"), (upstream_session_id_sha256, "upstream_session_id_sha256"), (json_rpc_id_sha256, "json_rpc_id_sha256")):
         if value is not None:
             _tool_sha(value, name)
+    if complete_response_byte_count is not None:
+        _tool_integer(
+            complete_response_byte_count,
+            "complete_response_byte_count",
+            1,
+            MAX_TOOL_RESULT_BYTES,
+        )
+    if complete_response_item_count is not None:
+        _tool_integer(
+            complete_response_item_count,
+            "complete_response_item_count",
+            0,
+            MAX_TOOL_RESULT_ITEMS,
+        )
+    fragment_group = (untrusted_fragment_sha256, untrusted_fragment_byte_count)
+    if any(value is not None for value in fragment_group) and not all(
+        value is not None for value in fragment_group
+    ):
+        raise ValidationError(
+            "untrusted_fragment_sha256", "fragment digest and byte count must pair"
+        )
+    if untrusted_fragment_byte_count is not None:
+        _tool_integer(
+            untrusted_fragment_byte_count,
+            "untrusted_fragment_byte_count",
+            1,
+            MAX_TOOL_RESULT_BYTES,
+        )
+    if protocol_code is not None:
+        _tool_integer(protocol_code, "protocol_code", -(2**63), (2**63) - 1)
+    if http_status_class is not None:
+        _tool_integer(http_status_class, "http_status_class", 1, 5)
+    if tool_is_error is not None and type(tool_is_error) is not bool:
+        raise ValidationError("tool_is_error", "must be a boolean when present")
+
+    complete_pair = (complete_response_sha256, complete_response_byte_count)
+    complete_present = all(value is not None for value in complete_pair)
+    if any(value is not None for value in complete_pair) and not complete_present:
+        raise ValidationError(
+            "complete_response_sha256", "complete response digest and bytes must pair"
+        )
+    observations = (
+        complete_response_sha256,
+        complete_response_byte_count,
+        complete_response_item_count,
+        untrusted_fragment_sha256,
+        untrusted_fragment_byte_count,
+        protocol_code,
+        http_status_class,
+        upstream_session_id_sha256,
+        json_rpc_id_sha256,
+    )
+    if kind is ToolOutcomeDigestKind.NONE:
+        if (
+            state
+            not in {
+                ToolInvocationState.REJECTED,
+                ToolInvocationState.CANCELLED,
+                ToolInvocationState.TIMED_OUT,
+                ToolInvocationState.OUTCOME_UNKNOWN,
+            }
+            or result_schema_version is not None
+            or tool_is_error is not None
+            or any(value is not None for value in observations)
+        ):
+            raise ValidationError("digest_kind", "none cannot carry response facts")
+    elif kind is ToolOutcomeDigestKind.NORMALIZED_RESULT:
+        if (
+            state not in {ToolInvocationState.SUCCEEDED, ToolInvocationState.TOOL_ERROR}
+            or result_schema_version != TOOL_RESULT_SCHEMA_VERSION
+            or not complete_present
+            or complete_response_item_count is None
+            or type(tool_is_error) is not bool
+            or any(value is not None for value in fragment_group)
+            or protocol_code is not None
+        ):
+            raise ValidationError(
+                "complete_response_sha256", "normalized result facts are incomplete"
+            )
+        if state is ToolInvocationState.SUCCEEDED:
+            if failure is not None or tool_is_error:
+                raise ValidationError("failure_code", "success result facts mismatch")
+        elif failure is not ToolFailureCode.TOOL_ERROR or not tool_is_error:
+            raise ValidationError("failure_code", "Tool-error result facts mismatch")
+        if adapter is ToolAdapterId.OFFLINE_FAKE:
+            if any(
+                value is not None
+                for value in (
+                    http_status_class,
+                    upstream_session_id_sha256,
+                    json_rpc_id_sha256,
+                )
+            ):
+                raise ValidationError(
+                    "adapter_id", "offline result cannot carry transport facts"
+                )
+        elif http_status_class is None or json_rpc_id_sha256 is None:
+            raise ValidationError(
+                "http_status_class", "Coding Tools result requires correlation facts"
+            )
+    elif kind is ToolOutcomeDigestKind.NORMALIZED_PROTOCOL_ERROR:
+        if (
+            state is not ToolInvocationState.PROTOCOL_ERROR
+            or failure is None
+            or result_schema_version is not None
+            or tool_is_error is not None
+            or not complete_present
+            or complete_response_item_count is not None
+            or any(value is not None for value in fragment_group)
+            or protocol_code is None
+            or http_status_class is None
+            or json_rpc_id_sha256 is None
+        ):
+            raise ValidationError(
+                "digest_kind", "normalized protocol-error facts are incomplete"
+            )
+    elif kind is ToolOutcomeDigestKind.NORMALIZED_HTTP_NONEXECUTION:
+        if (
+            state is not ToolInvocationState.PROTOCOL_ERROR
+            or failure is None
+            or result_schema_version is not None
+            or tool_is_error is not None
+            or not complete_present
+            or complete_response_item_count is not None
+            or any(value is not None for value in fragment_group)
+            or protocol_code is not None
+            or http_status_class is None
+            or upstream_session_id_sha256 is not None
+            or json_rpc_id_sha256 is not None
+        ):
+            raise ValidationError(
+                "digest_kind", "normalized HTTP nonexecution facts are incomplete"
+            )
+    elif kind is ToolOutcomeDigestKind.UNSUPPORTED_COMPLETE_RESULT:
+        if (
+            state is not ToolInvocationState.OUTCOME_UNKNOWN
+            or unknown is not ToolUnknownReason.INPUT_REQUIRED_UNSUPPORTED
+            or failure is not ToolFailureCode.INPUT_REQUIRED_UNSUPPORTED
+            or result_schema_version is not None
+            or tool_is_error is not None
+            or not complete_present
+            or complete_response_item_count is None
+            or any(value is not None for value in fragment_group)
+            or protocol_code is not None
+            or http_status_class is None
+            or upstream_session_id_sha256 is not None
+            or json_rpc_id_sha256 is None
+        ):
+            raise ValidationError(
+                "digest_kind", "unsupported complete-result facts are incomplete"
+            )
+    elif kind is ToolOutcomeDigestKind.UNTRUSTED_RESPONSE_FRAGMENT:
+        if (
+            state is not ToolInvocationState.OUTCOME_UNKNOWN
+            or unknown is None
+            or result_schema_version is not None
+            or tool_is_error is not None
+            or any(value is not None for value in complete_pair)
+            or complete_response_item_count is not None
+            or not all(value is not None for value in fragment_group)
+            or any(
+                value is not None
+                for value in (
+                    protocol_code,
+                    http_status_class,
+                    upstream_session_id_sha256,
+                    json_rpc_id_sha256,
+                )
+            )
+        ):
+            raise ValidationError(
+                "digest_kind", "untrusted-fragment facts are incomplete"
+            )
+    elif kind is ToolOutcomeDigestKind.SESSION_TERMINAL:
+        if (
+            state not in {ToolInvocationState.SUCCEEDED, ToolInvocationState.TOOL_ERROR}
+            or result_schema_version is not None
+            or tool_is_error is not None
+            or not complete_present
+            or complete_response_item_count is not None
+            or any(value is not None for value in fragment_group)
+            or protocol_code is not None
+            or http_status_class is not None
+            or upstream_session_id_sha256 is None
+            or json_rpc_id_sha256 is not None
+        ):
+            raise ValidationError(
+                "digest_kind", "session-terminal facts are incomplete"
+            )
+    else:  # pragma: no cover - enum exhaustiveness
+        raise ValidationError("digest_kind", "unsupported outcome digest kind")
+    if adapter is ToolAdapterId.OFFLINE_FAKE and kind not in {
+        ToolOutcomeDigestKind.NONE,
+        ToolOutcomeDigestKind.NORMALIZED_RESULT,
+    }:
+        raise ValidationError(
+            "adapter_id", "offline adapter cannot emit transport outcome kinds"
+        )
     return _authority_digest(
         "harness.gateway.tool.outcome.v1",
         invocation_id=_tool_uuid(invocation_id, "invocation_id"),

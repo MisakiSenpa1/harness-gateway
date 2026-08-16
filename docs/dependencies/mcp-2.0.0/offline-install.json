@@ -1,0 +1,51 @@
+{
+  "all_targets_offline_install_verified": true,
+  "linux_limitation": "No Linux runtime, WSL distribution, or container engine was installed on the verification host. Linux wheels were resolved, hash-locked, closure-checked, and cross-target installed, but native Linux imports remain a release verification requirement.",
+  "native_linux_imports_verified": false,
+  "native_windows_imports_verified": true,
+  "schema_version": 1,
+  "targets": {
+    "cp311-manylinux_2_17_x86_64": {
+      "lock_sha256": "01828e5521613a5e31f8cc9ee902bea8e113349dcb40437051d2283ae2730d96",
+      "native_import_executed": false,
+      "ok": true,
+      "package_count": 28,
+      "result_sha256": "17de668cefb92a3b50bf2b46a52187789206b8c7f1f97307d5682ddfcff2e423",
+      "verification_mode": "offline cross-target hash-locked install and static dependency closure"
+    },
+    "cp311-win_amd64": {
+      "lock_sha256": "3f323600d0f295140a9a0b7f4b07861454dfd0bbd7d2bd3c3819f1f58a930627",
+      "native_import_executed": true,
+      "ok": true,
+      "package_count": 30,
+      "pip_check": "No broken requirements found.",
+      "result_sha256": "f8bc42a44b5baddde308576b291dfb89ceadc370339b47422236a784f771f088",
+      "sdk_versions": {
+        "mcp": "2.0.0",
+        "mcp-types": "2.0.0"
+      },
+      "verification_mode": "native offline venv install, pip check, and SDK import"
+    },
+    "cp314-manylinux_2_17_x86_64": {
+      "lock_sha256": "3500b3da5b9b2ff0e03b6425afed0629d97a05a5ab4a4fbae1795390d2cae831",
+      "native_import_executed": false,
+      "ok": true,
+      "package_count": 28,
+      "result_sha256": "8fd955ec97736e05f22b5be093d7f153017edcfd428bb651100a5290d930f927",
+      "verification_mode": "offline cross-target hash-locked install and static dependency closure"
+    },
+    "cp314-win_amd64": {
+      "lock_sha256": "92e6d421f40196827c87ba3c3f54643eeb7579ea706562806ee564df7b4e8c5c",
+      "native_import_executed": true,
+      "ok": true,
+      "package_count": 30,
+      "pip_check": "No broken requirements found.",
+      "result_sha256": "5cbe8b2af15e069521082022725dc0a35e38efdfdadd0445e1cb0110b9df036c",
+      "sdk_versions": {
+        "mcp": "2.0.0",
+        "mcp-types": "2.0.0"
+      },
+      "verification_mode": "native offline venv install, pip check, and SDK import"
+    }
+  }
+}

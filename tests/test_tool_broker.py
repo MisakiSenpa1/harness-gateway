@@ -24,6 +24,7 @@ from harness_gateway.core.contracts import (
     ToolAuthorizationBlock,
     ToolAuthorizationInternalReason,
     ToolAuthorizationPublicReason,
+    ToolBinding,
     ToolBrokerError,
     ToolDispatchResponse,
     ToolEffect,
@@ -45,12 +46,30 @@ from harness_gateway.core.contracts import (
 from harness_gateway.storage import SQLiteStorage
 from harness_gateway.tools import (
     AuthorityServiceProtocol,
+    CodingToolsAdapter,
     OfflineFakeAdapter,
     OfflineFakeBindingProvider,
     OfflinePrincipalBindingHasher,
     OfflinePrincipalBindingProvider,
     ToolAdapterOutcomeUnknown,
+    ToolAdapterNonExecution,
     ToolBroker,
+)
+from harness_gateway.tools.coding_tools_catalog import (
+    CatalogAccumulator,
+    CatalogLock,
+    CatalogLockState,
+    load_catalog_policy,
+)
+from harness_gateway.tools.coding_tools_client import (
+    LEGACY_MODE,
+    CodingToolsClientError,
+    CodingToolsClientFailure,
+    CodingToolsConnectionMetadata,
+    CodingToolsToolCallResult,
+    CodingToolsToolDescriptor,
+    CodingToolsToolListResult,
+    CodingToolsWireObservation,
 )
 
 
@@ -692,6 +711,67 @@ class _DriftingBindingProvider:
         )
 
 
+class _CodingReadBindingProvider:
+    def resolve(
+        self,
+        tool_name: str,
+        *,
+        operation_task_id: str | None = None,
+        request: object | None = None,
+    ) -> ToolBinding:
+        if operation_task_id is None and request is not None:
+            operation_task_id = getattr(request, "operation_task_id", None)
+        if tool_name != "read_file" or not isinstance(operation_task_id, str):
+            raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
+        return ToolBinding.create(
+            adapter_id=ToolAdapterId.CODING_TOOLS_VPS.value,
+            tool_name=tool_name,
+            effect=ToolEffect.READ_ONLY,
+            execution_target_id="offline-local",
+            required_grants=(
+                TaskCapabilityGrant(
+                    capability=TaskCapability.TASK_READ,
+                    resource_kind=AuthorityResourceKind.OPERATION_TASK,
+                    resource_identity_digest=operation_task_resource_sha256(
+                        operation_task_id
+                    ),
+                ),
+            ),
+            endpoint_sha256=hashlib.sha256(
+                b"https://mcp.oceanode.space/mcp"
+            ).hexdigest(),
+            profile_id="legacy_2025_11_25",
+            protocol_version="2025-11-25",
+            catalog_lock_sha256="b" * 64,
+            policy_sha256="c" * 64,
+            dispatch_claim_seconds=660,
+        )
+
+
+class _CodingNonExecutionAdapter:
+    adapter_id = ToolAdapterId.CODING_TOOLS_VPS
+
+    def __init__(self) -> None:
+        self.call_count = 0
+
+    def dispatch(self, **kwargs: object) -> ToolResult:
+        invocation = kwargs.get("invocation")
+        if not isinstance(invocation, ToolInvocation):
+            raise AssertionError("claimed invocation was not passed to adapter")
+        self.call_count += 1
+        body = b'{"error":"method unavailable"}'
+        raise ToolAdapterNonExecution(
+            ToolFailureCode.RESPONSE_SCHEMA_INVALID,
+            digest_kind=ToolOutcomeDigestKind.NORMALIZED_PROTOCOL_ERROR,
+            complete_response_sha256=hashlib.sha256(body).hexdigest(),
+            complete_response_byte_count=len(body),
+            protocol_code=-32601,
+            http_status_class=4,
+            upstream_session_id_sha256="d" * 64,
+            json_rpc_id_sha256="e" * 64,
+        )
+
+
 class _SQLiteRepositoryProbe:
     """Delegate to real SQLite while exposing commit/uncertainty boundaries."""
 
@@ -769,6 +849,199 @@ class _SQLiteRecordingAdapter:
         return self.fake.dispatch(**kwargs)
 
 
+def _coding_catalog_fixture() -> tuple[str, CatalogLock]:
+    policy = load_catalog_policy()
+    integer_fields = {
+        "end_line",
+        "limit",
+        "max_bytes",
+        "max_decoded_bytes",
+        "max_entries",
+        "max_results",
+        "start_line",
+        "timeout_ms",
+    }
+    tools: list[dict[str, object]] = []
+    for wrapper in policy.active_wrappers:
+        properties = {
+            projection.upstream_name: {
+                "type": (
+                    "integer"
+                    if projection.upstream_name in integer_fields
+                    else "string"
+                )
+            }
+            for projection in wrapper.argument_projection
+        }
+        tool: dict[str, object] = {
+            "name": wrapper.upstream_tool_name,
+            "inputSchema": {"type": "object", "properties": properties},
+        }
+        if wrapper.wrapper_name == "coding_read_file":
+            tool["outputSchema"] = {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+                "additionalProperties": False,
+            }
+        tools.append(tool)
+    page_json = _canonical_json_bytes({"tools": tools}).decode("utf-8")
+    accumulator = CatalogAccumulator(
+        profile_id=policy.profile_id,
+        protocol_version=policy.protocol_version,
+        server_name="coding-tools",
+        server_version="1.0.0",
+        tools_capability={"listChanged": False},
+        policy=policy,
+    )
+    accumulator.add_page(page_json.encode("utf-8"))
+    observation = accumulator.finish()
+    server_json = _canonical_json_bytes(
+        {
+            "name": observation.server_name,
+            "tools_capability": json.loads(observation.tools_capability_json),
+            "version": observation.server_version,
+        }
+    ).decode("utf-8")
+    tools_json = _canonical_json_bytes(
+        [tool.canonical_value for tool in observation.tools]
+    ).decode("utf-8")
+    return page_json, CatalogLock(
+        profile_id=observation.profile_id,
+        protocol_version=observation.protocol_version,
+        execution_target_id=observation.execution_target_id,
+        policy_sha256=observation.policy_sha256,
+        observation_state=CatalogLockState.OBSERVED,
+        catalog_sha256=observation.catalog_sha256,
+        server_json=server_json,
+        tools_json=tools_json,
+        file_sha256="f" * 64,
+        canonical_json="{}",
+    )
+
+
+class _FakeCodingClient:
+    def __init__(
+        self,
+        page_json: str,
+        call_result: CodingToolsToolCallResult | None,
+        call_error: CodingToolsClientError | None,
+    ) -> None:
+        self.page_json = page_json
+        self.call_result = call_result
+        self.call_error = call_error
+        self.list_calls = 0
+        self.tool_calls = 0
+        self._gate: object | None = None
+        connection_json = _canonical_json_bytes(
+            {
+                "capabilities": {"tools": {"listChanged": False}},
+                "protocolVersion": "2025-11-25",
+                "serverInfo": {"name": "coding-tools", "version": "1.0.0"},
+            }
+        ).decode("utf-8")
+        self.connection_metadata = CodingToolsConnectionMetadata(
+            mode=LEGACY_MODE,
+            protocol_version="2025-11-25",
+            canonical_json=connection_json,
+            sha256=hashlib.sha256(connection_json.encode("utf-8")).hexdigest(),
+        )
+
+    async def __aenter__(self) -> "_FakeCodingClient":
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback) -> None:
+        del exc_type, exc_value, traceback
+
+    def install_catalog_gate(self, gate: object) -> None:
+        if self._gate is not None:
+            raise AssertionError("fake client catalog gate was installed twice")
+        self._gate = gate
+
+    async def list_tools(self, *, cursor: str | None = None) -> CodingToolsToolListResult:
+        if cursor is not None or self._gate is None:
+            raise AssertionError("fake catalog traversal is invalid")
+        self.list_calls += 1
+        value = json.loads(self.page_json)
+        descriptors = tuple(
+            CodingToolsToolDescriptor(
+                name=tool["name"],
+                canonical_json=(tool_json := _canonical_json_bytes(tool).decode("utf-8")),
+                sha256=hashlib.sha256(tool_json.encode("utf-8")).hexdigest(),
+            )
+            for tool in value["tools"]
+        )
+        result = CodingToolsToolListResult(
+            tools=descriptors,
+            next_cursor=None,
+            ttl_ms=0,
+            cache_scope="private",
+            canonical_json=self.page_json,
+            sha256=hashlib.sha256(self.page_json.encode("utf-8")).hexdigest(),
+        )
+        return self._gate.validate_tool_list(result)
+
+    async def call_tool(
+        self, name: str, arguments: object
+    ) -> CodingToolsToolCallResult:
+        if self._gate is None or name != "read_file":
+            raise AssertionError("fake tool call identity is invalid")
+        self.tool_calls += 1
+        self.called_arguments = arguments
+        if self.call_error is not None:
+            raise self.call_error
+        assert self.call_result is not None
+        return self._gate.validate_tool_call(self.call_result)
+
+
+class _FakeCodingClientFactory:
+    def __init__(
+        self,
+        page_json: str,
+        *,
+        call_result: CodingToolsToolCallResult | None = None,
+        call_error: CodingToolsClientError | None = None,
+    ) -> None:
+        self.page_json = page_json
+        self.call_result = call_result
+        self.call_error = call_error
+        self.clients: list[_FakeCodingClient] = []
+
+    def __call__(self, mode: str) -> _FakeCodingClient:
+        if mode != LEGACY_MODE:
+            raise AssertionError("fake factory received an unexpected profile")
+        client = _FakeCodingClient(
+            self.page_json,
+            self.call_result,
+            self.call_error,
+        )
+        self.clients.append(client)
+        return client
+
+
+def _coding_call_result(value: object) -> CodingToolsToolCallResult:
+    canonical = _canonical_json_bytes(value).decode("utf-8")
+    input_required = (
+        isinstance(value, dict) and value.get("resultType") == "input_required"
+    )
+    return CodingToolsToolCallResult(
+        kind="input_required" if input_required else "tool_result",
+        is_error=(
+            None
+            if input_required
+            else value.get("isError", False)
+            if isinstance(value, dict)
+            else None
+        ),
+        canonical_json=canonical,
+        sha256=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        byte_count=len(canonical.encode("utf-8")),
+        http_status_class=2,
+        upstream_session_id_sha256=None,
+        json_rpc_id_sha256="e" * 64,
+    )
+
+
 class _SQLiteBrokerFixture:
     """Real OfflineProvider -> AuthorityService -> SQLite -> Broker fixture."""
 
@@ -777,6 +1050,7 @@ class _SQLiteBrokerFixture:
         temporary_root: str,
         *,
         clock_values: tuple[str, ...],
+        execution_target_id: str = "offline-local",
         fail_first_result_before_commit: bool = False,
         fail_first_result_after_commit: bool = False,
     ) -> None:
@@ -799,6 +1073,7 @@ class _SQLiteBrokerFixture:
         connection.commit()
         self.hasher = OfflinePrincipalBindingHasher()
         self.principal_provider = OfflinePrincipalBindingProvider(
+            execution_target_id=execution_target_id,
             workspace_root_sha256=workspace_root_resource_sha256(
                 self.workspace_root
             ),
@@ -841,23 +1116,38 @@ class _SQLiteBrokerFixture:
     def issue_task_read(self) -> None:
         self.issue_grants()
 
-    def request(self, invocation_id: str = INVOCATION_ID) -> ToolInvocationRequest:
+    def request(
+        self,
+        invocation_id: str = INVOCATION_ID,
+        *,
+        tool_name: str = "offline.echo",
+        arguments_json: str = '{"value":"vertical"}',
+    ) -> ToolInvocationRequest:
         return ToolInvocationRequest(
             invocation_id=invocation_id,
             operation_task_id=TASK_ID,
-            tool_name="offline.echo",
-            arguments_json='{"value":"vertical"}',
+            tool_name=tool_name,
+            arguments_json=arguments_json,
             actor="tester",
             trace_id="broker-integration",
             deadline_at="2026-08-14T00:20:00.000000Z",
             expected_operation_task_version=3,
         )
 
-    def broker(self, adapter: object) -> ToolBroker:
+    def broker(
+        self,
+        adapter: object,
+        *,
+        binding_provider: object | None = None,
+    ) -> ToolBroker:
         return ToolBroker(
             self.repository,
             adapter=adapter,
-            binding_provider=OfflineFakeBindingProvider(),
+            binding_provider=(
+                OfflineFakeBindingProvider()
+                if binding_provider is None
+                else binding_provider
+            ),
             authority_service=self.authority,
             principal_binding_provider=self.principal_provider,
             principal_hasher=self.hasher,
@@ -1242,7 +1532,7 @@ class ReplacementToolBrokerTests(unittest.TestCase):
             )
             try:
                 fixture.issue_grants(
-                    (
+                    tuple(sorted((
                         TaskCapabilityGrant(
                             capability=TaskCapability.TASK_WRITE,
                             resource_kind=AuthorityResourceKind.OPERATION_TASK,
@@ -1250,7 +1540,7 @@ class ReplacementToolBrokerTests(unittest.TestCase):
                                 operation_task_resource_sha256(TASK_ID)
                             ),
                         ),
-                    )
+                    )))
                 )
                 adapter = _SQLiteRecordingAdapter(
                     fixture.repository,
@@ -1309,6 +1599,284 @@ class ReplacementToolBrokerTests(unittest.TestCase):
                 self.assertFalse(duplicate.result_available)
                 self.assertEqual(1, adapter.call_count)
                 self.assertEqual(4, fixture.clock.calls)
+            finally:
+                fixture.close()
+
+    def test_real_sqlite_coding_nonexecution_is_durable_protocol_error(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary_root:
+            fixture = _SQLiteBrokerFixture(
+                temporary_root,
+                clock_values=(
+                    PREPARED_AT,
+                    "2026-08-14T00:00:01.000000Z",
+                    "2026-08-14T00:00:02.000000Z",
+                    "2026-08-14T00:00:03.000000Z",
+                ),
+            )
+            try:
+                fixture.issue_task_read()
+                adapter = _CodingNonExecutionAdapter()
+                binding_provider = _CodingReadBindingProvider()
+                broker = fixture.broker(
+                    adapter,
+                    binding_provider=binding_provider,
+                )
+                request = fixture.request(tool_name="read_file")
+                result = broker.dispatch(request)
+                self.assertIs(
+                    ToolInvocationState.PROTOCOL_ERROR,
+                    result.invocation.state,
+                )
+                assert result.outcome is not None
+                self.assertIs(
+                    ToolOutcomeDigestKind.NORMALIZED_PROTOCOL_ERROR,
+                    result.outcome.digest_kind,
+                )
+                self.assertEqual(-32601, result.outcome.protocol_code)
+                self.assertEqual(4, result.outcome.http_status_class)
+                self.assertEqual("d" * 64, result.outcome.upstream_session_id_sha256)
+                self.assertEqual("e" * 64, result.outcome.json_rpc_id_sha256)
+                self.assertEqual(1, adapter.call_count)
+
+                duplicate = broker.dispatch(request)
+                self.assertEqual(result.invocation, duplicate.invocation)
+                self.assertEqual(1, adapter.call_count)
+                fixture.storage.reopen_after_uncertain_tool_commit()
+                reopened = fixture.storage.read_tool_invocation(INVOCATION_ID)
+                assert reopened is not None
+                self.assertEqual(result.outcome, reopened.outcome)
+            finally:
+                fixture.close()
+
+    def test_real_sqlite_fixed_coding_adapter_returns_one_complete_result(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary_root:
+            fixture = _SQLiteBrokerFixture(
+                temporary_root,
+                execution_target_id="coding-tools-vps",
+                clock_values=(
+                    PREPARED_AT,
+                    "2026-08-14T00:00:01.000000Z",
+                    "2026-08-14T00:00:02.000000Z",
+                    "2026-08-14T00:00:03.000000Z",
+                ),
+            )
+            try:
+                page_json, catalog_lock = _coding_catalog_fixture()
+                factory = _FakeCodingClientFactory(
+                    page_json,
+                    call_result=_coding_call_result(
+                        {
+                            "content": [{"type": "text", "text": "ok"}],
+                            "isError": False,
+                            "structuredContent": {"path": "README.md"},
+                        }
+                    ),
+                )
+                adapter = CodingToolsAdapter(
+                    workspace_root_sha256=workspace_root_resource_sha256(
+                        fixture.workspace_root
+                    ),
+                    policy=load_catalog_policy(),
+                    catalog_lock=catalog_lock,
+                    client_factory=factory,
+                )
+                fixture.issue_grants(
+                    tuple(sorted((
+                        TaskCapabilityGrant(
+                            TaskCapability.TASK_READ,
+                            AuthorityResourceKind.OPERATION_TASK,
+                            operation_task_resource_sha256(TASK_ID),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.WORKSPACE_READ,
+                            AuthorityResourceKind.WORKSPACE_ROOT,
+                            workspace_root_resource_sha256(fixture.workspace_root),
+                        ),
+                    )))
+                )
+                request = fixture.request(
+                    tool_name="coding_read_file",
+                    arguments_json='{"max_bytes":32,"path":"README.md"}',
+                )
+                broker = fixture.broker(
+                    adapter,
+                    binding_provider=adapter.binding_provider,
+                )
+                result = broker.dispatch(request)
+                self.assertIs(ToolInvocationState.SUCCEEDED, result.invocation.state)
+                self.assertTrue(result.result_available)
+                assert result.result is not None
+                self.assertEqual('{"path":"README.md"}', result.result.structured_content_json)
+                self.assertEqual("ok", result.result.content[0].text)
+                self.assertEqual(3, len(factory.clients))
+                self.assertEqual(3, sum(client.list_calls for client in factory.clients))
+                self.assertEqual(1, sum(client.tool_calls for client in factory.clients))
+                self.assertEqual(
+                    {"max_bytes": 32, "path": "README.md"},
+                    factory.clients[-1].called_arguments,
+                )
+                duplicate = broker.dispatch(request)
+                self.assertEqual(result.invocation, duplicate.invocation)
+                self.assertFalse(duplicate.result_available)
+                self.assertEqual(3, len(factory.clients))
+            finally:
+                fixture.close()
+
+    def test_real_sqlite_fixed_coding_adapter_input_required_is_unknown(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary_root:
+            fixture = _SQLiteBrokerFixture(
+                temporary_root,
+                execution_target_id="coding-tools-vps",
+                clock_values=(
+                    PREPARED_AT,
+                    "2026-08-14T00:00:01.000000Z",
+                    "2026-08-14T00:00:02.000000Z",
+                    "2026-08-14T00:00:03.000000Z",
+                ),
+            )
+            try:
+                page_json, catalog_lock = _coding_catalog_fixture()
+                factory = _FakeCodingClientFactory(
+                    page_json,
+                    call_result=_coding_call_result(
+                        {
+                            "inputRequests": {
+                                "request-1": {"method": "roots/list", "params": {}}
+                            },
+                            "requestState": "state-1",
+                            "resultType": "input_required",
+                        }
+                    ),
+                )
+                adapter = CodingToolsAdapter(
+                    workspace_root_sha256=workspace_root_resource_sha256(
+                        fixture.workspace_root
+                    ),
+                    policy=load_catalog_policy(),
+                    catalog_lock=catalog_lock,
+                    client_factory=factory,
+                )
+                fixture.issue_grants(
+                    tuple(sorted((
+                        TaskCapabilityGrant(
+                            TaskCapability.TASK_READ,
+                            AuthorityResourceKind.OPERATION_TASK,
+                            operation_task_resource_sha256(TASK_ID),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.WORKSPACE_READ,
+                            AuthorityResourceKind.WORKSPACE_ROOT,
+                            workspace_root_resource_sha256(fixture.workspace_root),
+                        ),
+                    )))
+                )
+                result = fixture.broker(
+                    adapter,
+                    binding_provider=adapter.binding_provider,
+                ).dispatch(
+                    fixture.request(
+                        tool_name="coding_read_file",
+                        arguments_json='{"path":"README.md"}',
+                    )
+                )
+                self.assertIs(
+                    ToolInvocationState.OUTCOME_UNKNOWN,
+                    result.invocation.state,
+                )
+                assert result.outcome is not None
+                self.assertIs(
+                    ToolUnknownReason.INPUT_REQUIRED_UNSUPPORTED,
+                    result.outcome.unknown_reason,
+                )
+                self.assertIs(
+                    ToolOutcomeDigestKind.UNSUPPORTED_COMPLETE_RESULT,
+                    result.outcome.digest_kind,
+                )
+                self.assertEqual(1, result.outcome.complete_response_item_count)
+                self.assertEqual(1, sum(client.tool_calls for client in factory.clients))
+            finally:
+                fixture.close()
+
+    def test_real_sqlite_fixed_coding_adapter_correlated_error_is_nonexecution(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary_root:
+            fixture = _SQLiteBrokerFixture(
+                temporary_root,
+                execution_target_id="coding-tools-vps",
+                clock_values=(
+                    PREPARED_AT,
+                    "2026-08-14T00:00:01.000000Z",
+                    "2026-08-14T00:00:02.000000Z",
+                    "2026-08-14T00:00:03.000000Z",
+                ),
+            )
+            try:
+                page_json, catalog_lock = _coding_catalog_fixture()
+                body = b'{"error":"method unavailable"}'
+                observation = CodingToolsWireObservation(
+                    method="tools/call",
+                    http_status=200,
+                    http_status_class=2,
+                    response_sha256=hashlib.sha256(body).hexdigest(),
+                    response_byte_count=len(body),
+                    protocol_code=-32601,
+                    upstream_session_id_sha256="d" * 64,
+                    json_rpc_id_sha256="e" * 64,
+                    transport_failed=False,
+                )
+                factory = _FakeCodingClientFactory(
+                    page_json,
+                    call_error=CodingToolsClientError(
+                        CodingToolsClientFailure.TRANSPORT_REJECTED,
+                        observation=observation,
+                    ),
+                )
+                adapter = CodingToolsAdapter(
+                    workspace_root_sha256=workspace_root_resource_sha256(
+                        fixture.workspace_root
+                    ),
+                    policy=load_catalog_policy(),
+                    catalog_lock=catalog_lock,
+                    client_factory=factory,
+                )
+                fixture.issue_grants(
+                    tuple(sorted((
+                        TaskCapabilityGrant(
+                            TaskCapability.TASK_READ,
+                            AuthorityResourceKind.OPERATION_TASK,
+                            operation_task_resource_sha256(TASK_ID),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.WORKSPACE_READ,
+                            AuthorityResourceKind.WORKSPACE_ROOT,
+                            workspace_root_resource_sha256(fixture.workspace_root),
+                        ),
+                    )))
+                )
+                result = fixture.broker(
+                    adapter,
+                    binding_provider=adapter.binding_provider,
+                ).dispatch(
+                    fixture.request(
+                        tool_name="coding_read_file",
+                        arguments_json='{"path":"README.md"}',
+                    )
+                )
+                self.assertIs(
+                    ToolInvocationState.PROTOCOL_ERROR,
+                    result.invocation.state,
+                )
+                assert result.outcome is not None
+                self.assertEqual(-32601, result.outcome.protocol_code)
+                self.assertIs(ToolFailureCode.INVALID_TOOL, result.outcome.failure_code)
+                self.assertEqual(1, sum(client.tool_calls for client in factory.clients))
             finally:
                 fixture.close()
 

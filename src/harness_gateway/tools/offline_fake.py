@@ -22,6 +22,7 @@ from harness_gateway.core.contracts import (
     ToolBrokerError,
     ToolEffect,
     ToolFailureCode,
+    ToolInvocation,
     ToolResult,
     ToolTextContent,
     operation_task_resource_sha256,
@@ -180,6 +181,7 @@ class OfflineFakeAdapter:
     def dispatch(
         self,
         *,
+        invocation: ToolInvocation | None = None,
         tool_name: str,
         arguments_json: str,
         timeout_seconds: float,
@@ -188,7 +190,15 @@ class OfflineFakeAdapter:
         # has already validated arguments; discard the raw value immediately.
         del arguments_json
         if (
-            tool_name != OFFLINE_ECHO_TOOL_NAME
+            (
+                invocation is not None
+                and (
+                    not isinstance(invocation, ToolInvocation)
+                    or invocation.adapter_id is not ToolAdapterId.OFFLINE_FAKE
+                    or invocation.tool_name != tool_name
+                )
+            )
+            or tool_name != OFFLINE_ECHO_TOOL_NAME
             or type(timeout_seconds) not in {int, float}
             or not math.isfinite(timeout_seconds)
             or timeout_seconds <= 0

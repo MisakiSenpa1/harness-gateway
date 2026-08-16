@@ -2797,3 +2797,48 @@ e5_v4_status: inactive
 remaining_work: implement and verify E2, E3, and E4 locally, then push and perform VPS delivery once
 next_action: begin E2 fixed Coding Tools MCP VPS adapter; keep all remote refs unchanged until E4
 ~~~
+
+## 2026-08-16 E2 fixed Coding Tools MCP VPS adapter sealed locally
+
+- Added the exact `mcp==2.0.0` direct pin, four supported-target
+  hash-complete locks, and bounded dependency/license/artifact/import/offline-
+  install/vulnerability evidence. A CPython 3.11 Windows offline environment
+  imports the locked SDK closure successfully; native Linux import remains a
+  release-host verification item.
+- Implemented the fixed `https://mcp.oceanode.space/mcp` client boundary with
+  explicit legacy/modern profiles, POST-only zero retry, no redirect/proxy/
+  fallback/reconnect/continuation, validated-IP connection with original Host
+  and TLS SNI, peer-IP checking, bounded raw JSON/SSE, and memory-only bearer
+  injection.
+- Added strict raw catalog parsing, complete pagination, canonical catalog and
+  local policy digests, fail-closed packaged catalog lock, modern TTL/cacheScope
+  handling, and schema-2 Coding Tools bindings. The fixed control-plane
+  connection does not add workload-network authority.
+- Added `CodingToolsDispatchPlan` so prepare and dispatch use one exact
+  catalog-tool/binding/projected-argument proof. Projection fields, unprojected
+  required fields, input schema, actual argument types, durable binding, and
+  live catalog are rechecked before the single upstream call.
+- Added normalized complete results, complete nonexecution protocol errors,
+  bounded unknown outcomes, exact wire correlation validation, and durable
+  HTTP/JSON-RPC/session facts. `input_required` never triggers continuation.
+- Removed an unused second catalog observer implementation so tests and runtime
+  exercise the same active-session traversal.
+- Added deterministic legacy and modern adapter tests for every frozen content
+  variant, all structured JSON classes, output-schema pass/fail, malformed and
+  oversize results, timeout/cancel/session loss/redirect/5xx/ID mismatch,
+  forged/stale correlation, Decimal preservation, and zero retry.
+- Added a real scripted `CodingToolsMCPClient -> POST backend -> Catalog ->
+  Binding -> Broker -> SQLite` vertical. It proves one `tools/call`, duplicate
+  zero replay, restart receipt recovery, and absence of raw argument/result
+  sentinels from SQLite.
+- Added final credential-generation coverage: every POST reads the current
+  bearer again, and the concrete validated-IP backend creates a fresh bounded
+  client/transport rather than reusing a prior connection pool.
+- Verification passed: focused E2 suite 130/130; complete suite 549 tests with
+  one existing Windows directory-link privilege skip; compileall; diff check;
+  close/reopen schema 7 with WAL and empty FK check; and wheel package-data
+  inspection. The wheel SHA-256 for this working-tree build was
+  `b161f182bb5fbde7b43fe13917d6978a0d64e2dd71e7f60bd2b7284fbaca1c06`.
+- The packaged catalog lock remains `unobserved_fail_closed`; no real VPS tool
+  call or deployment occurred. E3 begins after one local E2 commit. No remote
+  ref moves before verified E4 completion.

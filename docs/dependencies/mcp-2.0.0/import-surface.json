@@ -1,0 +1,16 @@
+{
+  "allowed_source_importer": "src/harness_gateway/tools/coding_tools_client.py",
+  "boundary_decision": "Approved only behind the E2 controlled transport facade.",
+  "forbidden_import_roots": [
+    "httpcore2",
+    "httpx2",
+    "mcp",
+    "mcp_types",
+    "pydantic"
+  ],
+  "package": "mcp==2.0.0",
+  "reviewed_sdk_python_files": 122,
+  "schema_version": 1,
+  "source_review_sha256": "81c0687ed13cb936d558e96cb2b6919c003883d47f3117280323676f8212777d",
+  "summary": "The SDK transitively exposes HTTP, ASGI/server, authentication, validation, tracing, and platform-specific imports. Core, Broker, storage, migrations, and every other source module remain dependency-free from these roots."
+}

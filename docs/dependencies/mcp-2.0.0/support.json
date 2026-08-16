@@ -1,0 +1,54 @@
+{
+  "artifacts": {
+    "dependency_bundle": {
+      "bytes": 49311834,
+      "committed": false,
+      "filename": "e2-mcp-2.0.0-dependency-bundle.zip",
+      "sha256": "6189335ebbf185eec7e502996e8caec1226c9c86c021e90d5ff56b851a78daa8"
+    },
+    "mcp_wheel": {
+      "committed": false,
+      "filename": "mcp-2.0.0-py3-none-any.whl",
+      "sha256": "1cb4c75d2d2c7b8c1d756355e5d82a39f2822cc7f13e22a2051d7ca3592349d6"
+    }
+  },
+  "direct_dependency": "mcp==2.0.0",
+  "locks": {
+    "requirements-cp311-manylinux_2_17_x86_64.lock": {
+      "native_runtime_verified": false,
+      "package_count": 28,
+      "python": "3.11.15",
+      "sha256": "01828e5521613a5e31f8cc9ee902bea8e113349dcb40437051d2283ae2730d96",
+      "target": "cp311-manylinux_2_17_x86_64"
+    },
+    "requirements-cp311-win_amd64.lock": {
+      "native_runtime_verified": true,
+      "package_count": 30,
+      "python": "3.11.15",
+      "sha256": "3f323600d0f295140a9a0b7f4b07861454dfd0bbd7d2bd3c3819f1f58a930627",
+      "target": "cp311-win_amd64"
+    },
+    "requirements-cp314-manylinux_2_17_x86_64.lock": {
+      "native_runtime_verified": false,
+      "package_count": 28,
+      "python": "3.14.6",
+      "sha256": "3500b3da5b9b2ff0e03b6425afed0629d97a05a5ab4a4fbae1795390d2cae831",
+      "target": "cp314-manylinux_2_17_x86_64"
+    },
+    "requirements-cp314-win_amd64.lock": {
+      "native_runtime_verified": true,
+      "package_count": 30,
+      "python": "3.14.6",
+      "sha256": "92e6d421f40196827c87ba3c3f54643eeb7579ea706562806ee564df7b4e8c5c",
+      "target": "cp314-win_amd64"
+    }
+  },
+  "schema_version": 1,
+  "source_evidence": {
+    "import_surface_review_sha256": "81c0687ed13cb936d558e96cb2b6919c003883d47f3117280323676f8212777d",
+    "license_review_sha256": "b35894401bf3b43dd6bc306ac1cb20c06ee0f32f0d5bf6cc96a4aa2b257b8bf3",
+    "offline_install_summary_sha256": "b25b6d3e2c289caf34ce8d877d30f630679f95e473b7f2232f03a4755f7a408b",
+    "support_matrix_sha256": "f917a9345689aa5e23dcf03900e6b186bf7383b452ddd268c4e88b718d6336e7",
+    "vulnerability_review_sha256": "3cf2334b8312096f77a18f5875b4e16ce23d31dd69583b650cb4ac01356f497a"
+  }
+}

@@ -1843,3 +1843,81 @@ known_environment_skip: one existing Windows directory-link privilege fixture
 remaining_work: implement and verify E2, E3, and E4 locally, then push and perform VPS delivery once
 next_action: begin E2 fixed Coding Tools MCP VPS adapter on the same linear local branch; no remote push until E4
 ~~~
+
+## Current E2 fixed Coding Tools MCP VPS adapter complete locally (2026-08-16, authoritative)
+
+Replacement E1 remains sealed at local commit
+`053f93d3b340c382e3830d99b22f4210dbd33538`. E2 is now implemented and
+verified in the same unpushed task branch.
+
+E2 adds the exact direct dependency `mcp==2.0.0`, four platform-specific
+hash-complete locks, direct-package license/artifact/import/vulnerability
+records, and offline-install evidence. SDK, HTTP, Pydantic, ASGI, and related
+imports remain isolated from Core, storage, and Broker code. The fixed adapter
+accepts only `https://mcp.oceanode.space/mcp`, explicit legacy or modern
+profiles, POST-only zero-retry transport, validated public IPs with original
+Host/TLS SNI and peer-IP verification, in-memory bearer injection, strict
+bounded JSON/SSE handling, and no profile fallback or continuation loop.
+
+The reviewed local policy exposes twelve read-only E3 wrappers and reserves
+four E4 wrappers. The fixed service connection is control-plane egress and no
+wrapper receives `coding.network.outbound` merely for using it. Catalog
+observation consumes every page and binds exact server/tool/schema/policy
+facts. One `CodingToolsDispatchPlan` now proves the catalog tool, schema-2
+binding, and canonical argument projection at Broker prepare and again in the
+active dispatch session. Unmapped required fields, schema/type drift, catalog
+lock drift, forged correlation facts, and stale observations fail closed.
+
+The normalized result path supports all six frozen content variants, any
+JSON-valued structured content, local output-schema validation, exact HTTP /
+JSON-RPC/session correlation facts, complete nonexecution protocol errors,
+`input_required` as outcome unknown with no continuation, and bounded unknown
+outcomes for timeout, cancellation, session loss, malformed/oversize response,
+redirect, 5xx, disconnect, and ID mismatch. Duplicate or recovered terminal
+receipts never replay `tools/call`.
+
+The deterministic E2 focused suite passes 130/130. The complete repository
+suite passes 549 tests with one existing privilege-dependent Windows directory
+link skip. Compileall and `git diff --check` pass. A close/reopen schema-7 probe
+reports database reachable, WAL, an empty `PRAGMA foreign_key_check`, and the
+expected aggregate 48 tables / 94 indexes / 140 triggers. A built wheel includes
+the three Coding Tools modules and both packaged policy/catalog JSON resources.
+
+The committed catalog lock intentionally remains
+`unobserved_fail_closed`. Production dispatch therefore remains closed until a
+separate deployment-time owner-controlled catalog capture and lock replacement
+is reviewed. No real VPS call, deployment, experiment, production change,
+permanent-ref movement, E5, or V4 work occurred. E3 is next; E4 follows under
+the E0-R authority semantics without a second per-invocation approval authority.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+implementation_scope: e2-fixed-coding-tools-vps-adapter
+implementation_authorized: replacement-e1-through-e4
+implementation_present: true
+candidate_commit: pending-local-e2-commit
+e1_commit: 053f93d3b340c382e3830d99b22f4210dbd33538
+e2_status: complete-local-verification
+e3_status: authorized-next-not-started
+e4_status: authorized-after-e3-not-started
+schema_status: local-candidate-schema-7; migrations-0001-through-0007-immutable
+dependency_impact: exact-direct-pin-mcp-2.0.0-with-four-hash-locks
+catalog_lock_state: unobserved_fail_closed
+runtime_impact: fixed bounded outbound adapter implemented; production dispatch disabled by packaged lock
+storage_impact: no new migration; E2 persists only existing schema-7 bounded outcome facts
+security_impact: fixed endpoint, validated-IP TLS transport, zero retry/fallback/continuation, exact catalog/projection/correlation gates
+focused_tests: 130 passed
+complete_tests: 549 passed; 1 existing Windows privilege skip
+package_verification: wheel-built-with-policy-and-catalog-data
+remote_push_status: not-started-until-e4-complete
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-e2-sealed-e3-starting
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+remaining_work: implement and verify E3 and E4, run the final E1-E4 seal, then push only the task branch
+next_action: create the local E2 commit without pushing, then implement inbound read-only Gateway MCP E3
+~~~

@@ -1,0 +1,14 @@
+{
+  "license_file": {
+    "bytes": 1071,
+    "path": "LICENSE",
+    "sha256": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
+    "wheel_member": "mcp-2.0.0.dist-info/licenses/LICENSE"
+  },
+  "license_metadata": "MIT",
+  "package": "mcp==2.0.0",
+  "review_conclusion": "MIT metadata and the embedded LICENSE were identical across all four selected target wheels.",
+  "schema_version": 1,
+  "source_review_sha256": "b35894401bf3b43dd6bc306ac1cb20c06ee0f32f0d5bf6cc96a4aa2b257b8bf3",
+  "transitive_dependency_note": "This file records the direct MCP package license only. Transitive dependencies retain their own license terms."
+}

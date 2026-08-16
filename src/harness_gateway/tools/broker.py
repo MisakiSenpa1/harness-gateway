@@ -34,6 +34,7 @@ from harness_gateway.core.contracts import (
     ToolInvocation,
     ToolInvocationRequest,
     ToolInvocationState,
+    ToolOutcomeDigestKind,
     ToolResult,
     ToolUnknownReason,
     ValidationError,
@@ -120,15 +121,86 @@ class ToolAdapterOutcomeUnknown(Exception):
         self,
         unknown_reason: ToolUnknownReason | str,
         failure_code: ToolFailureCode | str,
+        *,
+        digest_kind: ToolOutcomeDigestKind | str = ToolOutcomeDigestKind.NONE,
+        complete_response_sha256: str | None = None,
+        complete_response_byte_count: int | None = None,
+        complete_response_item_count: int | None = None,
+        untrusted_fragment_sha256: str | None = None,
+        untrusted_fragment_byte_count: int | None = None,
+        http_status_class: int | None = None,
+        json_rpc_id_sha256: str | None = None,
     ) -> None:
         try:
             self.unknown_reason = ToolUnknownReason(unknown_reason)
             self.failure_code = ToolFailureCode(failure_code)
+            self.digest_kind = ToolOutcomeDigestKind(digest_kind)
         except (TypeError, ValueError) as exc:
             raise ValueError("invalid finite adapter outcome") from exc
         if _UNKNOWN_FAILURES.get(self.unknown_reason) is not self.failure_code:
             raise ValueError("unknown reason and failure code do not match")
+        if self.digest_kind not in {
+            ToolOutcomeDigestKind.NONE,
+            ToolOutcomeDigestKind.UNSUPPORTED_COMPLETE_RESULT,
+            ToolOutcomeDigestKind.UNTRUSTED_RESPONSE_FRAGMENT,
+        }:
+            raise ValueError("invalid ambiguous adapter digest kind")
+        self.complete_response_sha256 = complete_response_sha256
+        self.complete_response_byte_count = complete_response_byte_count
+        self.complete_response_item_count = complete_response_item_count
+        self.untrusted_fragment_sha256 = untrusted_fragment_sha256
+        self.untrusted_fragment_byte_count = untrusted_fragment_byte_count
+        self.http_status_class = http_status_class
+        self.json_rpc_id_sha256 = json_rpc_id_sha256
         super().__init__(self.unknown_reason.value)
+
+
+class ToolAdapterNonExecution(Exception):
+    """A complete correlated response proves the target handler did not run."""
+
+    def __init__(
+        self,
+        failure_code: ToolFailureCode | str,
+        *,
+        digest_kind: ToolOutcomeDigestKind | str,
+        complete_response_sha256: str,
+        complete_response_byte_count: int,
+        protocol_code: int | None = None,
+        http_status_class: int,
+        upstream_session_id_sha256: str | None = None,
+        json_rpc_id_sha256: str | None = None,
+    ) -> None:
+        try:
+            self.failure_code = ToolFailureCode(failure_code)
+            self.digest_kind = ToolOutcomeDigestKind(digest_kind)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid nonexecution observation") from exc
+        if self.digest_kind not in {
+            ToolOutcomeDigestKind.NORMALIZED_PROTOCOL_ERROR,
+            ToolOutcomeDigestKind.NORMALIZED_HTTP_NONEXECUTION,
+        }:
+            raise ValueError("invalid nonexecution digest kind")
+        self.complete_response_sha256 = complete_response_sha256
+        self.complete_response_byte_count = complete_response_byte_count
+        self.protocol_code = protocol_code
+        self.http_status_class = http_status_class
+        self.upstream_session_id_sha256 = upstream_session_id_sha256
+        self.json_rpc_id_sha256 = json_rpc_id_sha256
+        super().__init__(self.failure_code.value)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolAdapterResult:
+    """Ephemeral normalized result plus durable transport correlation facts."""
+
+    result: ToolResult
+    http_status_class: int | None = None
+    upstream_session_id_sha256: str | None = None
+    json_rpc_id_sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.result, ToolResult):
+            raise ValueError("adapter result must contain ToolResult")
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,10 +226,11 @@ class ToolAdapter(Protocol):
     def dispatch(
         self,
         *,
+        invocation: ToolInvocation,
         tool_name: str,
         arguments_json: str,
         timeout_seconds: float,
-    ) -> ToolResult: ...
+    ) -> ToolAdapterResult | ToolResult: ...
 
 
 class ToolBindingProvider(Protocol):
@@ -212,6 +285,10 @@ class ToolInvocationRepository(Protocol):
     ) -> tuple[ToolDispatchResponse, bool]: ...
 
     def commit_tool_invocation_unknown(
+        self, **kwargs: object
+    ) -> tuple[ToolDispatchResponse, bool]: ...
+
+    def commit_tool_invocation_nonexecution(
         self, **kwargs: object
     ) -> tuple[ToolDispatchResponse, bool]: ...
 
@@ -397,7 +474,10 @@ class ToolBroker:
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
         if _enum_value(view.effect) != _enum_value(getattr(ToolEffect, "READ_ONLY", "read_only")):
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
-        if _enum_value(view.adapter_id) != _enum_value(ToolAdapterId.OFFLINE_FAKE):
+        if _enum_value(view.adapter_id) not in {
+            _enum_value(ToolAdapterId.OFFLINE_FAKE),
+            _enum_value(ToolAdapterId.CODING_TOOLS_VPS),
+        }:
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
         # Three-way identity check: binding, adapter object, and persisted row
         # are compared again at dispatch, never just at prepare.
@@ -757,22 +837,42 @@ class ToolBroker:
                 ToolFailureCode.INTERNAL_BOUNDED_ERROR,
             )
         try:
-            result = self._adapter.dispatch(
+            adapter_result = self._adapter.dispatch(
+                invocation=claimed.invocation,
                 tool_name=request.tool_name,
                 arguments_json=request.arguments_json,
                 timeout_seconds=timeout_seconds,
             )
-            if not isinstance(result, ToolResult):
+            if isinstance(adapter_result, ToolResult):
+                observation = ToolAdapterResult(adapter_result)
+            elif isinstance(adapter_result, ToolAdapterResult):
+                observation = adapter_result
+            else:
                 raise ToolAdapterOutcomeUnknown(
                     ToolUnknownReason.RESPONSE_MALFORMED_AFTER_DISPATCH,
                     ToolFailureCode.RESPONSE_MALFORMED,
                 )
+            result = observation.result
+        except ToolAdapterNonExecution as exc:
+            return self._commit_nonexecution(
+                claimed.invocation,
+                nonce,
+                exc,
+            )
         except ToolAdapterOutcomeUnknown as exc:
             return self._commit_unknown(
                 claimed.invocation,
                 nonce,
                 exc.unknown_reason,
                 exc.failure_code,
+                digest_kind=exc.digest_kind,
+                complete_response_sha256=exc.complete_response_sha256,
+                complete_response_byte_count=exc.complete_response_byte_count,
+                complete_response_item_count=exc.complete_response_item_count,
+                untrusted_fragment_sha256=exc.untrusted_fragment_sha256,
+                untrusted_fragment_byte_count=exc.untrusted_fragment_byte_count,
+                http_status_class=exc.http_status_class,
+                json_rpc_id_sha256=exc.json_rpc_id_sha256,
             )
         except Exception:
             return self._commit_unknown(
@@ -792,6 +892,11 @@ class ToolBroker:
                     result_byte_count=result.byte_count,
                     result_item_count=result.item_count,
                     tool_is_error=result.is_error,
+                    http_status_class=observation.http_status_class,
+                    upstream_session_id_sha256=(
+                        observation.upstream_session_id_sha256
+                    ),
+                    json_rpc_id_sha256=observation.json_rpc_id_sha256,
                     trusted_clock=self._clock,
                 )
             )
@@ -803,20 +908,22 @@ class ToolBroker:
                 return self._recover_uncertain(
                     claimed.invocation,
                     nonce,
-                    result,
+                    observation,
                 )
             raise
         except Exception:
-            return self._recover_uncertain(claimed.invocation, nonce, result)
+            return self._recover_uncertain(claimed.invocation, nonce, observation)
         self._assert_repository_identity(claimed.invocation, terminal)
         if committed and terminal.invocation.state not in {
             ToolInvocationState.SUCCEEDED,
             ToolInvocationState.TOOL_ERROR,
         }:
-            return self._recover_uncertain(claimed.invocation, nonce, result)
+            return self._recover_uncertain(claimed.invocation, nonce, observation)
         if not committed:
             if terminal.invocation.state is ToolInvocationState.DISPATCHING:
-                return self._recover_uncertain(claimed.invocation, nonce, result)
+                return self._recover_uncertain(
+                    claimed.invocation, nonce, observation
+                )
             return self._attach_result_if_matching(terminal, result)
         attached = self._attach_result_if_matching(terminal, result)
         if not attached.result_available:
@@ -864,7 +971,26 @@ class ToolBroker:
         nonce: bytes,
         reason: ToolUnknownReason,
         failure: ToolFailureCode,
+        *,
+        digest_kind: ToolOutcomeDigestKind = ToolOutcomeDigestKind.NONE,
+        complete_response_sha256: str | None = None,
+        complete_response_byte_count: int | None = None,
+        complete_response_item_count: int | None = None,
+        untrusted_fragment_sha256: str | None = None,
+        untrusted_fragment_byte_count: int | None = None,
+        http_status_class: int | None = None,
+        json_rpc_id_sha256: str | None = None,
     ) -> object:
+        observation_kwargs = {
+            "digest_kind": digest_kind,
+            "complete_response_sha256": complete_response_sha256,
+            "complete_response_byte_count": complete_response_byte_count,
+            "complete_response_item_count": complete_response_item_count,
+            "untrusted_fragment_sha256": untrusted_fragment_sha256,
+            "untrusted_fragment_byte_count": untrusted_fragment_byte_count,
+            "http_status_class": http_status_class,
+            "json_rpc_id_sha256": json_rpc_id_sha256,
+        }
         must_reconcile = False
         try:
             response, committed = _terminal_response(
@@ -876,6 +1002,7 @@ class ToolBroker:
                     unknown_reason=reason,
                     failure_code=failure,
                     trusted_clock=self._clock,
+                    **observation_kwargs,
                 )
             )
             self._assert_repository_identity(invocation, response)
@@ -921,8 +1048,74 @@ class ToolBroker:
                     unknown_reason=reason,
                     failure_code=failure,
                     trusted_clock=self._clock,
+                    **observation_kwargs,
                 )
             )
+            self._assert_repository_identity(durable.invocation, response)
+            if committed or response.invocation.state is not ToolInvocationState.DISPATCHING:
+                return response
+            raise ToolBrokerError(ToolFailureCode.STORAGE_UNAVAILABLE)
+        except ToolBrokerError:
+            raise
+        except Exception as exc:
+            raise ToolBrokerError(ToolFailureCode.STORAGE_UNAVAILABLE) from exc
+
+    def _commit_nonexecution(
+        self,
+        invocation: ToolInvocation,
+        nonce: bytes,
+        observation: ToolAdapterNonExecution,
+    ) -> object:
+        kwargs = {
+            "worker_instance_hmac_sha256": self._worker_instance_hmac_sha256,
+            "worker_nonce": nonce,
+            "failure_code": observation.failure_code,
+            "digest_kind": observation.digest_kind,
+            "complete_response_sha256": observation.complete_response_sha256,
+            "complete_response_byte_count": observation.complete_response_byte_count,
+            "protocol_code": observation.protocol_code,
+            "http_status_class": observation.http_status_class,
+            "upstream_session_id_sha256": (
+                observation.upstream_session_id_sha256
+            ),
+            "json_rpc_id_sha256": observation.json_rpc_id_sha256,
+            "trusted_clock": self._clock,
+        }
+
+        def commit(target: ToolInvocation) -> tuple[ToolDispatchResponse, bool]:
+            return _terminal_response(
+                self._repository.commit_tool_invocation_nonexecution(
+                    invocation_id=target.invocation_id,
+                    expected_state_version=target.state_version,
+                    **kwargs,
+                )
+            )
+
+        try:
+            response, committed = commit(invocation)
+            self._assert_repository_identity(invocation, response)
+            if committed and response.invocation.state is not ToolInvocationState.PROTOCOL_ERROR:
+                raise ToolBrokerError(ToolFailureCode.STORAGE_UNAVAILABLE)
+            if committed or response.invocation.state is not ToolInvocationState.DISPATCHING:
+                return response
+        except ToolBrokerError as exc:
+            if exc.code not in {
+                ToolFailureCode.CONCURRENCY_CONFLICT,
+                ToolFailureCode.STORAGE_UNAVAILABLE,
+            }:
+                raise
+        except Exception:
+            pass
+        try:
+            self._repository.reopen_after_uncertain_tool_commit()
+            durable = self._repository.read_tool_invocation(invocation.invocation_id)
+            if durable is None:
+                raise ToolBrokerError(ToolFailureCode.STORAGE_UNAVAILABLE)
+            durable = _response(durable)
+            self._assert_repository_identity(invocation, durable)
+            if durable.invocation.state is not ToolInvocationState.DISPATCHING:
+                return durable
+            response, committed = commit(durable.invocation)
             self._assert_repository_identity(durable.invocation, response)
             if committed or response.invocation.state is not ToolInvocationState.DISPATCHING:
                 return response
@@ -936,7 +1129,7 @@ class ToolBroker:
         self,
         invocation: ToolInvocation,
         nonce: bytes,
-        result: ToolResult,
+        observation: ToolAdapterResult,
     ) -> object:
         """Reconcile one ambiguous result commit without replaying the adapter.
 
@@ -947,6 +1140,7 @@ class ToolBroker:
         claim to its frozen ``dispatch_claim_expired`` unknown outcome.
         """
 
+        result = observation.result
         try:
             self._repository.reopen_after_uncertain_tool_commit()
             durable = self._repository.read_tool_invocation(invocation.invocation_id)
@@ -972,6 +1166,11 @@ class ToolBroker:
                         result_byte_count=result.byte_count,
                         result_item_count=result.item_count,
                         tool_is_error=result.is_error,
+                        http_status_class=observation.http_status_class,
+                        upstream_session_id_sha256=(
+                            observation.upstream_session_id_sha256
+                        ),
+                        json_rpc_id_sha256=observation.json_rpc_id_sha256,
                         trusted_clock=self._clock,
                     )
                 )

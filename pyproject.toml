@@ -7,7 +7,7 @@ name = "harness-gateway"
 version = "0.1.0"
 description = "MCP-native deterministic Harness Core for ChatGPT Web"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["mcp==2.0.0"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -17,3 +17,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "harness_gateway.storage.migrations" = ["*.sql"]
+"harness_gateway.tools.data" = ["*.json"]
