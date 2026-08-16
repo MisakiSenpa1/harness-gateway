@@ -19,6 +19,29 @@ from uuid import UUID, uuid4
 
 from harness_gateway.core.contracts import (
     AuthorityTime,
+    GatewayLocalAuthorizationDecision,
+    GatewayLocalAuthorizationFact,
+    GatewayLocalOperationKind,
+    MAX_GATEWAY_LOCAL_AUTHORIZATIONS_GLOBAL,
+    MAX_GATEWAY_LOCAL_AUTHORIZATIONS_PER_TASK,
+    MAX_GATEWAY_LOCAL_WRITE_DENIALS_PER_PROJECT,
+    MAX_GATEWAY_LOCAL_WRITE_RECEIPTS_PER_PROJECT,
+    MAX_PROJECT_TASK_CREATE_GRANTS_PER_PROJECT,
+    GatewayLocalWriteReceipt,
+    GatewayLocalWriteRequest,
+    GatewayLocalWriteResult,
+    GatewayLocalWriteDenial,
+    GatewayLocalWriteDenialReason,
+    GatewayLocalWriteKind,
+    GatewayLocalWriteResultKind,
+    MutationFence,
+    MutationReconciliation,
+    MutationReconciliationEvidence,
+    ProjectAuthorityBinding,
+    ProjectTaskCreateGrant,
+    ProjectTaskCreateGrantEvidence,
+    ProjectTaskCreateGrantRevocation,
+    ProjectTaskCreateGrantRevocationEvidence,
     AuthorityBinding,
     AuthorityAction,
     AuthorityBlockAudit,
@@ -83,10 +106,13 @@ from harness_gateway.core.contracts import (
     compute_authority_evidence_observation_sha256,
     compute_authority_transition_sha256,
     compute_principal_binding_observation_sha256,
+    compute_project_task_create_grant_sha256,
+    compute_project_task_create_grant_revocation_sha256,
     compute_trusted_principal_binding_equality_sha256,
     compute_task_capability_lease_sha256,
     task_capability_grant_facts,
     task_capability_grants_cover,
+    missing_task_capability_grants,
     authority_head_snapshot_facts,
     authority_evidence_id_sha256,
     authority_evidence_comparison_sha256,
@@ -103,6 +129,11 @@ from harness_gateway.core.contracts import (
     compute_containment_restart_scan_sha256,
     compute_containment_selected_head_expiry_proof_sha256,
     compute_containment_trigger_sha256,
+    compute_gateway_local_write_denial_sha256,
+    compute_gateway_local_write_receipt_sha256,
+    compute_gateway_local_write_result_sha256,
+    compute_mutation_fence_sha256,
+    compute_mutation_reconciliation_sha256,
     execution_target_resource_sha256,
     operation_task_resource_sha256,
     workspace_root_resource_sha256,
@@ -356,6 +387,8 @@ _CODE_GRAPH_MIGRATION_VERSION = 6
 _CODE_GRAPH_MIGRATION_NAME = "0006_code_graph.sql"
 _SCHEMA7_MIGRATION_VERSION = 7
 _SCHEMA7_MIGRATION_NAME = "0007_tool_invocations.sql"
+_SCHEMA8_MIGRATION_VERSION = 8
+_SCHEMA8_MIGRATION_NAME = "0008_tool_mutation_authorization.sql"
 _MEMORY_FTS_PROBE_TABLE = "memory_fts5_capability_probe"
 _MEMORY_CREATED_EVENT = "memory.created"
 _MEMORY_UPDATED_EVENT = "memory.updated"
@@ -1459,6 +1492,68 @@ _SCHEMA7_REQUIRED_TRIGGER_NAMES = frozenset(
     }
 )
 
+_SCHEMA8_REQUIRED_TABLE_NAMES = frozenset(
+    {
+        "project_task_create_grants",
+        "project_task_create_grant_revocations",
+        "gateway_local_operation_authorizations",
+        "gateway_local_write_denials",
+        "gateway_local_write_receipts",
+        "tool_mutation_fences",
+        "tool_mutation_reconciliations",
+    }
+)
+_SCHEMA8_REQUIRED_INDEX_NAMES = frozenset(
+    {
+        "idx_project_task_create_grants_binding_expiry",
+        "ux_project_task_create_grants_provider_nonce",
+        "ux_project_task_create_grant_revocations_provider_nonce",
+        "idx_gateway_local_operation_authorizations_task_order",
+        "idx_gateway_local_operation_authorizations_time",
+        "idx_gateway_local_write_denials_project_order",
+        "idx_gateway_local_write_denials_time",
+        "idx_gateway_local_write_receipts_project_order",
+        "idx_gateway_local_write_receipts_task_order",
+        "ux_gateway_local_write_receipts_event",
+        "idx_tool_mutation_fences_scope_order",
+        "ux_tool_mutation_reconciliations_provider_nonce",
+        "idx_tool_mutation_reconciliations_time",
+    }
+)
+_SCHEMA8_REQUIRED_TRIGGER_NAMES = frozenset(
+    {
+        "trg_project_task_create_grants_insert_guard",
+        "trg_project_task_create_grants_no_update",
+        "trg_project_task_create_grants_no_delete",
+        "trg_project_task_create_grant_revocations_insert_guard",
+        "trg_project_task_create_grant_revocations_no_update",
+        "trg_project_task_create_grant_revocations_no_delete",
+        "trg_gateway_local_operation_authorizations_insert_guard",
+        "trg_gateway_local_operation_authorizations_no_update",
+        "trg_gateway_local_operation_authorizations_no_delete",
+        "trg_gateway_local_write_denials_insert_guard",
+        "trg_gateway_local_write_denials_no_update",
+        "trg_gateway_local_write_denials_no_delete",
+        "trg_gateway_local_write_receipts_insert_guard",
+        "trg_gateway_local_write_receipts_no_update",
+        "trg_gateway_local_write_receipts_no_delete",
+        "trg_tool_mutation_fences_insert_guard",
+        "trg_tool_mutation_fences_no_update",
+        "trg_tool_mutation_fences_no_delete",
+        "trg_tool_mutation_reconciliations_insert_guard",
+        "trg_tool_mutation_reconciliations_no_update",
+        "trg_tool_mutation_reconciliations_no_delete",
+        "trg_project_task_create_grants_evidence_conflict",
+        "trg_project_task_create_grant_revocations_evidence_conflict",
+        "trg_project_task_create_grants_nonce_conflict",
+        "trg_project_task_create_grant_revocations_nonce_conflict",
+        "trg_gateway_local_write_receipts_event_parity",
+        "trg_tool_invocations_schema8_mutation_guard",
+        "trg_tool_invocation_outcomes_schema8_mutation_fence_parity",
+        "trg_tool_mutation_reconciliations_parent_parity",
+    }
+)
+
 
 _SCHEMA_MIGRATIONS_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1735,6 +1830,37 @@ def _schema7_schema_definitions(script: str) -> dict[str, str]:
     return definitions
 
 
+def _schema8_schema_definitions(script: str) -> dict[str, str]:
+    """Extract the exact additive schema-8 object inventory."""
+
+    required_names = (
+        _SCHEMA8_REQUIRED_TABLE_NAMES
+        | _SCHEMA8_REQUIRED_INDEX_NAMES
+        | _SCHEMA8_REQUIRED_TRIGGER_NAMES
+    )
+    definitions: dict[str, str] = {}
+    for statement in _sql_statements(script):
+        canonical = _schema_create_statement(statement)
+        if not canonical.upper().startswith("CREATE "):
+            raise MigrationError("schema-8 migration contains a non-CREATE statement")
+        match = _CODE_CREATE_SCHEMA_OBJECT_PATTERN.match(canonical)
+        if match is None:
+            raise MigrationError(
+                "schema-8 migration contains an unsupported CREATE statement"
+            )
+        name = match.group("name").lower()
+        if name not in required_names:
+            raise MigrationError(
+                f"schema-8 migration defines unexpected schema object: {name}"
+            )
+        if name in definitions:
+            raise MigrationError(f"schema-8 migration defines {name} more than once")
+        definitions[name] = canonical
+    if frozenset(definitions) != required_names:
+        raise MigrationError("schema-8 migration does not define the exact schema objects")
+    return definitions
+
+
 def _canonical_skill_json(value: object) -> str:
     return json.dumps(
         value,
@@ -1856,6 +1982,7 @@ class SQLiteStorage:
         self._code_snapshot_ready = False
         self._code_graph_ready = False
         self._schema7_repository_ready = False
+        self._schema8_repository_ready = False
         self._schema7_event_write_gate_active = False
         self._memory_failure_injector: Callable[[str], None] | None = None
         self._skill_failure_injector: Callable[[str], None] | None = None
@@ -1875,6 +2002,7 @@ class SQLiteStorage:
             self._code_snapshot_ready = False
             self._code_graph_ready = False
             self._schema7_repository_ready = False
+            self._schema8_repository_ready = False
             if self._connection is None:
                 self._database_path.parent.mkdir(parents=True, exist_ok=True)
                 connection = sqlite3.connect(
@@ -1971,6 +2099,20 @@ class SQLiteStorage:
                 if schema7_migration is not None
                 else None
             )
+            schema8_migration = next(
+                (
+                    migration
+                    for migration in migrations
+                    if migration.version == _SCHEMA8_MIGRATION_VERSION
+                    and migration.name == _SCHEMA8_MIGRATION_NAME
+                ),
+                None,
+            )
+            schema8_schema_definitions = (
+                _schema8_schema_definitions(schema8_migration.sql)
+                if schema8_migration is not None
+                else None
+            )
             code_graph_upgrade_data_version: int | None = None
             if (
                 code_schema_definitions is not None
@@ -2015,7 +2157,7 @@ class SQLiteStorage:
                         code_graph_upgrade_data_version = data_version_row[0]
             if memory_migration is not None:
                 self._probe_memory_fts5()
-            memory_migration_applied, skill_migration_applied, code_migration_applied, code_graph_migration_applied, schema7_migration_applied = (
+            memory_migration_applied, skill_migration_applied, code_migration_applied, code_graph_migration_applied, schema7_migration_applied, schema8_migration_applied = (
                 self._verify_and_apply_migrations(
                     migrations,
                     memory_schema_definitions,
@@ -2025,6 +2167,7 @@ class SQLiteStorage:
                     code_graph_schema_definitions,
                     code_graph_upgrade_data_version,
                     schema7_schema_definitions,
+                    schema8_schema_definitions,
                 )
             )
             if memory_schema_definitions is not None:
@@ -2068,6 +2211,14 @@ class SQLiteStorage:
                             schema7_schema_definitions,
                         )
                 self._schema7_repository_ready = True
+            if schema8_schema_definitions is not None:
+                if not schema8_migration_applied:
+                    with self._read_transaction() as transaction:
+                        self._verify_schema8_readiness(
+                            transaction,
+                            schema8_schema_definitions,
+                        )
+                self._schema8_repository_ready = True
         except (MigrationError, MemoryServiceError, StorageError, ValidationError):
             self.close()
             raise
@@ -2086,6 +2237,7 @@ class SQLiteStorage:
         self._code_snapshot_ready = False
         self._code_graph_ready = False
         self._schema7_repository_ready = False
+        self._schema8_repository_ready = False
         self._schema7_event_write_gate_active = False
         if connection is not None:
             connection.close()
@@ -2251,6 +2403,12 @@ class SQLiteStorage:
             "authority_block_audit",
             "containment_request",
             "tool_transition",
+            "project_task_create_grant",
+            "project_task_create_grant_revocation",
+            "gateway_local_authorization",
+            "gateway_local_write_denial",
+            "gateway_local_write_receipt",
+            "mutation_reconciliation",
         }
         if last_fact_kind not in closed_kinds:
             raise ValidationError("last_fact_kind", "must use a closed fact kind")
@@ -7375,6 +7533,2023 @@ class SQLiteStorage:
             raise StorageError("persisted current task authority is invalid") from exc
 
     @staticmethod
+    def _schema8_insert_local_authorization(
+        connection: sqlite3.Connection,
+        fact: GatewayLocalAuthorizationFact,
+    ) -> None:
+        required, required_json, required_sha, required_count = (
+            task_capability_grant_facts(
+                fact.required_grants, require_nonempty=True
+            )
+        )
+        effective, effective_json, effective_sha, effective_count = (
+            task_capability_grant_facts(fact.effective_grants)
+        )
+        missing, missing_json, missing_sha, missing_count = (
+            task_capability_grant_facts(fact.missing_grants)
+        )
+        del required, effective, missing
+        lease = fact.lease
+        head = fact.head
+        connection.execute(
+            """
+            INSERT INTO gateway_local_operation_authorizations (
+                operation_id, fact_schema_version, wrapper_name, decision,
+                request_sha256, project_id,
+                operation_task_id, operation_task_version,
+                stable_principal_binding_id,
+                principal_binding_hmac_key_id,
+                principal_binding_hmac_sha256, execution_target_id,
+                workspace_root_sha256, lease_family_id, lease_version_id,
+                lease_sha256, lease_version, head_kind, head_ordinal,
+                head_transition_id, head_transition_sha256,
+                required_grants_json, required_grants_sha256,
+                required_grants_count, effective_grants_json,
+                effective_grants_sha256, effective_grants_count,
+                missing_grants_json, missing_grants_sha256,
+                missing_grants_count, public_reason, internal_reason,
+                source_now, authority_time_high_water_before,
+                effective_authority_at, authority_time_high_water_after,
+                authority_time_version, evaluated_at, fact_sha256
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                fact.operation_id,
+                fact.fact_schema_version,
+                fact.wrapper_name,
+                fact.decision.value,
+                fact.request_sha256,
+                fact.binding.project_id,
+                fact.binding.operation_task_id,
+                fact.operation_task_version,
+                fact.binding.stable_principal_binding_id,
+                fact.binding.principal_binding_hmac_key_id,
+                fact.binding.principal_binding_hmac_sha256,
+                fact.binding.execution_target_id,
+                fact.binding.workspace_root_sha256,
+                None if lease is None else lease.lease_family_id,
+                None if lease is None else lease.lease_version_id,
+                None if lease is None else lease.lease_sha256,
+                None if lease is None else lease.lease_version,
+                None if head is None else head.head_kind.value,
+                None if head is None else head.head_ordinal,
+                None if head is None else head.head_transition_id,
+                None if head is None else head.head_transition_sha256,
+                required_json,
+                required_sha,
+                required_count,
+                effective_json,
+                effective_sha,
+                effective_count,
+                missing_json,
+                missing_sha,
+                missing_count,
+                None if fact.public_reason is None else fact.public_reason.value,
+                None if fact.internal_reason is None else fact.internal_reason.value,
+                fact.authority_time.source_now,
+                fact.authority_time.authority_time_high_water_before,
+                fact.authority_time.effective_authority_at,
+                fact.authority_time.authority_time_high_water_after,
+                fact.authority_time.authority_time_version,
+                fact.authority_time.effective_authority_at,
+                fact.fact_sha256,
+            ),
+        )
+
+    @staticmethod
+    def _schema8_authority_time_from_row(row: sqlite3.Row) -> AuthorityTime:
+        try:
+            return AuthorityTime(
+                source_now=row["source_now"],
+                authority_time_high_water_before=(
+                    row["authority_time_high_water_before"]
+                ),
+                effective_authority_at=row["effective_authority_at"],
+                authority_time_high_water_after=(
+                    row["authority_time_high_water_after"]
+                ),
+                authority_time_version=row["authority_time_version"],
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted schema-8 authority time differs") from exc
+
+    @staticmethod
+    def _schema8_project_binding_from_row(
+        row: sqlite3.Row,
+    ) -> ProjectAuthorityBinding:
+        try:
+            return ProjectAuthorityBinding(
+                project_id=row["project_id"],
+                stable_principal_binding_id=row["stable_principal_binding_id"],
+                principal_binding_hmac_key_id=(
+                    row["principal_binding_hmac_key_id"]
+                ),
+                principal_binding_hmac_sha256=(
+                    row["principal_binding_hmac_sha256"]
+                ),
+                execution_target_id=row["execution_target_id"],
+                workspace_root_sha256=row["workspace_root_sha256"],
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted project authority binding differs") from exc
+
+    @classmethod
+    def _schema8_create_grant_from_row(
+        cls, row: sqlite3.Row
+    ) -> ProjectTaskCreateGrant:
+        try:
+            return ProjectTaskCreateGrant(
+                grant_id=row["grant_id"],
+                binding=cls._schema8_project_binding_from_row(row),
+                create_invocation_id=row["create_invocation_id"],
+                create_request_sha256=row["create_request_sha256"],
+                provider_id=row["provider_id"],
+                provider_key_id=row["provider_key_id"],
+                evidence_id_sha256=row["evidence_id_sha256"],
+                nonce_sha256=row["nonce_sha256"],
+                authority_time=cls._schema8_authority_time_from_row(row),
+                issued_at=row["issued_at"],
+                not_before=row["not_before"],
+                expires_at=row["expires_at"],
+                grant_sha256=row["grant_sha256"],
+                grant_schema_version=row["grant_schema_version"],
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted project task-create grant differs") from exc
+
+    @classmethod
+    def _schema8_create_grant_by_id(
+        cls, connection: sqlite3.Connection, grant_id: str
+    ) -> ProjectTaskCreateGrant:
+        row = connection.execute(
+            "SELECT * FROM project_task_create_grants WHERE grant_id = ?",
+            (grant_id,),
+        ).fetchone()
+        if row is None:
+            raise StorageError("project task-create grant is absent")
+        return cls._schema8_create_grant_from_row(row)
+
+    @classmethod
+    def _schema8_create_grant_revocation_from_row(
+        cls,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+    ) -> ProjectTaskCreateGrantRevocation:
+        grant = cls._schema8_create_grant_by_id(connection, row["grant_id"])
+        try:
+            return ProjectTaskCreateGrantRevocation(
+                revocation_id=row["revocation_id"],
+                grant_id=grant.grant_id,
+                grant_sha256=grant.grant_sha256,
+                binding=grant.binding,
+                provider_id=row["provider_id"],
+                provider_key_id=row["provider_key_id"],
+                evidence_id_sha256=row["evidence_id_sha256"],
+                nonce_sha256=row["nonce_sha256"],
+                authority_time=cls._schema8_authority_time_from_row(row),
+                revoked_at=row["revoked_at"],
+                revocation_sha256=row["revocation_sha256"],
+                revocation_schema_version=row["revocation_schema_version"],
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError(
+                "persisted project task-create grant revocation differs"
+            ) from exc
+
+    @staticmethod
+    def _schema8_require_evidence_time(
+        *,
+        evidence_issued_at: str,
+        evidence_expires_at: str,
+        effective_at: str,
+    ) -> None:
+        try:
+            issued = datetime.strptime(
+                evidence_issued_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+            ).replace(tzinfo=timezone.utc)
+            expires = datetime.strptime(
+                evidence_expires_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+            ).replace(tzinfo=timezone.utc)
+            effective = datetime.strptime(
+                effective_at, "%Y-%m-%dT%H:%M:%S.%fZ"
+            ).replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("evidence_time", "is not canonical UTC") from exc
+        if not issued <= effective < expires:
+            raise ValidationError("evidence_time", "is not currently effective")
+
+    def _issue_project_task_create_grant(
+        self,
+        evidence: ProjectTaskCreateGrantEvidence,
+        *,
+        trusted_clock: Callable[[], str],
+    ) -> ProjectTaskCreateGrant:
+        """Persist one verified one-use create grant under monotonic time."""
+
+        self._require_schema8_ready()
+        if not isinstance(evidence, ProjectTaskCreateGrantEvidence) or not callable(
+            trusted_clock
+        ):
+            raise ValidationError("create_grant", "contains invalid evidence")
+        try:
+            with self._transaction() as connection:
+                duplicate = connection.execute(
+                    """
+                    SELECT * FROM project_task_create_grants
+                    WHERE evidence_id_sha256 = ?
+                    """,
+                    (evidence.evidence_id_sha256,),
+                ).fetchone()
+                if duplicate is not None:
+                    return self._schema8_create_grant_from_row(duplicate)
+                collision = connection.execute(
+                    """
+                    SELECT 1 FROM project_task_create_grants
+                    WHERE create_invocation_id = ? OR create_request_sha256 = ?
+                    """,
+                    (
+                        evidence.create_invocation_id,
+                        evidence.create_request_sha256,
+                    ),
+                ).fetchone()
+                if collision is not None:
+                    raise StorageError("project task-create grant identity conflicted")
+                count = connection.execute(
+                    """
+                    SELECT count(*) FROM project_task_create_grants
+                    WHERE project_id = ?
+                    """,
+                    (evidence.binding.project_id,),
+                ).fetchone()[0]
+                if count >= MAX_PROJECT_TASK_CREATE_GRANTS_PER_PROJECT:
+                    raise ToolBrokerError(ToolFailureCode.QUOTA_EXCEEDED)
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, source_now
+                )
+                self._schema8_require_evidence_time(
+                    evidence_issued_at=evidence.evidence_issued_at,
+                    evidence_expires_at=evidence.evidence_expires_at,
+                    effective_at=authority_time.effective_authority_at,
+                )
+                grant_values = {
+                    "grant_id": str(uuid4()),
+                    "binding": evidence.binding,
+                    "create_invocation_id": evidence.create_invocation_id,
+                    "create_request_sha256": evidence.create_request_sha256,
+                    "provider_id": evidence.provider_id,
+                    "provider_key_id": evidence.provider_key_id,
+                    "evidence_id_sha256": evidence.evidence_id_sha256,
+                    "nonce_sha256": evidence.nonce_sha256,
+                    "authority_time": authority_time,
+                    "issued_at": authority_time.effective_authority_at,
+                    "not_before": authority_time.effective_authority_at,
+                    "expires_at": evidence.grant_expires_at,
+                }
+                grant = ProjectTaskCreateGrant(
+                    **grant_values,
+                    grant_sha256=compute_project_task_create_grant_sha256(
+                        **grant_values
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO project_task_create_grants (
+                        grant_id, grant_schema_version, create_invocation_id,
+                        create_request_sha256, project_id,
+                        stable_principal_binding_id,
+                        principal_binding_hmac_key_id,
+                        principal_binding_hmac_sha256, execution_target_id,
+                        workspace_root_sha256, provider_id, provider_key_id,
+                        evidence_id_sha256, nonce_sha256, source_now,
+                        authority_time_high_water_before,
+                        effective_authority_at, authority_time_high_water_after,
+                        authority_time_version, issued_at, not_before,
+                        expires_at, grant_sha256
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        grant.grant_id,
+                        grant.grant_schema_version,
+                        grant.create_invocation_id,
+                        grant.create_request_sha256,
+                        grant.binding.project_id,
+                        grant.binding.stable_principal_binding_id,
+                        grant.binding.principal_binding_hmac_key_id,
+                        grant.binding.principal_binding_hmac_sha256,
+                        grant.binding.execution_target_id,
+                        grant.binding.workspace_root_sha256,
+                        grant.provider_id,
+                        grant.provider_key_id,
+                        grant.evidence_id_sha256,
+                        grant.nonce_sha256,
+                        grant.authority_time.source_now,
+                        grant.authority_time.authority_time_high_water_before,
+                        grant.authority_time.effective_authority_at,
+                        grant.authority_time.authority_time_high_water_after,
+                        grant.authority_time.authority_time_version,
+                        grant.issued_at,
+                        grant.not_before,
+                        grant.expires_at,
+                        grant.grant_sha256,
+                    ),
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    authority_time,
+                    last_fact_kind="project_task_create_grant",
+                    last_fact_id=grant.grant_id,
+                    last_fact_sha256=grant.grant_sha256,
+                )
+                return grant
+        except (StorageError, ToolBrokerError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("project task-create grant invariant failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("project task-create grant transaction failed") from exc
+
+    def _revoke_project_task_create_grant(
+        self,
+        evidence: ProjectTaskCreateGrantRevocationEvidence,
+        *,
+        trusted_clock: Callable[[], str],
+    ) -> ProjectTaskCreateGrantRevocation:
+        """Persist one verified revocation without rewriting the grant."""
+
+        self._require_schema8_ready()
+        if not isinstance(
+            evidence, ProjectTaskCreateGrantRevocationEvidence
+        ) or not callable(trusted_clock):
+            raise ValidationError("create_grant_revocation", "contains invalid evidence")
+        try:
+            with self._transaction() as connection:
+                duplicate = connection.execute(
+                    """
+                    SELECT * FROM project_task_create_grant_revocations
+                    WHERE evidence_id_sha256 = ?
+                    """,
+                    (evidence.evidence_id_sha256,),
+                ).fetchone()
+                if duplicate is not None:
+                    return self._schema8_create_grant_revocation_from_row(
+                        connection, duplicate
+                    )
+                grant = self._schema8_create_grant_by_id(
+                    connection, evidence.grant_id
+                )
+                if (
+                    grant.grant_sha256 != evidence.grant_sha256
+                    or grant.binding != evidence.binding
+                ):
+                    raise StorageError("project task-create revocation binding differed")
+                if connection.execute(
+                    """
+                    SELECT 1 FROM project_task_create_grant_revocations
+                    WHERE grant_id = ?
+                    """,
+                    (grant.grant_id,),
+                ).fetchone() is not None:
+                    raise StorageError("project task-create grant is already revoked")
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, source_now
+                )
+                self._schema8_require_evidence_time(
+                    evidence_issued_at=evidence.evidence_issued_at,
+                    evidence_expires_at=evidence.evidence_expires_at,
+                    effective_at=authority_time.effective_authority_at,
+                )
+                values = {
+                    "revocation_id": str(uuid4()),
+                    "grant_id": grant.grant_id,
+                    "grant_sha256": grant.grant_sha256,
+                    "binding": grant.binding,
+                    "provider_id": evidence.provider_id,
+                    "provider_key_id": evidence.provider_key_id,
+                    "evidence_id_sha256": evidence.evidence_id_sha256,
+                    "nonce_sha256": evidence.nonce_sha256,
+                    "authority_time": authority_time,
+                    "revoked_at": authority_time.effective_authority_at,
+                }
+                revocation = ProjectTaskCreateGrantRevocation(
+                    **values,
+                    revocation_sha256=(
+                        compute_project_task_create_grant_revocation_sha256(
+                            **values
+                        )
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO project_task_create_grant_revocations (
+                        revocation_id, revocation_schema_version, grant_id,
+                        provider_id, provider_key_id, evidence_id_sha256,
+                        nonce_sha256, source_now,
+                        authority_time_high_water_before,
+                        effective_authority_at, authority_time_high_water_after,
+                        authority_time_version, revoked_at, revocation_sha256
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        revocation.revocation_id,
+                        revocation.revocation_schema_version,
+                        revocation.grant_id,
+                        revocation.provider_id,
+                        revocation.provider_key_id,
+                        revocation.evidence_id_sha256,
+                        revocation.nonce_sha256,
+                        revocation.authority_time.source_now,
+                        revocation.authority_time.authority_time_high_water_before,
+                        revocation.authority_time.effective_authority_at,
+                        revocation.authority_time.authority_time_high_water_after,
+                        revocation.authority_time.authority_time_version,
+                        revocation.revoked_at,
+                        revocation.revocation_sha256,
+                    ),
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    authority_time,
+                    last_fact_kind="project_task_create_grant_revocation",
+                    last_fact_id=revocation.revocation_id,
+                    last_fact_sha256=revocation.revocation_sha256,
+                )
+                return revocation
+        except (StorageError, ToolBrokerError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError(
+                "project task-create revocation invariant failed"
+            ) from exc
+        except sqlite3.Error as exc:
+            raise StorageError(
+                "project task-create revocation transaction failed"
+            ) from exc
+
+    @classmethod
+    def _schema8_local_authorization_from_row(
+        cls,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+    ) -> GatewayLocalAuthorizationFact:
+        wrappers = {
+            "harness_task_get": GatewayLocalOperationKind.TASK_GET,
+            "harness_event_list": GatewayLocalOperationKind.EVENT_LIST,
+            "harness_task_transition": GatewayLocalOperationKind.TASK_TRANSITION,
+        }
+        try:
+            binding = cls._schema7_binding_from_row(row)
+            required = cls._schema7_grants_from_json(row["required_grants_json"])
+            effective = cls._schema7_grants_from_json(row["effective_grants_json"])
+            missing = cls._schema7_grants_from_json(row["missing_grants_json"])
+            for prefix, grants, require_nonempty in (
+                ("required", required, True),
+                ("effective", effective, False),
+                ("missing", missing, False),
+            ):
+                _, canonical, digest, count = task_capability_grant_facts(
+                    grants, require_nonempty=require_nonempty
+                )
+                if (
+                    row[f"{prefix}_grants_json"] != canonical
+                    or row[f"{prefix}_grants_sha256"] != digest
+                    or row[f"{prefix}_grants_count"] != count
+                ):
+                    raise ValueError
+            lease: TaskCapabilityLease | None
+            head: AuthorityHeadSnapshot | None
+            if row["lease_version_id"] is None:
+                lease = None
+                head = None
+            else:
+                lease_row = connection.execute(
+                    """
+                    SELECT * FROM task_capability_lease_versions
+                    WHERE lease_version_id = ?
+                    """,
+                    (row["lease_version_id"],),
+                ).fetchone()
+                if lease_row is None:
+                    raise ValueError
+                lease = cls._schema7_lease_from_row(lease_row)
+                if (
+                    lease.lease_family_id != row["lease_family_id"]
+                    or lease.lease_sha256 != row["lease_sha256"]
+                    or lease.lease_version != row["lease_version"]
+                ):
+                    raise ValueError
+                head = AuthorityHeadSnapshot(
+                    head_kind=AuthorityHeadKind(row["head_kind"]),
+                    selected_lease_version_id=lease.lease_version_id,
+                    selected_lease_sha256=lease.lease_sha256,
+                    selected_lease_version=lease.lease_version,
+                    head_ordinal=row["head_ordinal"],
+                    head_transition_id=row["head_transition_id"],
+                    head_transition_sha256=row["head_transition_sha256"],
+                )
+                transition = connection.execute(
+                    """
+                    SELECT transition_sha256, head_ordinal,
+                           selected_lease_version_id, selected_lease_sha256
+                    FROM task_capability_transitions
+                    WHERE transition_id = ?
+                    """,
+                    (head.head_transition_id,),
+                ).fetchone()
+                if transition is None or (
+                    transition["transition_sha256"]
+                    != head.head_transition_sha256
+                    or transition["head_ordinal"] != head.head_ordinal
+                    or transition["selected_lease_version_id"]
+                    != head.selected_lease_version_id
+                    or transition["selected_lease_sha256"]
+                    != head.selected_lease_sha256
+                ):
+                    raise ValueError
+            fact = GatewayLocalAuthorizationFact(
+                operation_id=row["operation_id"],
+                operation_kind=wrappers[row["wrapper_name"]],
+                wrapper_name=row["wrapper_name"],
+                request_sha256=row["request_sha256"],
+                binding=binding,
+                operation_task_version=row["operation_task_version"],
+                lease=lease,
+                head=head,
+                required_grants=required,
+                effective_grants=effective,
+                missing_grants=missing,
+                authority_time=cls._schema8_authority_time_from_row(row),
+                decision=GatewayLocalAuthorizationDecision(row["decision"]),
+                public_reason=(
+                    None
+                    if row["public_reason"] is None
+                    else ToolAuthorizationPublicReason(row["public_reason"])
+                ),
+                internal_reason=(
+                    None
+                    if row["internal_reason"] is None
+                    else ToolAuthorizationInternalReason(row["internal_reason"])
+                ),
+                fact_sha256=row["fact_sha256"],
+                fact_schema_version=row["fact_schema_version"],
+            )
+            if row["evaluated_at"] != fact.authority_time.effective_authority_at:
+                raise ValueError
+            task = connection.execute(
+                "SELECT workspace_root FROM tasks WHERE task_id = ?",
+                (fact.binding.operation_task_id,),
+            ).fetchone()
+            if task is None or workspace_root_resource_sha256(
+                task["workspace_root"]
+            ) != fact.binding.workspace_root_sha256:
+                raise ValueError
+            return fact
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            ValidationError,
+            StorageError,
+        ) as exc:
+            raise StorageError(
+                "persisted Gateway local authorization differs"
+            ) from exc
+
+    @classmethod
+    def _schema8_local_write_request_from_row(
+        cls,
+        row: sqlite3.Row,
+    ) -> GatewayLocalWriteRequest:
+        try:
+            wrapper_name = row["wrapper_name"]
+            if wrapper_name == "harness_task_create":
+                kind = GatewayLocalWriteKind.TASK_CREATE
+                project_binding = cls._schema8_project_binding_from_row(row)
+                task_binding = None
+                expected_version = None
+                target_status = None
+            elif wrapper_name == "harness_task_transition":
+                kind = GatewayLocalWriteKind.TASK_TRANSITION
+                project_binding = None
+                task_binding = cls._schema7_binding_from_row(row)
+                expected_version = row["expected_operation_task_version"]
+                target_status = TaskStatus(row["target_status"])
+            else:
+                raise ValueError
+            return GatewayLocalWriteRequest(
+                local_write_invocation_id=row["local_write_invocation_id"],
+                kind=kind,
+                project_binding=project_binding,
+                task_binding=task_binding,
+                arguments_sha256=row["arguments_sha256"],
+                arguments_byte_count=row["arguments_byte_count"],
+                arguments_item_count=row["arguments_item_count"],
+                expected_task_version=expected_version,
+                target_status=target_status,
+                parent_task_id=row["parent_task_id"],
+                parent_expected_version=row["parent_expected_version"],
+                request_sha256=row["request_sha256"],
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            ValidationError,
+            StorageError,
+        ) as exc:
+            raise StorageError(
+                "persisted Gateway local-write request differs"
+            ) from exc
+
+    @classmethod
+    def _schema8_local_write_denial_from_row(
+        cls,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+    ) -> GatewayLocalWriteDenial:
+        try:
+            request = cls._schema8_local_write_request_from_row(row)
+            grant = (
+                None
+                if row["create_grant_id"] is None
+                else cls._schema8_create_grant_by_id(
+                    connection, row["create_grant_id"]
+                )
+            )
+            revocation = None
+            if row["reason"] == GatewayLocalWriteDenialReason.CREATE_GRANT_REVOKED.value:
+                revocation_row = connection.execute(
+                    """
+                    SELECT * FROM project_task_create_grant_revocations
+                    WHERE grant_id = ?
+                    """,
+                    (row["create_grant_id"],),
+                ).fetchone()
+                if revocation_row is None:
+                    raise ValueError
+                revocation = cls._schema8_create_grant_revocation_from_row(
+                    connection, revocation_row
+                )
+            return GatewayLocalWriteDenial(
+                denial_id=row["denial_id"],
+                request=request,
+                create_grant=grant,
+                create_grant_revocation=revocation,
+                authority_time=cls._schema8_authority_time_from_row(row),
+                reason=GatewayLocalWriteDenialReason(row["reason"]),
+                denied_at=row["denied_at"],
+                denial_sha256=row["denial_sha256"],
+                denial_schema_version=row["denial_schema_version"],
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            ValidationError,
+            StorageError,
+        ) as exc:
+            raise StorageError(
+                "persisted Gateway local-write denial differs"
+            ) from exc
+
+    @classmethod
+    def _schema8_local_write_receipt_from_row(
+        cls,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+    ) -> GatewayLocalWriteReceipt:
+        try:
+            request = cls._schema8_local_write_request_from_row(row)
+            result = GatewayLocalWriteResult(
+                kind=GatewayLocalWriteResultKind(row["result_kind"]),
+                task_event_id=row["task_event_id"],
+                task_event_sequence=row["task_event_sequence"],
+                task_id=row["result_task_id"],
+                task_status=TaskStatus(row["result_task_status"]),
+                task_version=row["result_task_version"],
+                result_sha256=row["result_sha256"],
+            )
+            authorization = None
+            if row["local_authorization_operation_id"] is not None:
+                authorization_row = connection.execute(
+                    """
+                    SELECT * FROM gateway_local_operation_authorizations
+                    WHERE operation_id = ?
+                    """,
+                    (row["local_authorization_operation_id"],),
+                ).fetchone()
+                if authorization_row is None:
+                    raise ValueError
+                authorization = cls._schema8_local_authorization_from_row(
+                    connection, authorization_row
+                )
+            grant = (
+                None
+                if row["create_grant_id"] is None
+                else cls._schema8_create_grant_by_id(
+                    connection, row["create_grant_id"]
+                )
+            )
+            receipt = GatewayLocalWriteReceipt(
+                receipt_id=row["receipt_id"],
+                request=request,
+                result=result,
+                authorization_fact=authorization,
+                create_grant=grant,
+                authority_time=cls._schema8_authority_time_from_row(row),
+                completed_at=row["completed_at"],
+                receipt_sha256=row["receipt_sha256"],
+                receipt_schema_version=row["receipt_schema_version"],
+            )
+            event = connection.execute(
+                """
+                SELECT * FROM harness_events
+                WHERE sequence = ? AND event_id = ? AND task_id = ?
+                """,
+                (
+                    result.task_event_sequence,
+                    result.task_event_id,
+                    result.task_id,
+                ),
+            ).fetchone()
+            if event is None or (
+                event["actor"] != row["actor"]
+                or event["trace_id"] != row["trace_id"]
+                or event["occurred_at"] != receipt.completed_at
+            ):
+                raise ValueError
+            payload = json.loads(event["payload_json"])
+            if request.kind is GatewayLocalWriteKind.TASK_CREATE:
+                if (
+                    event["event_type"] != "task.created"
+                    or payload != {"status": "created", "version": 0}
+                ):
+                    raise ValueError
+            else:
+                if (
+                    event["event_type"] != "task.status_changed"
+                    or not isinstance(payload, dict)
+                    or set(payload)
+                    != {"from_status", "to_status", "version"}
+                    or payload["to_status"] != result.task_status.value
+                    or payload["version"] != result.task_version
+                    or TaskStatus(payload["to_status"])
+                    not in TASK_TRANSITIONS[TaskStatus(payload["from_status"])]
+                ):
+                    raise ValueError
+            return receipt
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            json.JSONDecodeError,
+            ValidationError,
+            StorageError,
+        ) as exc:
+            raise StorageError(
+                "persisted Gateway local-write receipt differs"
+            ) from exc
+
+    @classmethod
+    def _schema8_mutation_fence_from_row(
+        cls,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+    ) -> MutationFence:
+        try:
+            fence = MutationFence(
+                fence_id=row["fence_id"],
+                invocation_id=row["invocation_id"],
+                request_sha256=row["request_sha256"],
+                binding=cls._schema7_binding_from_row(row),
+                operation_task_version=row["operation_task_version"],
+                tool_binding_sha256=row["tool_binding_sha256"],
+                required_grants_sha256=row["required_grants_sha256"],
+                required_grants_count=row["required_grants_count"],
+                terminal_transition_id=row["terminal_transition_id"],
+                terminal_transition_sha256=row["terminal_transition_sha256"],
+                outcome_sha256=row["outcome_sha256"],
+                unknown_reason=ToolUnknownReason(row["unknown_reason"]),
+                opened_at=row["opened_at"],
+                fence_sha256=row["fence_sha256"],
+                fence_schema_version=row["fence_schema_version"],
+            )
+            invocation = connection.execute(
+                "SELECT * FROM tool_invocations WHERE invocation_id = ?",
+                (fence.invocation_id,),
+            ).fetchone()
+            transition = connection.execute(
+                """
+                SELECT * FROM tool_invocation_transitions
+                WHERE transition_id = ? AND invocation_id = ?
+                """,
+                (fence.terminal_transition_id, fence.invocation_id),
+            ).fetchone()
+            outcome = connection.execute(
+                "SELECT * FROM tool_invocation_outcomes WHERE invocation_id = ?",
+                (fence.invocation_id,),
+            ).fetchone()
+            if invocation is None or transition is None or outcome is None or (
+                invocation["effect"] != ToolEffect.MUTATING.value
+                or invocation["tool_name"] != fence.tool_name
+                or invocation["request_sha256"] != fence.request_sha256
+                or invocation["project_id"] != fence.binding.project_id
+                or invocation["operation_task_id"]
+                != fence.binding.operation_task_id
+                or invocation["operation_task_version"]
+                != fence.operation_task_version
+                or invocation["stable_principal_binding_id"]
+                != fence.binding.stable_principal_binding_id
+                or invocation["principal_binding_hmac_key_id"]
+                != fence.binding.principal_binding_hmac_key_id
+                or invocation["principal_binding_hmac_sha256"]
+                != fence.binding.principal_binding_hmac_sha256
+                or invocation["execution_target_id"]
+                != fence.binding.execution_target_id
+                or invocation["workspace_root_sha256"]
+                != fence.binding.workspace_root_sha256
+                or invocation["tool_binding_sha256"]
+                != fence.tool_binding_sha256
+                or invocation["required_grants_sha256"]
+                != fence.required_grants_sha256
+                or invocation["required_grants_count"]
+                != fence.required_grants_count
+                or transition["transition_sha256"]
+                != fence.terminal_transition_sha256
+                or transition["outcome_sha256"] != fence.outcome_sha256
+                or outcome["outcome_sha256"] != fence.outcome_sha256
+                or outcome["unknown_reason"] != fence.unknown_reason.value
+                or outcome["completed_at"] != fence.opened_at
+            ):
+                raise ValueError
+            return fence
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            ValidationError,
+            StorageError,
+        ) as exc:
+            raise StorageError("persisted mutation fence differs") from exc
+
+    @classmethod
+    def _schema8_mutation_reconciliation_from_row(
+        cls,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+    ) -> MutationReconciliation:
+        fence_row = connection.execute(
+            "SELECT * FROM tool_mutation_fences WHERE fence_id = ?",
+            (row["fence_id"],),
+        ).fetchone()
+        if fence_row is None:
+            raise StorageError("mutation reconciliation fence is absent")
+        fence = cls._schema8_mutation_fence_from_row(connection, fence_row)
+        try:
+            return MutationReconciliation(
+                reconciliation_id=row["reconciliation_id"],
+                fence=fence,
+                provider_id=row["provider_id"],
+                provider_key_id=row["provider_key_id"],
+                evidence_id_sha256=row["evidence_id_sha256"],
+                nonce_sha256=row["nonce_sha256"],
+                evidence_issued_at=row["evidence_issued_at"],
+                evidence_expires_at=row["evidence_expires_at"],
+                authority_time=cls._schema8_authority_time_from_row(row),
+                reconciled_at=row["reconciled_at"],
+                reconciliation_sha256=row["reconciliation_sha256"],
+                reconciliation_schema_version=(
+                    row["reconciliation_schema_version"]
+                ),
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError(
+                "persisted mutation reconciliation differs"
+            ) from exc
+
+    @staticmethod
+    def _schema8_insert_local_write_denial(
+        connection: sqlite3.Connection,
+        denial: GatewayLocalWriteDenial,
+    ) -> None:
+        request = denial.request
+        assert request.project_binding is not None
+        connection.execute(
+            """
+            INSERT INTO gateway_local_write_denials (
+                denial_id, denial_schema_version, local_write_invocation_id,
+                wrapper_name, request_sha256, project_id,
+                stable_principal_binding_id, principal_binding_hmac_key_id,
+                principal_binding_hmac_sha256, execution_target_id,
+                workspace_root_sha256, arguments_sha256,
+                arguments_byte_count, arguments_item_count, parent_task_id,
+                parent_expected_version, create_grant_id, reason, source_now,
+                authority_time_high_water_before, effective_authority_at,
+                authority_time_high_water_after, authority_time_version,
+                denied_at, denial_sha256
+            ) VALUES (
+                :denial_id, :denial_schema_version, :local_write_invocation_id,
+                'harness_task_create', :request_sha256, :project_id,
+                :stable_principal_binding_id, :principal_binding_hmac_key_id,
+                :principal_binding_hmac_sha256, :execution_target_id,
+                :workspace_root_sha256, :arguments_sha256,
+                :arguments_byte_count, :arguments_item_count, :parent_task_id,
+                :parent_expected_version, :create_grant_id, :reason, :source_now,
+                :authority_time_high_water_before, :effective_authority_at,
+                :authority_time_high_water_after, :authority_time_version,
+                :denied_at, :denial_sha256
+            )
+            """,
+            {
+                "denial_id": denial.denial_id,
+                "denial_schema_version": denial.denial_schema_version,
+                "local_write_invocation_id": request.local_write_invocation_id,
+                "request_sha256": request.request_sha256,
+                "project_id": request.project_binding.project_id,
+                "stable_principal_binding_id": (
+                    request.project_binding.stable_principal_binding_id
+                ),
+                "principal_binding_hmac_key_id": (
+                    request.project_binding.principal_binding_hmac_key_id
+                ),
+                "principal_binding_hmac_sha256": (
+                    request.project_binding.principal_binding_hmac_sha256
+                ),
+                "execution_target_id": request.project_binding.execution_target_id,
+                "workspace_root_sha256": request.project_binding.workspace_root_sha256,
+                "arguments_sha256": request.arguments_sha256,
+                "arguments_byte_count": request.arguments_byte_count,
+                "arguments_item_count": request.arguments_item_count,
+                "parent_task_id": request.parent_task_id,
+                "parent_expected_version": request.parent_expected_version,
+                "create_grant_id": (
+                    None if denial.create_grant is None else denial.create_grant.grant_id
+                ),
+                "reason": denial.reason.value,
+                "source_now": denial.authority_time.source_now,
+                "authority_time_high_water_before": (
+                    denial.authority_time.authority_time_high_water_before
+                ),
+                "effective_authority_at": (
+                    denial.authority_time.effective_authority_at
+                ),
+                "authority_time_high_water_after": (
+                    denial.authority_time.authority_time_high_water_after
+                ),
+                "authority_time_version": denial.authority_time.authority_time_version,
+                "denied_at": denial.denied_at,
+                "denial_sha256": denial.denial_sha256,
+            },
+        )
+
+    @staticmethod
+    def _schema8_insert_local_write_receipt(
+        connection: sqlite3.Connection,
+        receipt: GatewayLocalWriteReceipt,
+        *,
+        actor: str,
+        trace_id: str,
+    ) -> None:
+        request = receipt.request
+        binding = request.project_binding or request.task_binding
+        assert binding is not None
+        connection.execute(
+            """
+            INSERT INTO gateway_local_write_receipts (
+                receipt_id, receipt_schema_version, local_write_invocation_id,
+                wrapper_name, request_sha256, project_id,
+                stable_principal_binding_id, principal_binding_hmac_key_id,
+                principal_binding_hmac_sha256, execution_target_id,
+                workspace_root_sha256, arguments_sha256,
+                arguments_byte_count, arguments_item_count, operation_task_id,
+                expected_operation_task_version, target_status, parent_task_id,
+                parent_expected_version, create_grant_id,
+                local_authorization_operation_id, task_event_id,
+                task_event_sequence, result_kind, result_task_id,
+                result_task_status, result_task_version, result_sha256,
+                source_now, authority_time_high_water_before,
+                effective_authority_at, authority_time_high_water_after,
+                authority_time_version, actor, trace_id, completed_at,
+                receipt_sha256
+            ) VALUES (
+                :receipt_id, :receipt_schema_version, :local_write_invocation_id,
+                :wrapper_name, :request_sha256, :project_id,
+                :stable_principal_binding_id, :principal_binding_hmac_key_id,
+                :principal_binding_hmac_sha256, :execution_target_id,
+                :workspace_root_sha256, :arguments_sha256,
+                :arguments_byte_count, :arguments_item_count, :operation_task_id,
+                :expected_operation_task_version, :target_status, :parent_task_id,
+                :parent_expected_version, :create_grant_id,
+                :local_authorization_operation_id, :task_event_id,
+                :task_event_sequence, :result_kind, :result_task_id,
+                :result_task_status, :result_task_version, :result_sha256,
+                :source_now, :authority_time_high_water_before,
+                :effective_authority_at, :authority_time_high_water_after,
+                :authority_time_version, :actor, :trace_id, :completed_at,
+                :receipt_sha256
+            )
+            """,
+            {
+                "receipt_id": receipt.receipt_id,
+                "receipt_schema_version": receipt.receipt_schema_version,
+                "local_write_invocation_id": request.local_write_invocation_id,
+                "wrapper_name": (
+                    "harness_task_create"
+                    if request.kind is GatewayLocalWriteKind.TASK_CREATE
+                    else "harness_task_transition"
+                ),
+                "request_sha256": request.request_sha256,
+                "project_id": binding.project_id,
+                "stable_principal_binding_id": binding.stable_principal_binding_id,
+                "principal_binding_hmac_key_id": (
+                    binding.principal_binding_hmac_key_id
+                ),
+                "principal_binding_hmac_sha256": (
+                    binding.principal_binding_hmac_sha256
+                ),
+                "execution_target_id": binding.execution_target_id,
+                "workspace_root_sha256": binding.workspace_root_sha256,
+                "arguments_sha256": request.arguments_sha256,
+                "arguments_byte_count": request.arguments_byte_count,
+                "arguments_item_count": request.arguments_item_count,
+                "operation_task_id": receipt.result.task_id,
+                "expected_operation_task_version": request.expected_task_version,
+                "target_status": (
+                    None
+                    if request.target_status is None
+                    else request.target_status.value
+                ),
+                "parent_task_id": request.parent_task_id,
+                "parent_expected_version": request.parent_expected_version,
+                "create_grant_id": (
+                    None if receipt.create_grant is None else receipt.create_grant.grant_id
+                ),
+                "local_authorization_operation_id": (
+                    None
+                    if receipt.authorization_fact is None
+                    else receipt.authorization_fact.operation_id
+                ),
+                "task_event_id": receipt.result.task_event_id,
+                "task_event_sequence": receipt.result.task_event_sequence,
+                "result_kind": receipt.result.kind.value,
+                "result_task_id": receipt.result.task_id,
+                "result_task_status": receipt.result.task_status.value,
+                "result_task_version": receipt.result.task_version,
+                "result_sha256": receipt.result.result_sha256,
+                "source_now": receipt.authority_time.source_now,
+                "authority_time_high_water_before": (
+                    receipt.authority_time.authority_time_high_water_before
+                ),
+                "effective_authority_at": (
+                    receipt.authority_time.effective_authority_at
+                ),
+                "authority_time_high_water_after": (
+                    receipt.authority_time.authority_time_high_water_after
+                ),
+                "authority_time_version": receipt.authority_time.authority_time_version,
+                "actor": actor,
+                "trace_id": trace_id,
+                "completed_at": receipt.completed_at,
+                "receipt_sha256": receipt.receipt_sha256,
+            },
+        )
+
+    def read_gateway_local_write_receipt(
+        self, local_write_invocation_id: str
+    ) -> GatewayLocalWriteReceipt | None:
+        connection = self._require_schema8_ready()
+        try:
+            row = connection.execute(
+                """
+                SELECT * FROM gateway_local_write_receipts
+                WHERE local_write_invocation_id = ?
+                """,
+                (local_write_invocation_id,),
+            ).fetchone()
+            return (
+                None
+                if row is None
+                else self._schema8_local_write_receipt_from_row(connection, row)
+            )
+        except (StorageError, ValidationError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("Gateway local-write receipt lookup failed") from exc
+
+    def _schema8_persist_create_denial(
+        self,
+        connection: sqlite3.Connection,
+        request: GatewayLocalWriteRequest,
+        *,
+        authority_time: AuthorityTime,
+        reason: GatewayLocalWriteDenialReason,
+        grant: ProjectTaskCreateGrant | None,
+        revocation: ProjectTaskCreateGrantRevocation | None,
+    ) -> GatewayLocalWriteDenial:
+        denial_count = connection.execute(
+            """
+            SELECT count(*) FROM gateway_local_write_denials
+            WHERE project_id = ?
+            """,
+            (request.project_binding.project_id,),
+        ).fetchone()[0]
+        if denial_count >= MAX_GATEWAY_LOCAL_WRITE_DENIALS_PER_PROJECT:
+            raise ToolBrokerError(ToolFailureCode.QUOTA_EXCEEDED)
+        denial_id = str(uuid4())
+        denial_sha256 = compute_gateway_local_write_denial_sha256(
+            denial_id=denial_id,
+            request=request,
+            create_grant=grant,
+            create_grant_revocation=revocation,
+            authority_time=authority_time,
+            reason=reason,
+            denied_at=authority_time.effective_authority_at,
+        )
+        denial = GatewayLocalWriteDenial(
+            denial_id=denial_id,
+            request=request,
+            create_grant=grant,
+            create_grant_revocation=revocation,
+            authority_time=authority_time,
+            reason=reason,
+            denied_at=authority_time.effective_authority_at,
+            denial_sha256=denial_sha256,
+        )
+        self._schema8_insert_local_write_denial(connection, denial)
+        self._schema7_advance_authority_time(
+            connection,
+            authority_time,
+            last_fact_kind="gateway_local_write_denial",
+            last_fact_id=denial.denial_id,
+            last_fact_sha256=denial.denial_sha256,
+        )
+        return denial
+
+    def create_task_with_gateway_receipt(
+        self,
+        request: GatewayLocalWriteRequest,
+        *,
+        workspace_root_id: str,
+        workspace_root: str,
+        title: str,
+        objective: str,
+        actor: str,
+        trace_id: str,
+        trusted_clock: Callable[[], str],
+    ) -> GatewayLocalWriteReceipt | GatewayLocalWriteDenial:
+        """Consume one exact create grant with the task, event, and receipt."""
+
+        self._require_schema8_ready()
+        if (
+            not isinstance(request, GatewayLocalWriteRequest)
+            or request.kind is not GatewayLocalWriteKind.TASK_CREATE
+            or request.project_binding is None
+            or not callable(trusted_clock)
+        ):
+            raise ValidationError("request", "must be one task-create request")
+        argument_value: dict[str, object] = {
+            "objective": objective,
+            "title": title,
+            "workspace_root_id": workspace_root_id,
+        }
+        if request.parent_task_id is not None:
+            argument_value["parent_task_id"] = request.parent_task_id
+            argument_value["parent_expected_version"] = (
+                request.parent_expected_version
+            )
+        try:
+            _, actual_sha256, actual_bytes, actual_items = tool_argument_facts(
+                json.dumps(
+                    argument_value,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+            )
+        except (TypeError, ValueError, ValidationError) as exc:
+            raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS) from exc
+        if (
+            actual_sha256,
+            actual_bytes,
+            actual_items,
+        ) != (
+            request.arguments_sha256,
+            request.arguments_byte_count,
+            request.arguments_item_count,
+        ):
+            raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+        try:
+            with self._transaction() as connection:
+                existing_row = connection.execute(
+                    """
+                    SELECT * FROM gateway_local_write_receipts
+                    WHERE local_write_invocation_id = ?
+                    """,
+                    (request.local_write_invocation_id,),
+                ).fetchone()
+                if existing_row is not None:
+                    existing = self._schema8_local_write_receipt_from_row(
+                        connection, existing_row
+                    )
+                    if existing.request != request:
+                        raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                    return existing
+
+                denial_count = connection.execute(
+                    """
+                    SELECT count(*) FROM gateway_local_write_denials
+                    WHERE project_id = ?
+                    """,
+                    (request.project_binding.project_id,),
+                ).fetchone()[0]
+                if denial_count >= MAX_GATEWAY_LOCAL_WRITE_DENIALS_PER_PROJECT:
+                    raise ToolBrokerError(ToolFailureCode.QUOTA_EXCEEDED)
+
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, source_now
+                )
+                receipt_count = connection.execute(
+                    """
+                    SELECT count(*) FROM gateway_local_write_receipts
+                    WHERE project_id = ?
+                    """,
+                    (request.project_binding.project_id,),
+                ).fetchone()[0]
+                if receipt_count >= MAX_GATEWAY_LOCAL_WRITE_RECEIPTS_PER_PROJECT:
+                    return self._schema8_persist_create_denial(
+                        connection,
+                        request,
+                        authority_time=authority_time,
+                        reason=GatewayLocalWriteDenialReason.QUOTA,
+                        grant=None,
+                        revocation=None,
+                    )
+
+                grant_row = connection.execute(
+                    """
+                    SELECT * FROM project_task_create_grants
+                    WHERE create_invocation_id = ?
+                    """,
+                    (request.local_write_invocation_id,),
+                ).fetchone()
+                if grant_row is None:
+                    return self._schema8_persist_create_denial(
+                        connection,
+                        request,
+                        authority_time=authority_time,
+                        reason=GatewayLocalWriteDenialReason.CREATE_GRANT_REQUIRED,
+                        grant=None,
+                        revocation=None,
+                    )
+                grant = self._schema8_create_grant_from_row(grant_row)
+                if (
+                    grant.create_request_sha256 != request.request_sha256
+                    or grant.binding != request.project_binding
+                ):
+                    raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                revocation_row = connection.execute(
+                    """
+                    SELECT * FROM project_task_create_grant_revocations
+                    WHERE grant_id = ?
+                    """,
+                    (grant.grant_id,),
+                ).fetchone()
+                if revocation_row is not None:
+                    revocation = self._schema8_create_grant_revocation_from_row(
+                        connection, revocation_row
+                    )
+                    if revocation.revoked_at <= authority_time.effective_authority_at:
+                        return self._schema8_persist_create_denial(
+                            connection,
+                            request,
+                            authority_time=authority_time,
+                            reason=GatewayLocalWriteDenialReason.CREATE_GRANT_REVOKED,
+                            grant=grant,
+                            revocation=revocation,
+                        )
+                if not grant.is_effective_at(authority_time.effective_authority_at):
+                    return self._schema8_persist_create_denial(
+                        connection,
+                        request,
+                        authority_time=authority_time,
+                        reason=GatewayLocalWriteDenialReason.CREATE_GRANT_EXPIRED,
+                        grant=grant,
+                        revocation=None,
+                    )
+
+                if request.parent_task_id is not None:
+                    parent_row = connection.execute(
+                        "SELECT * FROM tasks WHERE task_id = ?",
+                        (request.parent_task_id,),
+                    ).fetchone()
+                    if parent_row is None:
+                        raise InvalidParentTaskError(request.parent_task_id)
+                    parent = self._task_from_row(parent_row)
+                    if parent.version != request.parent_expected_version:
+                        raise OptimisticConflictError(
+                            parent.task_id,
+                            request.parent_expected_version,
+                            parent.version,
+                        )
+                    if workspace_root_resource_sha256(parent.workspace_root) != (
+                        request.project_binding.workspace_root_sha256
+                    ):
+                        raise InvalidParentTaskError(request.parent_task_id)
+
+                completed_at = authority_time.effective_authority_at
+                task = TaskRecord(
+                    task_id=str(uuid4()),
+                    workspace_root=workspace_root,
+                    title=title,
+                    objective=objective,
+                    parent_task_id=request.parent_task_id,
+                    status=TaskStatus.CREATED,
+                    version=0,
+                    created_at=completed_at,
+                    updated_at=completed_at,
+                )
+                if workspace_root_resource_sha256(task.workspace_root) != (
+                    request.project_binding.workspace_root_sha256
+                ):
+                    raise ValidationError(
+                        "workspace_root", "does not match the project binding"
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO tasks (
+                        task_id, workspace_root, title, objective, parent_task_id,
+                        status, version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        task.task_id,
+                        task.workspace_root,
+                        task.title,
+                        task.objective,
+                        task.parent_task_id,
+                        task.status.value,
+                        task.version,
+                        task.created_at,
+                        task.updated_at,
+                    ),
+                )
+                event = self._insert_event(
+                    connection,
+                    event_id=str(uuid4()),
+                    task_id=task.task_id,
+                    event_type="task.created",
+                    actor=actor,
+                    trace_id=trace_id,
+                    parent_event_id=None,
+                    payload_json=canonicalize_event_payload(
+                        {"status": TaskStatus.CREATED.value, "version": 0}
+                    ),
+                    occurred_at=completed_at,
+                    schema_version=EVENT_SCHEMA_VERSION,
+                )
+                result_sha256 = compute_gateway_local_write_result_sha256(
+                    kind=GatewayLocalWriteResultKind.TASK_CREATED,
+                    task_event_id=event.event_id,
+                    task_event_sequence=event.sequence,
+                    task_id=task.task_id,
+                    task_status=task.status,
+                    task_version=task.version,
+                )
+                result = GatewayLocalWriteResult(
+                    kind=GatewayLocalWriteResultKind.TASK_CREATED,
+                    task_event_id=event.event_id,
+                    task_event_sequence=event.sequence,
+                    task_id=task.task_id,
+                    task_status=task.status,
+                    task_version=task.version,
+                    result_sha256=result_sha256,
+                )
+                receipt_id = str(uuid4())
+                receipt_sha256 = compute_gateway_local_write_receipt_sha256(
+                    receipt_id=receipt_id,
+                    request=request,
+                    result=result,
+                    authorization_fact=None,
+                    create_grant=grant,
+                    authority_time=authority_time,
+                    completed_at=completed_at,
+                )
+                receipt = GatewayLocalWriteReceipt(
+                    receipt_id=receipt_id,
+                    request=request,
+                    result=result,
+                    authorization_fact=None,
+                    create_grant=grant,
+                    authority_time=authority_time,
+                    completed_at=completed_at,
+                    receipt_sha256=receipt_sha256,
+                )
+                self._schema8_insert_local_write_receipt(
+                    connection, receipt, actor=actor, trace_id=trace_id
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    authority_time,
+                    last_fact_kind="gateway_local_write_receipt",
+                    last_fact_id=receipt.receipt_id,
+                    last_fact_sha256=receipt.receipt_sha256,
+                )
+                return receipt
+        except (
+            InvalidParentTaskError,
+            OptimisticConflictError,
+            StorageError,
+            ToolBrokerError,
+            ValidationError,
+        ):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Gateway task-create transaction failed") from exc
+
+    def transition_task_with_gateway_receipt(
+        self,
+        request: GatewayLocalWriteRequest,
+        *,
+        actor: str,
+        trace_id: str,
+        authorize: Callable[..., object],
+    ) -> GatewayLocalWriteReceipt | GatewayLocalAuthorizationFact | ToolAuthorizationBlock:
+        """Authorize and commit one task transition in the same transaction."""
+
+        self._require_schema8_ready()
+        if (
+            not isinstance(request, GatewayLocalWriteRequest)
+            or request.kind is not GatewayLocalWriteKind.TASK_TRANSITION
+            or request.task_binding is None
+            or request.expected_task_version is None
+            or request.target_status is None
+            or not callable(authorize)
+        ):
+            raise ValidationError("request", "must be one task-transition request")
+        try:
+            with self._transaction() as connection:
+                existing_row = connection.execute(
+                    """
+                    SELECT * FROM gateway_local_write_receipts
+                    WHERE local_write_invocation_id = ?
+                    """,
+                    (request.local_write_invocation_id,),
+                ).fetchone()
+                if existing_row is not None:
+                    existing = self._schema8_local_write_receipt_from_row(
+                        connection, existing_row
+                    )
+                    if existing.request != request:
+                        raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                    return existing
+
+                required = (
+                    TaskCapabilityGrant(
+                        TaskCapability.TASK_WRITE,
+                        AuthorityResourceKind.OPERATION_TASK,
+                        operation_task_resource_sha256(
+                            request.task_binding.operation_task_id
+                        ),
+                    ),
+                )
+                prior_authorization_row = connection.execute(
+                    """
+                    SELECT * FROM gateway_local_operation_authorizations
+                    WHERE operation_id = ?
+                    """,
+                    (request.local_write_invocation_id,),
+                ).fetchone()
+                if prior_authorization_row is not None:
+                    prior = self._schema8_local_authorization_from_row(
+                        connection, prior_authorization_row
+                    )
+                    if (
+                        prior.operation_kind
+                        is not GatewayLocalOperationKind.TASK_TRANSITION
+                        or prior.wrapper_name != "harness_task_transition"
+                        or prior.request_sha256 != request.request_sha256
+                        or prior.binding != request.task_binding
+                        or prior.operation_task_version
+                        != request.expected_task_version
+                        or prior.required_grants != required
+                    ):
+                        raise ToolBrokerError(
+                            ToolFailureCode.IDEMPOTENCY_CONFLICT
+                        )
+                    if prior.allowed:
+                        raise StorageError(
+                            "task-transition allow fact has no receipt"
+                        )
+                    return prior
+
+                task_row = connection.execute(
+                    "SELECT * FROM tasks WHERE task_id = ?",
+                    (request.task_binding.operation_task_id,),
+                ).fetchone()
+                if task_row is None:
+                    raise TaskNotFoundError(request.task_binding.operation_task_id)
+                task = self._task_from_row(task_row)
+                if (
+                    task.version != request.expected_task_version
+                    or workspace_root_resource_sha256(task.workspace_root)
+                    != request.task_binding.workspace_root_sha256
+                ):
+                    raise OptimisticConflictError(
+                        task.task_id,
+                        request.expected_task_version,
+                        task.version,
+                    )
+                if request.target_status not in TASK_TRANSITIONS[task.status]:
+                    raise ToolBrokerError(
+                        ToolFailureCode.INVALID_ARGUMENTS
+                    )
+                task_authorization_count = connection.execute(
+                    """
+                    SELECT count(*) FROM gateway_local_operation_authorizations
+                    WHERE operation_task_id = ?
+                    """,
+                    (task.task_id,),
+                ).fetchone()[0]
+                global_authorization_count = connection.execute(
+                    "SELECT count(*) FROM gateway_local_operation_authorizations"
+                ).fetchone()[0]
+                if (
+                    task_authorization_count
+                    >= MAX_GATEWAY_LOCAL_AUTHORIZATIONS_PER_TASK
+                    or global_authorization_count
+                    >= MAX_GATEWAY_LOCAL_AUTHORIZATIONS_GLOBAL
+                ):
+                    raise ToolBrokerError(ToolFailureCode.QUOTA_EXCEEDED)
+                receipt_count = connection.execute(
+                    """
+                    SELECT count(*) FROM gateway_local_write_receipts
+                    WHERE project_id = ?
+                    """,
+                    (request.task_binding.project_id,),
+                ).fetchone()[0]
+                if receipt_count >= MAX_GATEWAY_LOCAL_WRITE_RECEIPTS_PER_PROJECT:
+                    raise ToolBrokerError(ToolFailureCode.QUOTA_EXCEEDED)
+
+                returned = authorize(
+                    operation_id=request.local_write_invocation_id,
+                    operation_kind=GatewayLocalOperationKind.TASK_TRANSITION,
+                    wrapper_name="harness_task_transition",
+                    request_sha256=request.request_sha256,
+                    operation_task_id=task.task_id,
+                    operation_task_version=task.version,
+                    required_grants=required,
+                )
+                if isinstance(returned, ToolAuthorizationBlock):
+                    return returned
+                if not isinstance(returned, GatewayLocalAuthorizationFact):
+                    raise StorageError(
+                        "task-transition authority callback returned invalid facts"
+                    )
+                fact = returned
+                if (
+                    fact.operation_id != request.local_write_invocation_id
+                    or fact.operation_kind is not GatewayLocalOperationKind.TASK_TRANSITION
+                    or fact.wrapper_name != "harness_task_transition"
+                    or fact.request_sha256 != request.request_sha256
+                    or fact.binding != request.task_binding
+                    or fact.operation_task_version != task.version
+                    or fact.required_grants != required
+                ):
+                    raise StorageError(
+                        "task-transition authority is not request-bound"
+                    )
+                self._schema7_require_authority_time(
+                    connection, fact.authority_time
+                )
+                self._schema8_insert_local_authorization(connection, fact)
+                if not fact.allowed:
+                    self._schema7_advance_authority_time(
+                        connection,
+                        fact.authority_time,
+                        last_fact_kind="gateway_local_authorization",
+                        last_fact_id=fact.operation_id,
+                        last_fact_sha256=fact.fact_sha256,
+                    )
+                    return fact
+
+                updated = replace(
+                    task,
+                    status=request.target_status,
+                    version=task.version + 1,
+                    updated_at=fact.authority_time.effective_authority_at,
+                )
+                cursor = connection.execute(
+                    """
+                    UPDATE tasks
+                    SET status = ?, version = ?, updated_at = ?
+                    WHERE task_id = ? AND version = ? AND status = ?
+                    """,
+                    (
+                        updated.status.value,
+                        updated.version,
+                        updated.updated_at,
+                        task.task_id,
+                        task.version,
+                        task.status.value,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                event = self._insert_event(
+                    connection,
+                    event_id=str(uuid4()),
+                    task_id=task.task_id,
+                    event_type="task.status_changed",
+                    actor=actor,
+                    trace_id=trace_id,
+                    parent_event_id=None,
+                    payload_json=canonicalize_event_payload(
+                        {
+                            "from_status": task.status.value,
+                            "to_status": updated.status.value,
+                            "version": updated.version,
+                        }
+                    ),
+                    occurred_at=updated.updated_at,
+                    schema_version=EVENT_SCHEMA_VERSION,
+                )
+                result_sha256 = compute_gateway_local_write_result_sha256(
+                    kind=GatewayLocalWriteResultKind.TASK_TRANSITIONED,
+                    task_event_id=event.event_id,
+                    task_event_sequence=event.sequence,
+                    task_id=updated.task_id,
+                    task_status=updated.status,
+                    task_version=updated.version,
+                )
+                result = GatewayLocalWriteResult(
+                    kind=GatewayLocalWriteResultKind.TASK_TRANSITIONED,
+                    task_event_id=event.event_id,
+                    task_event_sequence=event.sequence,
+                    task_id=updated.task_id,
+                    task_status=updated.status,
+                    task_version=updated.version,
+                    result_sha256=result_sha256,
+                )
+                receipt_id = str(uuid4())
+                receipt_sha256 = compute_gateway_local_write_receipt_sha256(
+                    receipt_id=receipt_id,
+                    request=request,
+                    result=result,
+                    authorization_fact=fact,
+                    create_grant=None,
+                    authority_time=fact.authority_time,
+                    completed_at=fact.authority_time.effective_authority_at,
+                )
+                receipt = GatewayLocalWriteReceipt(
+                    receipt_id=receipt_id,
+                    request=request,
+                    result=result,
+                    authorization_fact=fact,
+                    create_grant=None,
+                    authority_time=fact.authority_time,
+                    completed_at=fact.authority_time.effective_authority_at,
+                    receipt_sha256=receipt_sha256,
+                )
+                self._schema8_insert_local_write_receipt(
+                    connection, receipt, actor=actor, trace_id=trace_id
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    fact.authority_time,
+                    last_fact_kind="gateway_local_write_receipt",
+                    last_fact_id=receipt.receipt_id,
+                    last_fact_sha256=receipt.receipt_sha256,
+                )
+                return receipt
+        except (
+            OptimisticConflictError,
+            StorageError,
+            TaskNotFoundError,
+            ToolBrokerError,
+            ValidationError,
+        ):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Gateway task-transition transaction failed") from exc
+
+    def read_mutation_fence(
+        self, invocation_id: str
+    ) -> MutationFence | None:
+        connection = self._require_schema8_ready()
+        try:
+            row = connection.execute(
+                """
+                SELECT * FROM tool_mutation_fences
+                WHERE invocation_id = ?
+                """,
+                (invocation_id,),
+            ).fetchone()
+            return (
+                None
+                if row is None
+                else self._schema8_mutation_fence_from_row(connection, row)
+            )
+        except (StorageError, ValidationError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("mutation fence lookup failed") from exc
+
+    def _reconcile_mutation_fence(
+        self,
+        evidence: MutationReconciliationEvidence,
+        *,
+        trusted_clock: Callable[[], str],
+    ) -> MutationReconciliation:
+        """Close one fence from verified evidence under monotonic authority time."""
+
+        self._require_schema8_ready()
+        if not isinstance(evidence, MutationReconciliationEvidence) or not callable(
+            trusted_clock
+        ):
+            raise ValidationError(
+                "reconciliation", "contains invalid verified evidence"
+            )
+        try:
+            with self._transaction() as connection:
+                existing_row = connection.execute(
+                    """
+                    SELECT * FROM tool_mutation_reconciliations
+                    WHERE evidence_id_sha256 = ?
+                    """,
+                    (evidence.evidence_id_sha256,),
+                ).fetchone()
+                if existing_row is not None:
+                    existing = self._schema8_mutation_reconciliation_from_row(
+                        connection, existing_row
+                    )
+                    if (
+                        existing.fence.fence_id != evidence.fence_id
+                        or existing.fence.fence_sha256 != evidence.fence_sha256
+                        or existing.fence.invocation_id != evidence.invocation_id
+                        or existing.original_outcome_sha256
+                        != evidence.original_outcome_sha256
+                        or existing.provider_id != evidence.provider_id
+                        or existing.provider_key_id != evidence.provider_key_id
+                        or existing.nonce_sha256 != evidence.nonce_sha256
+                        or existing.evidence_issued_at
+                        != evidence.evidence_issued_at
+                        or existing.evidence_expires_at
+                        != evidence.evidence_expires_at
+                    ):
+                        raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                    return existing
+                fence_row = connection.execute(
+                    "SELECT * FROM tool_mutation_fences WHERE fence_id = ?",
+                    (evidence.fence_id,),
+                ).fetchone()
+                if fence_row is None:
+                    raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS)
+                fence = self._schema8_mutation_fence_from_row(
+                    connection, fence_row
+                )
+                if (
+                    fence.fence_sha256 != evidence.fence_sha256
+                    or fence.invocation_id != evidence.invocation_id
+                    or fence.outcome_sha256
+                    != evidence.original_outcome_sha256
+                ):
+                    raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                prior = connection.execute(
+                    """
+                    SELECT * FROM tool_mutation_reconciliations
+                    WHERE fence_id = ?
+                    """,
+                    (fence.fence_id,),
+                ).fetchone()
+                if prior is not None:
+                    raise ToolBrokerError(ToolFailureCode.REPLAY_FORBIDDEN)
+                source_now = self._schema7_read_trusted_clock(
+                    trusted_clock=trusted_clock, source_now=None
+                )
+                authority_time = self._schema7_capture_authority_time(
+                    connection, source_now
+                )
+                self._schema8_require_evidence_time(
+                    evidence_issued_at=evidence.evidence_issued_at,
+                    evidence_expires_at=evidence.evidence_expires_at,
+                    effective_at=authority_time.effective_authority_at,
+                )
+                values = {
+                    "reconciliation_id": str(uuid4()),
+                    "fence": fence,
+                    "provider_id": evidence.provider_id,
+                    "provider_key_id": evidence.provider_key_id,
+                    "evidence_id_sha256": evidence.evidence_id_sha256,
+                    "nonce_sha256": evidence.nonce_sha256,
+                    "evidence_issued_at": evidence.evidence_issued_at,
+                    "evidence_expires_at": evidence.evidence_expires_at,
+                    "authority_time": authority_time,
+                    "reconciled_at": authority_time.effective_authority_at,
+                }
+                reconciliation = MutationReconciliation(
+                    **values,
+                    reconciliation_sha256=(
+                        compute_mutation_reconciliation_sha256(**values)
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO tool_mutation_reconciliations (
+                        reconciliation_id, reconciliation_schema_version,
+                        fence_id, provider_id, provider_key_id,
+                        evidence_id_sha256, nonce_sha256,
+                        evidence_issued_at, evidence_expires_at, source_now,
+                        authority_time_high_water_before,
+                        effective_authority_at, authority_time_high_water_after,
+                        authority_time_version, reconciled_at,
+                        reconciliation_sha256
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        reconciliation.reconciliation_id,
+                        reconciliation.reconciliation_schema_version,
+                        fence.fence_id,
+                        reconciliation.provider_id,
+                        reconciliation.provider_key_id,
+                        reconciliation.evidence_id_sha256,
+                        reconciliation.nonce_sha256,
+                        reconciliation.evidence_issued_at,
+                        reconciliation.evidence_expires_at,
+                        reconciliation.authority_time.source_now,
+                        reconciliation.authority_time.authority_time_high_water_before,
+                        reconciliation.authority_time.effective_authority_at,
+                        reconciliation.authority_time.authority_time_high_water_after,
+                        reconciliation.authority_time.authority_time_version,
+                        reconciliation.reconciled_at,
+                        reconciliation.reconciliation_sha256,
+                    ),
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    authority_time,
+                    last_fact_kind="mutation_reconciliation",
+                    last_fact_id=reconciliation.reconciliation_id,
+                    last_fact_sha256=reconciliation.reconciliation_sha256,
+                )
+                return reconciliation
+        except (StorageError, ToolBrokerError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.REPLAY_FORBIDDEN) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("mutation reconciliation transaction failed") from exc
+
+    def authorize_gateway_local_operation(
+        self,
+        *,
+        operation_id: str,
+        operation_kind: GatewayLocalOperationKind,
+        wrapper_name: str,
+        request_sha256: str,
+        operation_task_id: str,
+        expected_operation_task_version: int | None,
+        required_grants: tuple[TaskCapabilityGrant, ...],
+        authorize: Callable[..., object],
+    ) -> GatewayLocalAuthorizationFact | ToolAuthorizationBlock:
+        """Persist one local operation authority result before disclosure."""
+
+        self._require_schema8_ready()
+        if (
+            not callable(authorize)
+            or not isinstance(operation_kind, GatewayLocalOperationKind)
+            or type(wrapper_name) is not str
+            or type(request_sha256) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", request_sha256) is None
+            or type(operation_task_id) is not str
+            or (
+                expected_operation_task_version is not None
+                and (
+                    type(expected_operation_task_version) is not int
+                    or expected_operation_task_version < 0
+                )
+            )
+        ):
+            raise ValidationError(
+                "local_authorization", "contains invalid operation facts"
+            )
+        required, _, _, _ = task_capability_grant_facts(
+            required_grants, require_nonempty=True
+        )
+        try:
+            with self._transaction() as connection:
+                if connection.execute(
+                    """
+                    SELECT 1 FROM gateway_local_operation_authorizations
+                    WHERE operation_id = ?
+                    """,
+                    (operation_id,),
+                ).fetchone() is not None:
+                    raise StorageError("local authorization operation ID was reused")
+                task_authorization_count = connection.execute(
+                    """
+                    SELECT count(*)
+                    FROM gateway_local_operation_authorizations
+                    WHERE operation_task_id = ?
+                    """,
+                    (operation_task_id,),
+                ).fetchone()[0]
+                global_authorization_count = connection.execute(
+                    "SELECT count(*) FROM gateway_local_operation_authorizations"
+                ).fetchone()[0]
+                if (
+                    task_authorization_count
+                    >= MAX_GATEWAY_LOCAL_AUTHORIZATIONS_PER_TASK
+                    or global_authorization_count
+                    >= MAX_GATEWAY_LOCAL_AUTHORIZATIONS_GLOBAL
+                ):
+                    raise ToolBrokerError(ToolFailureCode.QUOTA_EXCEEDED)
+                task_row = connection.execute(
+                    "SELECT * FROM tasks WHERE task_id = ?",
+                    (operation_task_id,),
+                ).fetchone()
+                if task_row is None:
+                    raise TaskNotFoundError(operation_task_id)
+                task = self._task_from_row(task_row)
+                if (
+                    expected_operation_task_version is not None
+                    and expected_operation_task_version != task.version
+                ):
+                    raise OptimisticConflictError(
+                        task.task_id,
+                        expected_operation_task_version,
+                        task.version,
+                    )
+                returned = authorize(
+                    operation_id=operation_id,
+                    operation_kind=operation_kind,
+                    wrapper_name=wrapper_name,
+                    request_sha256=request_sha256,
+                    operation_task_id=operation_task_id,
+                    operation_task_version=task.version,
+                    required_grants=required,
+                )
+                if isinstance(returned, ToolAuthorizationBlock):
+                    return returned
+                if not isinstance(returned, GatewayLocalAuthorizationFact):
+                    raise StorageError(
+                        "local authority callback returned an invalid fact"
+                    )
+                fact = returned
+                if (
+                    fact.operation_id != operation_id
+                    or fact.operation_kind is not operation_kind
+                    or fact.wrapper_name != wrapper_name
+                    or fact.request_sha256 != request_sha256
+                    or fact.binding.operation_task_id != task.task_id
+                    or fact.operation_task_version != task.version
+                    or fact.binding.workspace_root_sha256
+                    != workspace_root_resource_sha256(task.workspace_root)
+                    or fact.required_grants != required
+                ):
+                    raise StorageError(
+                        "local authority fact is not transaction-bound"
+                    )
+                self._schema7_require_authority_time(
+                    connection, fact.authority_time
+                )
+                self._schema8_insert_local_authorization(
+                    connection,
+                    fact,
+                )
+                self._schema7_advance_authority_time(
+                    connection,
+                    fact.authority_time,
+                    last_fact_kind="gateway_local_authorization",
+                    last_fact_id=fact.operation_id,
+                    last_fact_sha256=fact.fact_sha256,
+                )
+                return fact
+        except (
+            OptimisticConflictError,
+            StorageError,
+            TaskNotFoundError,
+            ValidationError,
+        ):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise StorageError("local authorization invariant failed") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("local authorization transaction failed") from exc
+
+    @staticmethod
     def _schema7_tool_invocation_from_row(row: sqlite3.Row) -> ToolInvocation:
         try:
             return ToolInvocation(
@@ -8685,6 +10860,35 @@ class SQLiteStorage:
             del canonical_arguments
         except ValidationError as exc:
             raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS) from exc
+        allowed_read = binding.effect is ToolEffect.READ_ONLY
+        allowed_e4_mutation = (
+            binding.effect is ToolEffect.MUTATING
+            and binding.adapter_id == ToolAdapterId.CODING_TOOLS_VPS.value
+            and binding.tool_name == "coding_apply_patch"
+            and request.tool_name == "coding_apply_patch"
+            and request.retry_of_invocation_id is None
+            and binding.required_grants
+            == tuple(
+                sorted(
+                    (
+                        TaskCapabilityGrant(
+                            TaskCapability.TASK_READ,
+                            AuthorityResourceKind.OPERATION_TASK,
+                            operation_task_resource_sha256(
+                                request.operation_task_id
+                            ),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.WORKSPACE_WRITE,
+                            AuthorityResourceKind.WORKSPACE_ROOT,
+                            principal_binding.workspace_root_sha256,
+                        ),
+                    )
+                )
+            )
+        )
+        if allowed_e4_mutation:
+            self._require_schema8_ready()
         if (
             (checked_sha, checked_bytes, checked_items)
             != (arguments_sha256, arguments_byte_count, arguments_item_count)
@@ -8697,7 +10901,7 @@ class SQLiteStorage:
                 ToolAdapterId.OFFLINE_FAKE.value,
                 ToolAdapterId.CODING_TOOLS_VPS.value,
             }
-            or binding.effect is not ToolEffect.READ_ONLY
+            or not (allowed_read or allowed_e4_mutation)
             or binding.execution_target_id != principal_binding.execution_target_id
             or request.tool_name != binding.tool_name
         ):
@@ -8729,6 +10933,39 @@ class SQLiteStorage:
                     != workspace_root_resource_sha256(task.workspace_root)
                 ):
                     raise ToolBrokerError(ToolFailureCode.INGRESS_FORBIDDEN)
+                if allowed_e4_mutation:
+                    open_fence = connection.execute(
+                        """
+                        SELECT 1
+                        FROM tool_mutation_fences AS fence
+                        WHERE fence.operation_task_id = ?
+                          AND fence.workspace_root_sha256 = ?
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM tool_mutation_reconciliations AS reconciliation
+                              WHERE reconciliation.fence_id = fence.fence_id
+                          )
+                        LIMIT 1
+                        """,
+                        (task.task_id, principal_binding.workspace_root_sha256),
+                    ).fetchone()
+                    if open_fence is not None:
+                        raise ToolBrokerError(ToolFailureCode.REPLAY_FORBIDDEN)
+                    active_mutation = connection.execute(
+                        """
+                        SELECT 1
+                        FROM tool_invocations
+                        WHERE operation_task_id = ?
+                          AND effect = 'mutating'
+                          AND state IN ('prepared', 'dispatching')
+                        LIMIT 1
+                        """,
+                        (task.task_id,),
+                    ).fetchone()
+                    if active_mutation is not None:
+                        raise ToolBrokerError(
+                            ToolFailureCode.CONCURRENCY_CONFLICT
+                        )
                 invocation_count = int(
                     connection.execute(
                         "SELECT count(*) FROM tool_invocations WHERE operation_task_id = ?",
@@ -9537,6 +11774,95 @@ class SQLiteStorage:
         self._schema7_insert_tool_transition(
             connection, invocation, transition, outcome
         )
+        if (
+            invocation.effect is ToolEffect.MUTATING
+            and terminal_state is ToolInvocationState.OUTCOME_UNKNOWN
+        ):
+            binding = AuthorityBinding(
+                project_id=invocation.project_id,
+                operation_task_id=invocation.operation_task_id,
+                stable_principal_binding_id=(
+                    invocation.stable_principal_binding_id
+                ),
+                principal_binding_hmac_key_id=(
+                    invocation.principal_binding_hmac_key_id
+                ),
+                principal_binding_hmac_sha256=(
+                    invocation.principal_binding_hmac_sha256
+                ),
+                execution_target_id=invocation.execution_target_id,
+                workspace_root_sha256=invocation.workspace_root_sha256,
+            )
+            fence_id = str(uuid4())
+            fence_sha256 = compute_mutation_fence_sha256(
+                fence_id=fence_id,
+                invocation_id=invocation.invocation_id,
+                request_sha256=invocation.request_sha256,
+                binding=binding,
+                operation_task_version=invocation.operation_task_version,
+                tool_binding_sha256=invocation.tool_binding_sha256,
+                required_grants_sha256=invocation.required_grants_sha256,
+                required_grants_count=invocation.required_grants_count,
+                terminal_transition_id=transition.transition_id,
+                terminal_transition_sha256=transition.transition_sha256,
+                outcome_sha256=outcome.outcome_sha256,
+                unknown_reason=outcome.unknown_reason,
+                opened_at=outcome.completed_at,
+            )
+            fence = MutationFence(
+                fence_id=fence_id,
+                invocation_id=invocation.invocation_id,
+                request_sha256=invocation.request_sha256,
+                binding=binding,
+                operation_task_version=invocation.operation_task_version,
+                tool_binding_sha256=invocation.tool_binding_sha256,
+                required_grants_sha256=invocation.required_grants_sha256,
+                required_grants_count=invocation.required_grants_count,
+                terminal_transition_id=transition.transition_id,
+                terminal_transition_sha256=transition.transition_sha256,
+                outcome_sha256=outcome.outcome_sha256,
+                unknown_reason=outcome.unknown_reason,
+                opened_at=outcome.completed_at,
+                fence_sha256=fence_sha256,
+            )
+            connection.execute(
+                """
+                INSERT INTO tool_mutation_fences (
+                    fence_id, fence_schema_version, invocation_id,
+                    request_sha256, project_id, operation_task_id,
+                    operation_task_version, stable_principal_binding_id,
+                    principal_binding_hmac_key_id,
+                    principal_binding_hmac_sha256, execution_target_id,
+                    workspace_root_sha256, tool_binding_sha256,
+                    required_grants_sha256, required_grants_count,
+                    terminal_transition_id, terminal_transition_sha256,
+                    outcome_sha256, unknown_reason, opened_at, fence_sha256
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    fence.fence_id,
+                    fence.fence_schema_version,
+                    fence.invocation_id,
+                    fence.request_sha256,
+                    fence.binding.project_id,
+                    fence.binding.operation_task_id,
+                    fence.operation_task_version,
+                    fence.binding.stable_principal_binding_id,
+                    fence.binding.principal_binding_hmac_key_id,
+                    fence.binding.principal_binding_hmac_sha256,
+                    fence.binding.execution_target_id,
+                    fence.binding.workspace_root_sha256,
+                    fence.tool_binding_sha256,
+                    fence.required_grants_sha256,
+                    fence.required_grants_count,
+                    fence.terminal_transition_id,
+                    fence.terminal_transition_sha256,
+                    fence.outcome_sha256,
+                    fence.unknown_reason.value,
+                    fence.opened_at,
+                    fence.fence_sha256,
+                ),
+            )
         self._schema7_insert_tool_outcome(connection, outcome)
         claim_cursor = connection.execute(
             """
@@ -15648,13 +17974,27 @@ class SQLiteStorage:
                      OR name = 'trg_harness_events_schema7_reserved_insert_guard'))
                 """
             ).fetchall()
+            schema8_owned_names = (
+                _SCHEMA8_REQUIRED_TABLE_NAMES
+                | _SCHEMA8_REQUIRED_INDEX_NAMES
+                | _SCHEMA8_REQUIRED_TRIGGER_NAMES
+                if connection.execute(
+                    """
+                    SELECT 1 FROM sqlite_schema
+                    WHERE type = 'table'
+                      AND name = 'project_task_create_grants'
+                    """
+                ).fetchone()
+                is not None
+                else frozenset()
+            )
             for row in owned_rows:
                 name = row["name"]
                 if type(name) is not str:
                     raise MigrationError("schema-7 owned object name is invalid")
                 if name.startswith("sqlite_autoindex_"):
                     continue
-                if name not in required_names:
+                if name not in required_names and name not in schema8_owned_names:
                     raise MigrationError("schema-7 has an unexpected owned object")
 
             gate_probe = connection.execute(
@@ -15801,7 +18141,7 @@ class SQLiteStorage:
         # Reconstruct the monotonic trusted-time chain from every persisted
         # authority-time-bearing fact.  Several subordinate facts may share a
         # version, but their complete four-tuple must be byte-identical.
-        time_sources = (
+        time_sources = [
             (
                 "task_capability_transitions",
                 "source_now",
@@ -15883,7 +18223,72 @@ class SQLiteStorage:
                 "claim_authority_time_version",
                 "claim_authority_time_version IS NOT NULL",
             ),
-        )
+        ]
+        schema8_present = connection.execute(
+            """
+            SELECT 1 FROM sqlite_schema
+            WHERE type = 'table' AND name = 'project_task_create_grants'
+            """
+        ).fetchone() is not None
+        if schema8_present:
+            time_sources.extend(
+                (
+                    (
+                        "project_task_create_grants",
+                        "source_now",
+                        "authority_time_high_water_before",
+                        "effective_authority_at",
+                        "authority_time_high_water_after",
+                        "authority_time_version",
+                        None,
+                    ),
+                    (
+                        "project_task_create_grant_revocations",
+                        "source_now",
+                        "authority_time_high_water_before",
+                        "effective_authority_at",
+                        "authority_time_high_water_after",
+                        "authority_time_version",
+                        None,
+                    ),
+                    (
+                        "gateway_local_operation_authorizations",
+                        "source_now",
+                        "authority_time_high_water_before",
+                        "effective_authority_at",
+                        "authority_time_high_water_after",
+                        "authority_time_version",
+                        None,
+                    ),
+                    (
+                        "gateway_local_write_denials",
+                        "source_now",
+                        "authority_time_high_water_before",
+                        "effective_authority_at",
+                        "authority_time_high_water_after",
+                        "authority_time_version",
+                        None,
+                    ),
+                    (
+                        "gateway_local_write_receipts",
+                        "source_now",
+                        "authority_time_high_water_before",
+                        "effective_authority_at",
+                        "authority_time_high_water_after",
+                        "authority_time_version",
+                        None,
+                    ),
+                    (
+                        "tool_mutation_reconciliations",
+                        "source_now",
+                        "authority_time_high_water_before",
+                        "effective_authority_at",
+                        "authority_time_high_water_after",
+                        "authority_time_version",
+                        None,
+                    ),
+                )
+            )
         tuples_by_version: dict[int, tuple[str, str, str, str]] = {}
         for (
             table,
@@ -16014,6 +18419,47 @@ class SQLiteStorage:
                     "claim_authority_time_version",
                 ),
             }
+            if schema8_present:
+                fact_sources.update(
+                    {
+                        "project_task_create_grant": (
+                            "project_task_create_grants",
+                            "grant_id",
+                            "grant_sha256",
+                            "authority_time_version",
+                        ),
+                        "project_task_create_grant_revocation": (
+                            "project_task_create_grant_revocations",
+                            "revocation_id",
+                            "revocation_sha256",
+                            "authority_time_version",
+                        ),
+                        "gateway_local_authorization": (
+                            "gateway_local_operation_authorizations",
+                            "operation_id",
+                            "fact_sha256",
+                            "authority_time_version",
+                        ),
+                        "gateway_local_write_denial": (
+                            "gateway_local_write_denials",
+                            "denial_id",
+                            "denial_sha256",
+                            "authority_time_version",
+                        ),
+                        "gateway_local_write_receipt": (
+                            "gateway_local_write_receipts",
+                            "receipt_id",
+                            "receipt_sha256",
+                            "authority_time_version",
+                        ),
+                        "mutation_reconciliation": (
+                            "tool_mutation_reconciliations",
+                            "reconciliation_id",
+                            "reconciliation_sha256",
+                            "authority_time_version",
+                        ),
+                    }
+                )
             source = fact_sources.get(str(high_water_row["last_fact_kind"]))
             if source is None:
                 raise MigrationError("schema-7 high-water fact kind is invalid")
@@ -16063,6 +18509,209 @@ class SQLiteStorage:
             if response is None:
                 raise MigrationError("schema-7 Tool invocation disappeared")
 
+    def _verify_schema8_readiness(
+        self,
+        connection: sqlite3.Connection,
+        expected_definitions: dict[str, str],
+        *,
+        verify_persisted_rows: bool = True,
+    ) -> None:
+        """Verify the exact additive schema-8 object and integrity surface."""
+
+        required_names = (
+            _SCHEMA8_REQUIRED_TABLE_NAMES
+            | _SCHEMA8_REQUIRED_INDEX_NAMES
+            | _SCHEMA8_REQUIRED_TRIGGER_NAMES
+        )
+        if frozenset(expected_definitions) != required_names:
+            raise MigrationError("schema-8 definition set is invalid")
+        placeholders = ",".join("?" for _ in required_names)
+        try:
+            rows = connection.execute(
+                f"""
+                SELECT name, type, tbl_name, sql
+                FROM sqlite_schema
+                WHERE name IN ({placeholders})
+                """,
+                tuple(sorted(required_names)),
+            ).fetchall()
+            objects = {str(row["name"]): row for row in rows}
+            if frozenset(objects) != required_names or len(objects) != len(rows):
+                raise MigrationError("schema-8 object set is incomplete")
+            for name, row in objects.items():
+                expected_type = (
+                    "table"
+                    if name in _SCHEMA8_REQUIRED_TABLE_NAMES
+                    else "index"
+                    if name in _SCHEMA8_REQUIRED_INDEX_NAMES
+                    else "trigger"
+                )
+                definition = row["sql"]
+                if (
+                    row["type"] != expected_type
+                    or type(definition) is not str
+                    or _canonical_schema_sql(definition)
+                    != expected_definitions[name]
+                ):
+                    raise MigrationError("schema-8 schema object differs")
+            owned_rows = connection.execute(
+                """
+                SELECT name, type
+                FROM sqlite_schema
+                WHERE (type = 'table' AND (
+                        name GLOB 'project_task_create_*'
+                     OR name GLOB 'gateway_local_*'
+                     OR name GLOB 'tool_mutation_*'))
+                   OR (type IN ('index','trigger','view') AND (
+                        name GLOB 'idx_project_task_create_*'
+                     OR name GLOB 'ux_project_task_create_*'
+                     OR name GLOB 'trg_project_task_create_*'
+                     OR name GLOB 'idx_gateway_local_*'
+                     OR name GLOB 'ux_gateway_local_*'
+                     OR name GLOB 'trg_gateway_local_*'
+                     OR name GLOB 'idx_tool_mutation_*'
+                     OR name GLOB 'ux_tool_mutation_*'
+                     OR name GLOB 'trg_tool_mutation_*'
+                     OR name GLOB 'trg_tool_invocations_schema8_*'
+                     OR name GLOB 'trg_tool_invocation_outcomes_schema8_*'))
+                """
+            ).fetchall()
+            for row in owned_rows:
+                name = row["name"]
+                if type(name) is not str or name not in required_names:
+                    raise MigrationError(
+                        "schema-8 has an unexpected owned object"
+                    )
+            if not verify_persisted_rows:
+                for table in _SCHEMA8_REQUIRED_TABLE_NAMES:
+                    if connection.execute(
+                        f'SELECT 1 FROM "{table}" LIMIT 1'
+                    ).fetchone() is not None:
+                        raise MigrationError("new schema-8 table is not empty")
+                return
+            if connection.execute("PRAGMA foreign_key_check").fetchall():
+                raise MigrationError("schema-8 foreign-key check failed")
+            try:
+                for row in connection.execute(
+                    "SELECT * FROM project_task_create_grants ORDER BY grant_id"
+                ).fetchall():
+                    self._schema8_create_grant_from_row(row)
+                for row in connection.execute(
+                    """
+                    SELECT * FROM project_task_create_grant_revocations
+                    ORDER BY revocation_id
+                    """
+                ).fetchall():
+                    self._schema8_create_grant_revocation_from_row(
+                        connection, row
+                    )
+                for row in connection.execute(
+                    """
+                    SELECT * FROM gateway_local_operation_authorizations
+                    ORDER BY operation_id
+                    """
+                ).fetchall():
+                    self._schema8_local_authorization_from_row(
+                        connection, row
+                    )
+                for row in connection.execute(
+                    """
+                    SELECT * FROM gateway_local_write_denials
+                    ORDER BY denial_id
+                    """
+                ).fetchall():
+                    self._schema8_local_write_denial_from_row(
+                        connection, row
+                    )
+                for row in connection.execute(
+                    """
+                    SELECT * FROM gateway_local_write_receipts
+                    ORDER BY sequence
+                    """
+                ).fetchall():
+                    self._schema8_local_write_receipt_from_row(
+                        connection, row
+                    )
+                for row in connection.execute(
+                    "SELECT * FROM tool_mutation_fences ORDER BY fence_id"
+                ).fetchall():
+                    self._schema8_mutation_fence_from_row(connection, row)
+                for row in connection.execute(
+                    """
+                    SELECT * FROM tool_mutation_reconciliations
+                    ORDER BY reconciliation_id
+                    """
+                ).fetchall():
+                    self._schema8_mutation_reconciliation_from_row(
+                        connection, row
+                    )
+            except StorageError as exc:
+                raise MigrationError(
+                    "schema-8 authority reconstruction failed"
+                ) from exc
+            replayed_provider_nonce = connection.execute(
+                """
+                SELECT 1
+                FROM (
+                    SELECT provider_id, provider_key_id, nonce_sha256
+                    FROM project_task_create_grants
+                    UNION ALL
+                    SELECT provider_id, provider_key_id, nonce_sha256
+                    FROM project_task_create_grant_revocations
+                    UNION ALL
+                    SELECT provider_id, provider_key_id, nonce_sha256
+                    FROM tool_mutation_reconciliations
+                )
+                GROUP BY provider_id, provider_key_id, nonce_sha256
+                HAVING count(*) > 1
+                LIMIT 1
+                """
+            ).fetchone()
+            if replayed_provider_nonce is not None:
+                raise MigrationError(
+                    "schema-8 provider nonce is replayed across evidence domains"
+                )
+            orphan_unknown = connection.execute(
+                """
+                SELECT 1
+                FROM tool_invocation_outcomes o
+                JOIN tool_invocations i ON i.invocation_id = o.invocation_id
+                LEFT JOIN tool_mutation_fences f
+                  ON f.invocation_id = o.invocation_id
+                 AND f.terminal_transition_id = o.terminal_transition_id
+                 AND f.outcome_sha256 = o.outcome_sha256
+                WHERE i.effect = 'mutating'
+                  AND o.terminal_state = 'outcome_unknown'
+                  AND f.fence_id IS NULL
+                LIMIT 1
+                """
+            ).fetchone()
+            if orphan_unknown is not None:
+                raise MigrationError("schema-8 mutating unknown lacks its fence")
+            bad_receipt = connection.execute(
+                """
+                SELECT 1
+                FROM gateway_local_write_receipts r
+                LEFT JOIN harness_events e
+                  ON e.sequence = r.task_event_sequence
+                 AND e.event_id = r.task_event_id
+                 AND e.task_id = r.operation_task_id
+                WHERE e.event_id IS NULL
+                   OR r.operation_task_id <> r.result_task_id
+                   OR (r.wrapper_name = 'harness_task_create'
+                       AND e.event_type <> 'task.created')
+                   OR (r.wrapper_name = 'harness_task_transition'
+                       AND e.event_type <> 'task.status_changed')
+                LIMIT 1
+                """
+            ).fetchone()
+            if bad_receipt is not None:
+                raise MigrationError("schema-8 local-write event parity differs")
+        except MigrationError:
+            raise
+        except sqlite3.Error as exc:
+            raise MigrationError("schema-8 readiness inspection failed") from exc
+
     def _ensure_schema_migrations_table(self) -> None:
         try:
             with self._transaction() as transaction:
@@ -16080,13 +18729,15 @@ class SQLiteStorage:
         code_graph_schema_definitions: dict[str, str] | None,
         code_graph_upgrade_data_version: int | None,
         schema7_schema_definitions: dict[str, str] | None,
-    ) -> tuple[bool, bool, bool, bool, bool]:
+        schema8_schema_definitions: dict[str, str] | None,
+    ) -> tuple[bool, bool, bool, bool, bool, bool]:
         discovered = {migration.version: migration for migration in migrations}
         memory_migration_applied = False
         skill_migration_applied = False
         code_migration_applied = False
         code_graph_migration_applied = False
         schema7_migration_applied = False
+        schema8_migration_applied = False
         try:
             with self._transaction() as transaction:
                 if code_graph_upgrade_data_version is not None:
@@ -16171,6 +18822,11 @@ class SQLiteStorage:
                     # Full semantic history validation runs after the migration
                     # checksum transaction releases its write lock.
                     schema7_migration_applied = False
+                if (
+                    _SCHEMA8_MIGRATION_VERSION in applied_versions
+                    and schema8_schema_definitions is not None
+                ):
+                    schema8_migration_applied = False
 
                 if (
                     _SKILL_MIGRATION_VERSION in discovered
@@ -16280,6 +18936,20 @@ class SQLiteStorage:
                             verify_persisted_rows=False,
                         )
                         schema7_migration_applied = True
+                    if (
+                        migration.version == _SCHEMA8_MIGRATION_VERSION
+                        and migration.name == _SCHEMA8_MIGRATION_NAME
+                    ):
+                        if schema8_schema_definitions is None:
+                            raise MigrationError(
+                                "schema-8 migration definitions are unavailable"
+                            )
+                        self._verify_schema8_readiness(
+                            transaction,
+                            schema8_schema_definitions,
+                            verify_persisted_rows=False,
+                        )
+                        schema8_migration_applied = True
                 if (
                     _RECOVERY_MIGRATION_VERSION in discovered
                     and recovery_schema_definitions is not None
@@ -16306,6 +18976,7 @@ class SQLiteStorage:
             code_migration_applied,
             code_graph_migration_applied,
             schema7_migration_applied,
+            schema8_migration_applied,
         )
 
     def _discover_migrations(self) -> list[_Migration]:
@@ -16394,6 +19065,13 @@ class SQLiteStorage:
             raise MigrationError(
                 f"migration version {_SCHEMA7_MIGRATION_VERSION:04d} must be "
                 f"named {_SCHEMA7_MIGRATION_NAME}"
+            )
+        if len(ordered) >= _SCHEMA8_MIGRATION_VERSION and (
+            ordered[_SCHEMA8_MIGRATION_VERSION - 1].name != _SCHEMA8_MIGRATION_NAME
+        ):
+            raise MigrationError(
+                f"migration version {_SCHEMA8_MIGRATION_VERSION:04d} must be "
+                f"named {_SCHEMA8_MIGRATION_NAME}"
             )
         return ordered
 
@@ -21134,4 +23812,10 @@ class SQLiteStorage:
         connection = self._require_connection()
         if not self._schema7_repository_ready:
             raise StorageError("schema-7 repository is not initialized")
+        return connection
+
+    def _require_schema8_ready(self) -> sqlite3.Connection:
+        connection = self._require_schema7_ready()
+        if not self._schema8_repository_ready:
+            raise StorageError("schema-8 repository is not initialized")
         return connection

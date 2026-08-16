@@ -13,7 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK_ROOT = ROOT / "requirements" / "e2"
 METADATA_ROOT = ROOT / "docs" / "dependencies" / "mcp-2.0.0"
 SOURCE_ROOT = ROOT / "src" / "harness_gateway"
-ALLOWED_IMPORTER = SOURCE_ROOT / "tools" / "coding_tools_client.py"
+ALLOWED_IMPORTERS = {
+    SOURCE_ROOT / "ingress" / "mcp_sdk.py",
+    SOURCE_ROOT / "ingress" / "introspection.py",
+    SOURCE_ROOT / "tools" / "coding_tools_client.py",
+}
 
 EXPECTED_LOCKS = {
     "requirements-cp311-manylinux_2_17_x86_64.lock": (
@@ -166,7 +170,7 @@ class MCPDependencyIsolationTests(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     roots = [node.module.split(".", 1)[0]]
                 for root in roots:
-                    if root in FORBIDDEN_IMPORT_ROOTS and path != ALLOWED_IMPORTER:
+                    if root in FORBIDDEN_IMPORT_ROOTS and path not in ALLOWED_IMPORTERS:
                         violations.append(f"{path.relative_to(ROOT)}:{node.lineno}:{root}")
         self.assertEqual([], violations)
 

@@ -59,6 +59,7 @@ from harness_gateway.tools.coding_tools_catalog import (
     CatalogAccumulator,
     CatalogLock,
     CatalogLockState,
+    CatalogSessionBinding,
     load_catalog_policy,
 )
 from harness_gateway.tools.coding_tools_client import (
@@ -933,6 +934,16 @@ class _FakeCodingClient:
         self.list_calls = 0
         self.tool_calls = 0
         self._gate: object | None = None
+        self.catalog_session_binding = CatalogSessionBinding(
+            profile_id="legacy_2025_11_25",
+            resource_audience="https://mcp.oceanode.space/mcp",
+            credential_generation=1,
+            outbound_principal_hmac_sha256="c" * 64,
+            granted_scopes=(),
+            credential_expires_at_monotonic=1_000_000_000.0,
+            session_generation=1,
+            list_changed_generation=0,
+        )
         connection_json = _canonical_json_bytes(
             {
                 "capabilities": {"tools": {"listChanged": False}},
@@ -986,12 +997,16 @@ class _FakeCodingClient:
     ) -> CodingToolsToolCallResult:
         if self._gate is None or name != "read_file":
             raise AssertionError("fake tool call identity is invalid")
+        self._gate.validate_tool_call_preflight(self.catalog_session_binding)
         self.tool_calls += 1
         self.called_arguments = arguments
         if self.call_error is not None:
             raise self.call_error
         assert self.call_result is not None
-        return self._gate.validate_tool_call(self.call_result)
+        return self._gate.validate_tool_call(
+            self.call_result,
+            session_binding=self.catalog_session_binding,
+        )
 
 
 class _FakeCodingClientFactory:
@@ -1139,6 +1154,7 @@ class _SQLiteBrokerFixture:
         adapter: object,
         *,
         binding_provider: object | None = None,
+        enable_e4_apply_patch: bool = False,
     ) -> ToolBroker:
         return ToolBroker(
             self.repository,
@@ -1154,6 +1170,7 @@ class _SQLiteBrokerFixture:
             worker_instance_hmac_sha256="a" * 64,
             clock=self.clock,
             nonce_factory=lambda: b"n" * 32,
+            enable_e4_apply_patch=enable_e4_apply_patch,
         )
 
     def close(self) -> None:

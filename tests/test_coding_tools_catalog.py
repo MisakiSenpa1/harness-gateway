@@ -35,6 +35,7 @@ from harness_gateway.tools.coding_tools_catalog import (
     CatalogGateError,
     CatalogLock,
     CatalogLockState,
+    CatalogSessionBinding,
     CodingToolsBindingProvider,
     CodingToolsCatalogGate,
     PolicyActivation,
@@ -158,6 +159,34 @@ def _observed_lock(observation) -> CatalogLock:
         tools_json=tools_json,
         file_sha256=packaged.file_sha256,
         canonical_json=packaged.canonical_json,
+    )
+
+
+class _Clock:
+    def __init__(self, value: float = 10.0) -> None:
+        self.value = value
+
+    def __call__(self) -> float:
+        return self.value
+
+
+def _session_binding(
+    *,
+    profile_id: str = MODERN_PROFILE_ID,
+    credential_generation: int = 1,
+    principal_hmac: str = "a" * 64,
+    expires_at: float = 20.0,
+    list_changed_generation: int = 0,
+) -> CatalogSessionBinding:
+    return CatalogSessionBinding(
+        profile_id=profile_id,
+        resource_audience=CODING_TOOLS_MCP_ENDPOINT,
+        credential_generation=credential_generation,
+        outbound_principal_hmac_sha256=principal_hmac,
+        granted_scopes=("coding.read",),
+        credential_expires_at_monotonic=expires_at,
+        session_generation=1,
+        list_changed_generation=list_changed_generation,
     )
 
 
@@ -615,6 +644,59 @@ class PaginationAndCacheTests(unittest.TestCase):
 
 
 class ClientGateProjectionTests(unittest.TestCase):
+    @staticmethod
+    def _live_modern_gate(
+        *,
+        ttl_ms: int,
+        clock: _Clock,
+        binding: CatalogSessionBinding,
+    ) -> CodingToolsCatalogGate:
+        raw = _page(
+            _full_tools(),
+            modern=True,
+            ttl_ms=ttl_ms,
+            cache_scope="private",
+        )
+        preview = _accumulator(
+            profile_id=MODERN_PROFILE_ID,
+            protocol_version=MODERN_PROTOCOL_VERSION,
+        )
+        preview.add_page(raw)
+        lock = _observed_lock(preview.finish())
+        gate = CodingToolsCatalogGate(
+            _accumulator(
+                profile_id=MODERN_PROFILE_ID,
+                protocol_version=MODERN_PROTOCOL_VERSION,
+            ),
+            lock,
+            session_binding=binding,
+            observation_started_at_monotonic=clock(),
+            clock=clock,
+        )
+        value = json.loads(raw)
+        descriptors = tuple(
+            SimpleNamespace(
+                name=tool["name"],
+                canonical_json=(canonical := json.dumps(
+                    tool,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )),
+                sha256=hashlib.sha256(canonical.encode()).hexdigest(),
+            )
+            for tool in value["tools"]
+        )
+        gate.validate_tool_list(
+            SimpleNamespace(
+                canonical_json=raw.decode(),
+                tools=descriptors,
+                next_cursor=None,
+                ttl_ms=ttl_ms,
+                cache_scope="private",
+            )
+        )
+        return gate
+
     def test_discovery_protocol_must_match_legacy_or_modern_profile(self) -> None:
         legacy = CodingToolsCatalogGate(_accumulator(), load_catalog_lock())
         with self.assertRaises(CatalogGateError):
@@ -661,6 +743,88 @@ class ClientGateProjectionTests(unittest.TestCase):
         with self.assertRaises(CatalogGateError) as caught:
             gate.validate_tool_list(result)
         self.assertIs(CatalogFailure.CATALOG_MALFORMED, caught.exception.code)
+
+    def test_positive_ttl_expires_at_the_exact_observation_deadline(self) -> None:
+        clock = _Clock()
+        binding = _session_binding()
+        gate = self._live_modern_gate(
+            ttl_ms=1_000,
+            clock=clock,
+            binding=binding,
+        )
+        self.assertEqual(11.0, gate.validate_tool_call_preflight(binding))
+        clock.value = 11.0
+        with self.assertRaises(CatalogGateError) as expired:
+            gate.validate_tool_call_preflight(binding)
+        self.assertIs(CatalogFailure.CATALOG_DRIFT, expired.exception.code)
+
+    def test_zero_ttl_is_one_current_gate_and_list_changed_invalidates_it(self) -> None:
+        clock = _Clock()
+        binding = _session_binding()
+        gate = self._live_modern_gate(
+            ttl_ms=0,
+            clock=clock,
+            binding=binding,
+        )
+        clock.value = 15.0
+        self.assertEqual(20.0, gate.validate_tool_call_preflight(binding))
+        marker = object()
+        self.assertIs(
+            marker,
+            gate.validate_tool_call(marker, session_binding=binding),
+        )
+        with self.assertRaises(CatalogGateError):
+            gate.validate_tool_call_preflight(binding)
+
+        changed = self._live_modern_gate(
+            ttl_ms=0,
+            clock=clock,
+            binding=binding,
+        )
+        changed.invalidate_list_changed()
+        with self.assertRaises(CatalogGateError) as invalidated:
+            changed.validate_tool_call_preflight(binding)
+        self.assertIs(CatalogFailure.CATALOG_DRIFT, invalidated.exception.code)
+
+    def test_authentication_or_session_binding_change_invalidates_gate(self) -> None:
+        clock = _Clock()
+        binding = _session_binding()
+        for changed in (
+            replace(binding, credential_generation=2),
+            replace(binding, outbound_principal_hmac_sha256="b" * 64),
+            replace(binding, list_changed_generation=1),
+            replace(binding, profile_id=LEGACY_PROFILE_ID),
+        ):
+            with self.subTest(changed=changed):
+                gate = self._live_modern_gate(
+                    ttl_ms=1_000,
+                    clock=clock,
+                    binding=binding,
+                )
+                with self.assertRaises(CatalogGateError) as rejected:
+                    gate.validate_tool_call_preflight(changed)
+                self.assertIs(CatalogFailure.CATALOG_DRIFT, rejected.exception.code)
+
+    def test_list_changed_capability_requires_a_supported_channel(self) -> None:
+        for value, expected in (
+            (True, CatalogFailure.CATALOG_UNAVAILABLE),
+            ("true", CatalogFailure.CATALOG_MALFORMED),
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(CatalogGateError) as rejected:
+                    CatalogAccumulator(
+                        profile_id=MODERN_PROFILE_ID,
+                        protocol_version=MODERN_PROTOCOL_VERSION,
+                        server_name="coding-tools",
+                        server_version="1",
+                        tools_capability={"listChanged": value},
+                        policy=replace(
+                            load_catalog_policy(),
+                            profile_id=MODERN_PROFILE_ID,
+                            protocol_version=MODERN_PROTOCOL_VERSION,
+                        ),
+                    )
+                self.assertIs(expected, rejected.exception.code)
 
 
 class LockVerificationTests(unittest.TestCase):
@@ -883,6 +1047,38 @@ class CodingToolsBindingProviderTests(unittest.TestCase):
                 operation_task_id="00000000-0000-4000-8000-000000000001",
             )
         self.assertIs(ToolFailureCode.INVALID_TOOL, reserved.exception.code)
+
+        mutation_accumulator = _accumulator()
+        mutation_accumulator.add_page(_page([*_full_tools(), _tool("apply_patch")]))
+        mutation_observation = mutation_accumulator.finish()
+        enabled = CodingToolsBindingProvider(
+            policy=load_catalog_policy(),
+            lock=_observed_lock(mutation_observation),
+            catalog_observer=self._Observer(mutation_observation),
+            workspace_root_sha256="f" * 64,
+            enable_e4_apply_patch=True,
+        )
+        mutation = enabled.resolve(
+            "coding_apply_patch",
+            operation_task_id="00000000-0000-4000-8000-000000000001",
+        )
+        self.assertIs(ToolEffect.MUTATING, mutation.effect)
+        self.assertEqual(
+            {TaskCapability.TASK_READ, TaskCapability.WORKSPACE_WRITE},
+            {grant.capability for grant in mutation.required_grants},
+        )
+        for disabled in (
+            "coding_exec_command",
+            "coding_read_output",
+            "coding_kill_session",
+        ):
+            with self.subTest(disabled=disabled):
+                with self.assertRaises(ToolBrokerError) as caught:
+                    enabled.resolve(
+                        disabled,
+                        operation_task_id="00000000-0000-4000-8000-000000000001",
+                    )
+                self.assertIs(ToolFailureCode.INVALID_TOOL, caught.exception.code)
 
         drifted = CodingToolsBindingProvider(
             policy=policy,

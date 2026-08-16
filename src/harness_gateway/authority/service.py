@@ -30,8 +30,18 @@ from harness_gateway.core.contracts import (
     AuthorityReceipt,
     AuthorityTime,
     AuthorizationPhase,
+    GatewayLocalAuthorizationDecision,
+    GatewayLocalAuthorizationFact,
+    GatewayLocalOperationKind,
+    MutationReconciliation,
+    MutationReconciliationEvidence,
     PrincipalBindingObservation,
     PrincipalBindingRotationEvidence,
+    ProjectAuthorityBinding,
+    ProjectTaskCreateGrant,
+    ProjectTaskCreateGrantEvidence,
+    ProjectTaskCreateGrantRevocation,
+    ProjectTaskCreateGrantRevocationEvidence,
     TaskCapabilityGrant,
     TaskCapability,
     TaskCapabilityLease,
@@ -48,6 +58,10 @@ from harness_gateway.core.contracts import (
     authority_evidence_id_sha256,
     capture_authority_time,
     compute_task_authorization_sha256,
+    compute_gateway_local_authorization_fact_sha256,
+    compute_mutation_reconciliation_evidence_id_sha256,
+    compute_project_task_create_grant_evidence_id_sha256,
+    compute_project_task_create_grant_revocation_evidence_id_sha256,
     compute_trusted_principal_binding_equality_sha256,
     missing_task_capability_grants,
     task_capability_grant_facts,
@@ -72,6 +86,18 @@ class TrustedAuthorityProvider(Protocol):
     def present_binding_rotation(
         self, presented_bytes: bytes
     ) -> PrincipalBindingRotationEvidence: ...
+
+    def present_project_task_create_grant(
+        self, presented_bytes: bytes
+    ) -> ProjectTaskCreateGrantEvidence: ...
+
+    def present_project_task_create_grant_revocation(
+        self, presented_bytes: bytes
+    ) -> ProjectTaskCreateGrantRevocationEvidence: ...
+
+    def present_mutation_reconciliation(
+        self, presented_bytes: bytes
+    ) -> MutationReconciliationEvidence: ...
 
 
 class _AuthorityRepository(Protocol):
@@ -115,6 +141,27 @@ class _AuthorityRepository(Protocol):
         trusted_clock: Callable[[], str],
     ) -> PrincipalBindingObservation: ...
 
+    def _issue_project_task_create_grant(
+        self,
+        evidence: ProjectTaskCreateGrantEvidence,
+        *,
+        trusted_clock: Callable[[], str],
+    ) -> ProjectTaskCreateGrant: ...
+
+    def _revoke_project_task_create_grant(
+        self,
+        evidence: ProjectTaskCreateGrantRevocationEvidence,
+        *,
+        trusted_clock: Callable[[], str],
+    ) -> ProjectTaskCreateGrantRevocation: ...
+
+    def _reconcile_mutation_fence(
+        self,
+        evidence: MutationReconciliationEvidence,
+        *,
+        trusted_clock: Callable[[], str],
+    ) -> MutationReconciliation: ...
+
 
 @dataclass(frozen=True, slots=True)
 class AuthorityEvaluation:
@@ -143,6 +190,9 @@ class _EvaluationOutcome:
     evaluation: AuthorityEvaluation | None
     block: ToolAuthorizationBlock | None
     authority_time: AuthorityTime | None
+    lease: TaskCapabilityLease | None = None
+    head: AuthorityHeadSnapshot | None = None
+    effective_grants: tuple[TaskCapabilityGrant, ...] = ()
 
 
 def _block(
@@ -282,6 +332,24 @@ _OFFLINE_ROTATION_PRESENTATION_DOMAIN = (
 _OFFLINE_ROTATION_SIGNATURE_DOMAIN = (
     "harness.gateway.authority.offline-principal-binding-rotation-signature.v1"
 )
+_OFFLINE_PROJECT_CREATE_PRESENTATION_DOMAIN = (
+    "harness.gateway.authority.offline-project-task-create-grant.v1"
+)
+_OFFLINE_PROJECT_CREATE_SIGNATURE_DOMAIN = (
+    "harness.gateway.authority.offline-project-task-create-grant-signature.v1"
+)
+_OFFLINE_PROJECT_REVOKE_PRESENTATION_DOMAIN = (
+    "harness.gateway.authority.offline-project-task-create-revocation.v1"
+)
+_OFFLINE_PROJECT_REVOKE_SIGNATURE_DOMAIN = (
+    "harness.gateway.authority.offline-project-task-create-revocation-signature.v1"
+)
+_OFFLINE_MUTATION_RECONCILIATION_PRESENTATION_DOMAIN = (
+    "harness.gateway.authority.offline-mutation-reconciliation.v1"
+)
+_OFFLINE_MUTATION_RECONCILIATION_SIGNATURE_DOMAIN = (
+    "harness.gateway.authority.offline-mutation-reconciliation-signature.v1"
+)
 _OFFLINE_ROTATION_ENVELOPE_KEYS = frozenset(
     {
         "schema_version",
@@ -322,6 +390,62 @@ _OFFLINE_HEAD_KEYS = frozenset(
         "head_ordinal",
         "head_transition_id",
         "head_transition_sha256",
+    }
+)
+_OFFLINE_PROJECT_EVIDENCE_ENVELOPE_KEYS = frozenset(
+    {
+        "schema_version",
+        "digest_domain",
+        "provider_id",
+        "provider_key_id",
+        "signature_algorithm",
+        "evidence",
+        "signature_sha256",
+    }
+)
+_OFFLINE_PROJECT_BINDING_KEYS = frozenset(
+    {
+        "project_id",
+        "stable_principal_binding_id",
+        "principal_binding_hmac_key_id",
+        "principal_binding_hmac_sha256",
+        "execution_target_id",
+        "workspace_root_sha256",
+    }
+)
+_OFFLINE_PROJECT_CREATE_EVIDENCE_KEYS = frozenset(
+    {
+        "binding",
+        "create_invocation_id",
+        "create_request_sha256",
+        "grant_expires_at",
+        "evidence_issued_at",
+        "evidence_expires_at",
+        "evidence_id_sha256",
+        "nonce_hex",
+    }
+)
+_OFFLINE_PROJECT_REVOKE_EVIDENCE_KEYS = frozenset(
+    {
+        "grant_id",
+        "grant_sha256",
+        "binding",
+        "evidence_issued_at",
+        "evidence_expires_at",
+        "evidence_id_sha256",
+        "nonce_hex",
+    }
+)
+_OFFLINE_MUTATION_RECONCILIATION_EVIDENCE_KEYS = frozenset(
+    {
+        "fence_id",
+        "fence_sha256",
+        "invocation_id",
+        "original_outcome_sha256",
+        "evidence_issued_at",
+        "evidence_expires_at",
+        "evidence_id_sha256",
+        "nonce_hex",
     }
 )
 _VERSION_CREATING_ACTIONS = frozenset(
@@ -474,6 +598,246 @@ class OfflineTrustedAuthorityProvider:
             f"{type(self).__name__}(provider_id={self._active_provider_id!r}, "
             f"key_count={len(self._verify_keys)})"
         )
+
+    def _verified_auxiliary_evidence(
+        self,
+        presented_bytes: bytes,
+        *,
+        presentation_domain: str,
+        signature_domain: str,
+        evidence_keys: frozenset[str],
+    ) -> tuple[str, str, dict[str, object]]:
+        if (
+            not isinstance(presented_bytes, bytes)
+            or not presented_bytes
+            or len(presented_bytes) > MAX_AUTHORITY_AUDIT_PAYLOAD_BYTES
+        ):
+            raise ValidationError(
+                "presented_bytes", "must be bounded nonempty evidence bytes"
+            )
+        try:
+            parsed = json.loads(
+                presented_bytes.decode("utf-8", errors="strict"),
+                object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_json_constant,
+            )
+        except (UnicodeDecodeError, ValueError, TypeError) as exc:
+            raise ValidationError(
+                "presented_bytes", "must be canonical UTF-8 JSON"
+            ) from exc
+        if _canonical_json_bytes(parsed, "presented_bytes") != presented_bytes:
+            raise ValidationError(
+                "presented_bytes", "must use the exact canonical bytes"
+            )
+        envelope = _exact_object(
+            parsed,
+            _OFFLINE_PROJECT_EVIDENCE_ENVELOPE_KEYS,
+            "presented_auxiliary_evidence",
+        )
+        if (
+            type(envelope["schema_version"]) is not int
+            or envelope["schema_version"] != 1
+            or envelope["digest_domain"] != presentation_domain
+            or envelope["signature_algorithm"]
+            != _OFFLINE_SIGNATURE_ALGORITHM
+        ):
+            raise ValidationError(
+                "presented_auxiliary_evidence",
+                "has an unsupported schema or algorithm",
+            )
+        provider_id = _bounded_token(
+            envelope["provider_id"],
+            "provider_id",
+            MAX_AUTHORITY_PROVIDER_ID_BYTES,
+        )
+        provider_key_id = _bounded_token(
+            envelope["provider_key_id"],
+            "provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        )
+        verify_key = self._verify_keys.get((provider_id, provider_key_id))
+        if verify_key is None:
+            raise ValidationError(
+                "provider_key_id", "is not a retained provider/key identity"
+            )
+        signature = _lower_hex(
+            envelope["signature_sha256"], "signature_sha256", 32
+        )
+        signature_preimage = {
+            "schema_version": 1,
+            "digest_domain": signature_domain,
+            "provider_id": provider_id,
+            "provider_key_id": provider_key_id,
+            "signature_algorithm": _OFFLINE_SIGNATURE_ALGORITHM,
+            "evidence": envelope["evidence"],
+        }
+        expected_signature = hmac.new(
+            verify_key,
+            _canonical_json_bytes(signature_preimage, "signature_preimage"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(signature, expected_signature):
+            raise ValidationError("signature_sha256", "verification failed")
+        evidence = _exact_object(
+            envelope["evidence"], evidence_keys, "evidence"
+        )
+        return provider_id, provider_key_id, evidence
+
+    def present_project_task_create_grant(
+        self, presented_bytes: bytes
+    ) -> ProjectTaskCreateGrantEvidence:
+        provider_id, provider_key_id, evidence = (
+            self._verified_auxiliary_evidence(
+                presented_bytes,
+                presentation_domain=(
+                    _OFFLINE_PROJECT_CREATE_PRESENTATION_DOMAIN
+                ),
+                signature_domain=_OFFLINE_PROJECT_CREATE_SIGNATURE_DOMAIN,
+                evidence_keys=_OFFLINE_PROJECT_CREATE_EVIDENCE_KEYS,
+            )
+        )
+        binding_value = _exact_object(
+            evidence["binding"], _OFFLINE_PROJECT_BINDING_KEYS, "binding"
+        )
+        try:
+            binding = ProjectAuthorityBinding(**binding_value)
+        except (TypeError, ValidationError) as exc:
+            raise ValidationError(
+                "binding", "has an invalid canonical projection"
+            ) from exc
+        nonce_hex = _lower_hex(evidence["nonce_hex"], "nonce_hex", 32)
+        values = {
+            "provider_id": provider_id,
+            "provider_key_id": provider_key_id,
+            "binding": binding,
+            "create_invocation_id": evidence["create_invocation_id"],
+            "create_request_sha256": evidence["create_request_sha256"],
+            "grant_expires_at": evidence["grant_expires_at"],
+            "evidence_issued_at": evidence["evidence_issued_at"],
+            "evidence_expires_at": evidence["evidence_expires_at"],
+            "nonce_sha256": hashlib.sha256(
+                bytes.fromhex(nonce_hex)
+            ).hexdigest(),
+        }
+        expected_id = compute_project_task_create_grant_evidence_id_sha256(
+            **values
+        )
+        if evidence["evidence_id_sha256"] != expected_id:
+            raise ValidationError(
+                "evidence_id_sha256", "does not match create-grant evidence"
+            )
+        try:
+            return ProjectTaskCreateGrantEvidence(
+                **values, evidence_id_sha256=expected_id
+            )
+        except (TypeError, ValidationError) as exc:
+            raise ValidationError(
+                "evidence", "has an invalid create-grant projection"
+            ) from exc
+
+    def present_project_task_create_grant_revocation(
+        self, presented_bytes: bytes
+    ) -> ProjectTaskCreateGrantRevocationEvidence:
+        provider_id, provider_key_id, evidence = (
+            self._verified_auxiliary_evidence(
+                presented_bytes,
+                presentation_domain=(
+                    _OFFLINE_PROJECT_REVOKE_PRESENTATION_DOMAIN
+                ),
+                signature_domain=_OFFLINE_PROJECT_REVOKE_SIGNATURE_DOMAIN,
+                evidence_keys=_OFFLINE_PROJECT_REVOKE_EVIDENCE_KEYS,
+            )
+        )
+        binding_value = _exact_object(
+            evidence["binding"], _OFFLINE_PROJECT_BINDING_KEYS, "binding"
+        )
+        try:
+            binding = ProjectAuthorityBinding(**binding_value)
+        except (TypeError, ValidationError) as exc:
+            raise ValidationError(
+                "binding", "has an invalid canonical projection"
+            ) from exc
+        nonce_hex = _lower_hex(evidence["nonce_hex"], "nonce_hex", 32)
+        values = {
+            "provider_id": provider_id,
+            "provider_key_id": provider_key_id,
+            "grant_id": evidence["grant_id"],
+            "grant_sha256": evidence["grant_sha256"],
+            "binding": binding,
+            "evidence_issued_at": evidence["evidence_issued_at"],
+            "evidence_expires_at": evidence["evidence_expires_at"],
+            "nonce_sha256": hashlib.sha256(
+                bytes.fromhex(nonce_hex)
+            ).hexdigest(),
+        }
+        expected_id = (
+            compute_project_task_create_grant_revocation_evidence_id_sha256(
+                **values
+            )
+        )
+        if evidence["evidence_id_sha256"] != expected_id:
+            raise ValidationError(
+                "evidence_id_sha256",
+                "does not match create-grant revocation evidence",
+            )
+        try:
+            return ProjectTaskCreateGrantRevocationEvidence(
+                **values, evidence_id_sha256=expected_id
+            )
+        except (TypeError, ValidationError) as exc:
+            raise ValidationError(
+                "evidence", "has an invalid create-grant revocation projection"
+            ) from exc
+
+    def present_mutation_reconciliation(
+        self, presented_bytes: bytes
+    ) -> MutationReconciliationEvidence:
+        provider_id, provider_key_id, evidence = (
+            self._verified_auxiliary_evidence(
+                presented_bytes,
+                presentation_domain=(
+                    _OFFLINE_MUTATION_RECONCILIATION_PRESENTATION_DOMAIN
+                ),
+                signature_domain=(
+                    _OFFLINE_MUTATION_RECONCILIATION_SIGNATURE_DOMAIN
+                ),
+                evidence_keys=(
+                    _OFFLINE_MUTATION_RECONCILIATION_EVIDENCE_KEYS
+                ),
+            )
+        )
+        nonce_hex = _lower_hex(evidence["nonce_hex"], "nonce_hex", 32)
+        values = {
+            "provider_id": provider_id,
+            "provider_key_id": provider_key_id,
+            "fence_id": evidence["fence_id"],
+            "fence_sha256": evidence["fence_sha256"],
+            "invocation_id": evidence["invocation_id"],
+            "original_outcome_sha256": evidence[
+                "original_outcome_sha256"
+            ],
+            "evidence_issued_at": evidence["evidence_issued_at"],
+            "evidence_expires_at": evidence["evidence_expires_at"],
+            "nonce_sha256": hashlib.sha256(
+                bytes.fromhex(nonce_hex)
+            ).hexdigest(),
+        }
+        expected_id = compute_mutation_reconciliation_evidence_id_sha256(
+            **values
+        )
+        if evidence["evidence_id_sha256"] != expected_id:
+            raise ValidationError(
+                "evidence_id_sha256",
+                "does not match mutation reconciliation evidence",
+            )
+        try:
+            return MutationReconciliationEvidence(
+                **values, evidence_id_sha256=expected_id
+            )
+        except (TypeError, ValidationError) as exc:
+            raise ValidationError(
+                "evidence", "has an invalid mutation reconciliation projection"
+            ) from exc
 
     def present(self, presented_bytes: bytes) -> AuthorityEvidence:
         if (
@@ -1126,7 +1490,11 @@ class AuthorityService:
             raise ValidationError("invocation", "does not match request")
         return invocation
 
-    def _evaluate(self, facts: _RequestFacts) -> _EvaluationOutcome:
+    def _evaluate_binding(
+        self,
+        authority_binding: AuthorityBinding,
+        required_grants: tuple[TaskCapabilityGrant, ...],
+    ) -> _EvaluationOutcome:
         timed = self._capture_time()
         if timed.block is not None:
             return timed
@@ -1134,7 +1502,7 @@ class AuthorityService:
         assert authority_time is not None
         try:
             current = self._repository.read_current_task_authority(
-                facts.authority_binding
+                authority_binding
             )
         except Exception:
             return _EvaluationOutcome(
@@ -1173,7 +1541,7 @@ class AuthorityService:
         # Principal HMAC rotation is proven by the repository's binding
         # observation chain and does not create a new lease version.  The
         # stable family key must still match exactly.
-        if lease.binding.stable_family_key != facts.authority_binding.stable_family_key:
+        if lease.binding.stable_family_key != authority_binding.stable_family_key:
             reason = (
                 ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
                 ToolAuthorizationInternalReason.BINDING_MISMATCH,
@@ -1215,12 +1583,32 @@ class AuthorityService:
                 ToolAuthorizationInternalReason.EXPIRED,
             )
         if reason is not None:
-            return _EvaluationOutcome(None, _block(*reason), authority_time)
+            usable_pair = (
+                lease.binding == authority_binding
+                and head.selected_lease_version_id == lease.lease_version_id
+                and head.selected_lease_sha256 == lease.lease_sha256
+                and head.selected_lease_version == lease.lease_version
+            )
+            effective = (
+                lease.effective_grants(
+                    head, authority_time.effective_authority_at
+                )
+                if usable_pair
+                else ()
+            )
+            return _EvaluationOutcome(
+                None,
+                _block(*reason),
+                authority_time,
+                lease if usable_pair else None,
+                head if usable_pair else None,
+                effective,
+            )
         effective = lease.effective_grants(
             head, authority_time.effective_authority_at
         )
         required, _, _, _ = task_capability_grant_facts(
-            facts.tool_binding.required_grants, require_nonempty=True
+            required_grants, require_nonempty=True
         )
         missing = missing_task_capability_grants(effective, required)
         if missing:
@@ -1232,10 +1620,13 @@ class AuthorityService:
                     missing,
                 ),
                 authority_time,
+                lease,
+                head,
+                effective,
             )
         return _EvaluationOutcome(
             AuthorityEvaluation(
-                facts.authority_binding,
+                authority_binding,
                 lease,
                 head,
                 authority_time,
@@ -1244,6 +1635,164 @@ class AuthorityService:
             ),
             None,
             authority_time,
+            lease,
+            head,
+            effective,
+        )
+
+    def _evaluate(self, facts: _RequestFacts) -> _EvaluationOutcome:
+        return self._evaluate_binding(
+            facts.authority_binding,
+            facts.tool_binding.required_grants,
+        )
+
+    def evaluate_current_grants(
+        self,
+        *,
+        operation_task_id: str,
+        required_grants: tuple[TaskCapabilityGrant, ...],
+    ) -> AuthorityEvaluation | ToolAuthorizationBlock:
+        """Evaluate one non-Tool task operation through the sole authority.
+
+        This E3 surface is deliberately read-only and creates no Tool
+        invocation. The caller still supplies no authority object: the stable
+        binding comes only from the injected resolver and the required grants
+        come from the reviewed Gateway wrapper.
+        """
+
+        if self._principal_binding_resolver is None:
+            return _block(
+                ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+                ToolAuthorizationInternalReason.AUDIT_FAILURE,
+            )
+        try:
+            binding = self._principal_binding_resolver(operation_task_id)
+            if not isinstance(binding, AuthorityBinding):
+                raise ValidationError(
+                    "principal_binding", "trusted resolver returned no binding"
+                )
+            if (
+                binding.operation_task_id != operation_task_id
+                or (
+                    self._project_id is not None
+                    and binding.project_id != self._project_id
+                )
+            ):
+                raise ValidationError("principal_binding", "binding mismatch")
+            required, _, _, _ = task_capability_grant_facts(
+                required_grants, require_nonempty=True
+            )
+        except (TypeError, ValueError, ValidationError):
+            return _block(
+                ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+                ToolAuthorizationInternalReason.AUDIT_FAILURE,
+            )
+        outcome = self._evaluate_binding(binding, required)
+        if outcome.evaluation is not None:
+            return outcome.evaluation
+        assert outcome.block is not None
+        return outcome.block
+
+    def build_gateway_local_authorization_fact(
+        self,
+        *,
+        operation_id: str,
+        operation_kind: GatewayLocalOperationKind,
+        wrapper_name: str,
+        request_sha256: str,
+        operation_task_id: str,
+        operation_task_version: int,
+        required_grants: tuple[TaskCapabilityGrant, ...],
+    ) -> GatewayLocalAuthorizationFact | ToolAuthorizationBlock:
+        """Build one transaction-owned local operation authority fact.
+
+        The repository calls this while holding its write lock, then persists
+        the returned fact and its authority-time high-water CAS before any
+        protected data or local-write result can be returned.
+        """
+
+        if self._principal_binding_resolver is None:
+            return _block(
+                ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+                ToolAuthorizationInternalReason.AUDIT_FAILURE,
+            )
+        try:
+            binding = self._principal_binding_resolver(operation_task_id)
+            if not isinstance(binding, AuthorityBinding):
+                raise ValidationError(
+                    "principal_binding", "trusted resolver returned no binding"
+                )
+            if (
+                binding.operation_task_id != operation_task_id
+                or (
+                    self._project_id is not None
+                    and binding.project_id != self._project_id
+                )
+            ):
+                raise ValidationError("principal_binding", "binding mismatch")
+            required, _, _, _ = task_capability_grant_facts(
+                required_grants, require_nonempty=True
+            )
+        except (TypeError, ValueError, ValidationError):
+            return _block(
+                ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+                ToolAuthorizationInternalReason.AUDIT_FAILURE,
+            )
+
+        outcome = self._evaluate_binding(binding, required)
+        if outcome.authority_time is None:
+            assert outcome.block is not None
+            return outcome.block
+        if outcome.evaluation is not None:
+            evaluation = outcome.evaluation
+            decision = GatewayLocalAuthorizationDecision.ALLOW
+            block = None
+            lease = evaluation.lease
+            head = evaluation.head
+            effective = evaluation.effective_grants
+            missing: tuple[TaskCapabilityGrant, ...] = ()
+        else:
+            assert outcome.block is not None
+            decision = GatewayLocalAuthorizationDecision.DENY
+            block = outcome.block
+            lease = outcome.lease
+            head = outcome.head
+            effective = outcome.effective_grants
+            missing = missing_task_capability_grants(effective, required)
+        fact_sha256 = compute_gateway_local_authorization_fact_sha256(
+            operation_id=operation_id,
+            operation_kind=operation_kind,
+            wrapper_name=wrapper_name,
+            request_sha256=request_sha256,
+            binding=binding,
+            operation_task_version=operation_task_version,
+            lease=lease,
+            head=head,
+            required_grants=required,
+            effective_grants=effective,
+            missing_grants=missing,
+            authority_time=outcome.authority_time,
+            decision=decision,
+            public_reason=None if block is None else block.decision,
+            internal_reason=None if block is None else block.internal_reason,
+        )
+        return GatewayLocalAuthorizationFact(
+            operation_id=operation_id,
+            operation_kind=operation_kind,
+            wrapper_name=wrapper_name,
+            request_sha256=request_sha256,
+            binding=binding,
+            operation_task_version=operation_task_version,
+            lease=lease,
+            head=head,
+            required_grants=required,
+            effective_grants=effective,
+            missing_grants=missing,
+            authority_time=outcome.authority_time,
+            decision=decision,
+            public_reason=None if block is None else block.decision,
+            internal_reason=None if block is None else block.internal_reason,
+            fact_sha256=fact_sha256,
         )
 
     def _record_block(
@@ -1614,6 +2163,153 @@ class AuthorityService:
             raise ValidationError(
                 "authority_expiry",
                 "expiry transaction returned an invalid observation",
+            )
+        return result
+
+    def issue_project_task_create_grant(
+        self, presented_bytes: bytes
+    ) -> ProjectTaskCreateGrant:
+        """Verify and persist one exact project task-create grant."""
+
+        provider = self._authority_provider
+        presenter = (
+            None
+            if provider is None
+            else getattr(provider, "present_project_task_create_grant", None)
+        )
+        if not callable(presenter):
+            raise ValidationError(
+                "authority_provider",
+                "trusted project task-create provider unavailable",
+            )
+        try:
+            evidence = presenter(presented_bytes)
+        except Exception as exc:
+            raise ValidationError(
+                "presented_evidence",
+                "project task-create evidence verification failed",
+            ) from exc
+        if not isinstance(evidence, ProjectTaskCreateGrantEvidence):
+            raise ValidationError(
+                "presented_evidence",
+                "project task-create provider returned invalid evidence",
+            )
+        method = getattr(
+            self._repository, "_issue_project_task_create_grant", None
+        )
+        if not callable(method):
+            raise ValidationError(
+                "repository", "project task-create repository unavailable"
+            )
+        try:
+            result = method(evidence, trusted_clock=self._read_clock)
+        except Exception as exc:
+            raise ValidationError(
+                "project_task_create_grant", "grant transaction failed"
+            ) from exc
+        if not isinstance(result, ProjectTaskCreateGrant):
+            raise ValidationError(
+                "project_task_create_grant", "repository returned invalid grant"
+            )
+        return result
+
+    def revoke_project_task_create_grant(
+        self, presented_bytes: bytes
+    ) -> ProjectTaskCreateGrantRevocation:
+        """Verify and persist one exact project task-create revocation."""
+
+        provider = self._authority_provider
+        presenter = (
+            None
+            if provider is None
+            else getattr(
+                provider,
+                "present_project_task_create_grant_revocation",
+                None,
+            )
+        )
+        if not callable(presenter):
+            raise ValidationError(
+                "authority_provider",
+                "trusted project task-create revocation provider unavailable",
+            )
+        try:
+            evidence = presenter(presented_bytes)
+        except Exception as exc:
+            raise ValidationError(
+                "presented_evidence",
+                "project task-create revocation verification failed",
+            ) from exc
+        if not isinstance(evidence, ProjectTaskCreateGrantRevocationEvidence):
+            raise ValidationError(
+                "presented_evidence",
+                "project task-create provider returned invalid revocation",
+            )
+        method = getattr(
+            self._repository, "_revoke_project_task_create_grant", None
+        )
+        if not callable(method):
+            raise ValidationError(
+                "repository", "project task-create revocation unavailable"
+            )
+        try:
+            result = method(evidence, trusted_clock=self._read_clock)
+        except Exception as exc:
+            raise ValidationError(
+                "project_task_create_grant_revocation",
+                "revocation transaction failed",
+            ) from exc
+        if not isinstance(result, ProjectTaskCreateGrantRevocation):
+            raise ValidationError(
+                "project_task_create_grant_revocation",
+                "repository returned invalid revocation",
+            )
+        return result
+
+    def reconcile_mutation_fence(
+        self, presented_bytes: bytes
+    ) -> MutationReconciliation:
+        """Verify and atomically persist one human mutation reconciliation."""
+
+        provider = self._authority_provider
+        presenter = (
+            None
+            if provider is None
+            else getattr(provider, "present_mutation_reconciliation", None)
+        )
+        if not callable(presenter):
+            raise ValidationError(
+                "authority_provider",
+                "trusted mutation reconciliation provider unavailable",
+            )
+        try:
+            evidence = presenter(presented_bytes)
+        except Exception as exc:
+            raise ValidationError(
+                "presented_evidence",
+                "mutation reconciliation evidence verification failed",
+            ) from exc
+        if not isinstance(evidence, MutationReconciliationEvidence):
+            raise ValidationError(
+                "presented_evidence",
+                "mutation reconciliation provider returned invalid evidence",
+            )
+        method = getattr(self._repository, "_reconcile_mutation_fence", None)
+        if not callable(method):
+            raise ValidationError(
+                "repository", "mutation reconciliation repository unavailable"
+            )
+        try:
+            result = method(evidence, trusted_clock=self._read_clock)
+        except Exception as exc:
+            raise ValidationError(
+                "mutation_reconciliation",
+                "mutation reconciliation transaction failed",
+            ) from exc
+        if not isinstance(result, MutationReconciliation):
+            raise ValidationError(
+                "mutation_reconciliation",
+                "repository returned invalid reconciliation",
             )
         return result
 

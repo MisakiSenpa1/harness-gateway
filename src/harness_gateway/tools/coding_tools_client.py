@@ -15,13 +15,15 @@ import ipaddress
 import json
 import math
 import re
+import secrets
 import socket
 import ssl
+import time
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from decimal import Decimal, DecimalException
 from enum import Enum
-from typing import Any, Mapping, Protocol, Sequence, cast
+from typing import Any, Callable, Mapping, Protocol, Sequence, cast
 from urllib.parse import urlsplit
 
 import anyio
@@ -31,14 +33,24 @@ import mcp
 from mcp import types as mcp_types
 from mcp.shared.message import ClientMessageMetadata, SessionMessage
 
+from .coding_tools_catalog import (
+    CatalogGateError,
+    CatalogSessionBinding,
+    LEGACY_PROFILE_ID,
+    MODERN_PROFILE_ID,
+)
+
 
 CODING_TOOLS_MCP_ENDPOINT = "https://mcp.oceanode.space/mcp"
+CODING_TOOLS_RESOURCE_AUDIENCE = CODING_TOOLS_MCP_ENDPOINT
 LEGACY_MODE = "legacy"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 MODERN_MODE = "2026-07-28"
 
 MAX_BEARER_BYTES = 8_192
 MAX_DNS_ADDRESSES = 16
+MAX_DNS_TTL_SECONDS = 300.0
+MAX_CREDENTIAL_LIFETIME_SECONDS = 3_600.0
 MAX_REQUEST_BYTES = 1_114_112
 MAX_RESPONSE_BYTES = 8_388_608
 MAX_JSON_DEPTH = 40
@@ -90,6 +102,24 @@ class CodingToolsClientError(Exception):
         super().__init__(self.code.value)
 
 
+def _monotonic_now(clock: Callable[[], float]) -> float:
+    try:
+        value = clock()
+    except Exception as exc:
+        raise CodingToolsClientError(
+            CodingToolsClientFailure.INVALID_CONFIGURATION
+        ) from exc
+    if (
+        type(value) not in {int, float}
+        or isinstance(value, bool)
+        or not math.isfinite(float(value))
+    ):
+        raise CodingToolsClientError(
+            CodingToolsClientFailure.INVALID_CONFIGURATION
+        )
+    return float(value)
+
+
 class IPAddressClass(str, Enum):
     GLOBAL = "global"
     LOOPBACK = "loopback"
@@ -135,13 +165,42 @@ def classify_ip_address(value: str) -> IPAddressClass:
 
 
 class DNSResolver(Protocol):
-    async def resolve(self, hostname: str, port: int) -> tuple[str, ...]: ...
+    async def resolve(
+        self, hostname: str, port: int
+    ) -> "DNSResolution | tuple[str, ...]": ...
+
+
+@dataclass(frozen=True, slots=True)
+class DNSResolution:
+    addresses: tuple[str, ...]
+    generation: int
+    expires_at_monotonic: float
 
 
 class SystemDNSResolver:
     """System resolver adapter; filtering remains in the transport."""
 
-    async def resolve(self, hostname: str, port: int) -> tuple[str, ...]:
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        ttl_seconds: float = MAX_DNS_TTL_SECONDS,
+    ) -> None:
+        if (
+            not callable(clock)
+            or type(ttl_seconds) not in {int, float}
+            or isinstance(ttl_seconds, bool)
+            or not math.isfinite(float(ttl_seconds))
+            or not 0 < float(ttl_seconds) <= MAX_DNS_TTL_SECONDS
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        self._clock = clock
+        self._ttl_seconds = float(ttl_seconds)
+        self._generation = 0
+
+    async def resolve(self, hostname: str, port: int) -> DNSResolution:
         loop = asyncio.get_running_loop()
         try:
             records = await loop.getaddrinfo(
@@ -153,20 +212,72 @@ class SystemDNSResolver:
             )
         except OSError as exc:
             raise CodingToolsClientError(CodingToolsClientFailure.DNS_REJECTED) from exc
-        return tuple(record[4][0] for record in records)
+        self._generation += 1
+        return DNSResolution(
+            addresses=tuple(record[4][0] for record in records),
+            generation=self._generation,
+            expires_at_monotonic=_monotonic_now(self._clock) + self._ttl_seconds,
+        )
 
 
 class BearerProvider(Protocol):
-    def get_bearer(self) -> str: ...
+    def get_snapshot(self) -> "OutboundCredentialSnapshot": ...
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class OutboundCredentialSnapshot:
+    bearer: str = field(repr=False)
+    resource_audience: str
+    generation: int
+    principal_hmac_sha256: str
+    granted_scopes: tuple[str, ...]
+    expires_at_monotonic: float
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(<redacted>)"
 
 
 class InMemoryBearerProvider:
     """Mutable in-memory bearer holder with redacted representation."""
 
-    __slots__ = ("_secret",)
+    __slots__ = (
+        "_audience",
+        "_clock",
+        "_expires_at_monotonic",
+        "_generation",
+        "_granted_scopes",
+        "_identity_key",
+        "_lifetime_seconds",
+        "_secret",
+    )
 
-    def __init__(self, bearer: str) -> None:
+    def __init__(
+        self,
+        bearer: str,
+        *,
+        resource_audience: str = CODING_TOOLS_RESOURCE_AUDIENCE,
+        granted_scopes: Sequence[str] = (),
+        lifetime_seconds: float = WHOLE_OPERATION_TIMEOUT_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if (
+            not callable(clock)
+            or type(lifetime_seconds) not in {int, float}
+            or isinstance(lifetime_seconds, bool)
+            or not math.isfinite(float(lifetime_seconds))
+            or not 0 < float(lifetime_seconds) <= MAX_CREDENTIAL_LIFETIME_SECONDS
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
         self._secret = bytearray()
+        self._identity_key = secrets.token_bytes(32)
+        self._generation = 0
+        self._clock = clock
+        self._lifetime_seconds = float(lifetime_seconds)
+        self._audience = self._validated_audience(resource_audience)
+        self._granted_scopes = self._validated_scopes(granted_scopes)
+        self._expires_at_monotonic = 0.0
         self.replace(bearer)
 
     def __repr__(self) -> str:
@@ -190,14 +301,132 @@ class InMemoryBearerProvider:
             raise CodingToolsClientError(CodingToolsClientFailure.INVALID_CONFIGURATION)
         return encoded
 
-    def replace(self, bearer: str) -> None:
+    @staticmethod
+    def _validated_audience(value: object) -> str:
+        if value != CODING_TOOLS_RESOURCE_AUDIENCE:
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        return cast(str, value)
+
+    @staticmethod
+    def _validated_scopes(values: Sequence[str]) -> tuple[str, ...]:
+        if isinstance(values, (str, bytes)):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        try:
+            normalized = tuple(sorted(set(values)))
+        except TypeError as exc:
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            ) from exc
+        if (
+            len(normalized) > 64
+            or any(
+                not isinstance(scope, str)
+                or not scope
+                or "\x00" in scope
+                or len(scope.encode("utf-8")) > 256
+                for scope in normalized
+            )
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        return normalized
+
+    def replace(
+        self,
+        bearer: str,
+        *,
+        resource_audience: str | None = None,
+        granted_scopes: Sequence[str] | None = None,
+        lifetime_seconds: float | None = None,
+    ) -> None:
         encoded = self._validated_bytes(bearer)
+        if resource_audience is not None:
+            self._audience = self._validated_audience(resource_audience)
+        if granted_scopes is not None:
+            self._granted_scopes = self._validated_scopes(granted_scopes)
+        selected_lifetime = (
+            self._lifetime_seconds if lifetime_seconds is None else lifetime_seconds
+        )
+        if (
+            type(selected_lifetime) not in {int, float}
+            or isinstance(selected_lifetime, bool)
+            or not math.isfinite(float(selected_lifetime))
+            or not 0 < float(selected_lifetime) <= MAX_CREDENTIAL_LIFETIME_SECONDS
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
         for index in range(len(self._secret)):
             self._secret[index] = 0
         self._secret = bytearray(encoded)
+        self._generation += 1
+        self._expires_at_monotonic = _monotonic_now(self._clock) + float(
+            selected_lifetime
+        )
 
     def get_bearer(self) -> str:
         return bytes(self._secret).decode("ascii")
+
+    def get_snapshot(self) -> OutboundCredentialSnapshot:
+        bearer = self.get_bearer()
+        bearer_bytes = self._validated_bytes(bearer)
+        return OutboundCredentialSnapshot(
+            bearer=bearer,
+            resource_audience=self._audience,
+            generation=self._generation,
+            principal_hmac_sha256=hmac.new(
+                self._identity_key,
+                bearer_bytes,
+                hashlib.sha256,
+            ).hexdigest(),
+            granted_scopes=self._granted_scopes,
+            expires_at_monotonic=self._expires_at_monotonic,
+        )
+
+
+def _validated_credential_snapshot(value: object) -> OutboundCredentialSnapshot:
+    if not isinstance(value, OutboundCredentialSnapshot):
+        raise CodingToolsClientError(CodingToolsClientFailure.INVALID_CONFIGURATION)
+    bearer_bytes = InMemoryBearerProvider._validated_bytes(value.bearer)
+    del bearer_bytes
+    try:
+        CatalogSessionBinding(
+            profile_id=LEGACY_PROFILE_ID,
+            resource_audience=value.resource_audience,
+            credential_generation=value.generation,
+            outbound_principal_hmac_sha256=value.principal_hmac_sha256,
+            granted_scopes=value.granted_scopes,
+            credential_expires_at_monotonic=value.expires_at_monotonic,
+            session_generation=1,
+            list_changed_generation=0,
+        )
+    except ValueError as exc:
+        raise CodingToolsClientError(
+            CodingToolsClientFailure.INVALID_CONFIGURATION
+        ) from exc
+    return value
+
+
+def _same_credential_snapshot(
+    left: OutboundCredentialSnapshot,
+    right: OutboundCredentialSnapshot,
+) -> bool:
+    return (
+        left.resource_audience == right.resource_audience
+        and left.generation == right.generation
+        and hmac.compare_digest(
+            left.principal_hmac_sha256,
+            right.principal_hmac_sha256,
+        )
+        and left.granted_scopes == right.granted_scopes
+        and left.expires_at_monotonic == right.expires_at_monotonic
+        and hmac.compare_digest(left.bearer, right.bearer)
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -210,6 +439,10 @@ class ValidatedPostRequest:
     server_hostname: str
     headers: tuple[tuple[str, str], ...]
     body: bytes = field(repr=False)
+    dns_generation: int = 1
+    credential_generation: int = 1
+    catalog_sha256: str | None = None
+    deadline_monotonic: float | None = None
     connect_timeout_seconds: float = CONNECT_TIMEOUT_SECONDS
     write_timeout_seconds: float = WRITE_TIMEOUT_SECONDS
     read_timeout_seconds: float = READ_TIMEOUT_SECONDS
@@ -388,11 +621,31 @@ class HTTPXValidatedIPPostBackend:
             or connect_ip not in expected_peer_ips
             or request.trust_env
             or request.follow_redirects
-            or request.connect_timeout_seconds != CONNECT_TIMEOUT_SECONDS
-            or request.write_timeout_seconds != WRITE_TIMEOUT_SECONDS
-            or request.read_timeout_seconds != READ_TIMEOUT_SECONDS
-            or request.whole_operation_timeout_seconds
-            != WHOLE_OPERATION_TIMEOUT_SECONDS
+            or type(request.dns_generation) is not int
+            or request.dns_generation <= 0
+            or type(request.credential_generation) is not int
+            or request.credential_generation <= 0
+            or (
+                request.catalog_sha256 is not None
+                and re.fullmatch(r"[0-9a-f]{64}", request.catalog_sha256) is None
+            )
+            or type(request.deadline_monotonic) not in {int, float}
+            or isinstance(request.deadline_monotonic, bool)
+            or not math.isfinite(float(request.deadline_monotonic))
+            or type(request.connect_timeout_seconds) not in {int, float}
+            or not 0 < request.connect_timeout_seconds <= CONNECT_TIMEOUT_SECONDS
+            or type(request.write_timeout_seconds) not in {int, float}
+            or not 0 < request.write_timeout_seconds <= WRITE_TIMEOUT_SECONDS
+            or type(request.read_timeout_seconds) not in {int, float}
+            or not 0 < request.read_timeout_seconds <= READ_TIMEOUT_SECONDS
+            or type(request.whole_operation_timeout_seconds) not in {int, float}
+            or not 0
+            < request.whole_operation_timeout_seconds
+            <= WHOLE_OPERATION_TIMEOUT_SECONDS
+            or request.connect_timeout_seconds
+            > request.whole_operation_timeout_seconds
+            or request.write_timeout_seconds > request.whole_operation_timeout_seconds
+            or request.read_timeout_seconds > request.whole_operation_timeout_seconds
             or len(request.body) > MAX_REQUEST_BYTES
         ):
             raise CodingToolsClientError(
@@ -485,9 +738,18 @@ class CatalogGate(Protocol):
         self, result: "CodingToolsToolListResult"
     ) -> "CodingToolsToolListResult": ...
 
+    def validate_tool_call_preflight(
+        self, session_binding: CatalogSessionBinding
+    ) -> float: ...
+
     def validate_tool_call(
-        self, result: "CodingToolsToolCallResult"
+        self,
+        result: "CodingToolsToolCallResult",
+        *,
+        session_binding: CatalogSessionBinding | None = None,
     ) -> "CodingToolsToolCallResult": ...
+
+    def invalidate_list_changed(self) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -719,6 +981,17 @@ def _parse_canonical_json(value: str) -> object:
         ) from exc
 
 
+def _reject_unsupported_tools_list_changed(canonical_json: str) -> None:
+    value = _parse_canonical_json(canonical_json)
+    capabilities = value.get("capabilities") if isinstance(value, dict) else None
+    tools = capabilities.get("tools") if isinstance(capabilities, dict) else None
+    list_changed = tools.get("listChanged", False) if isinstance(tools, dict) else False
+    if type(list_changed) is not bool:
+        raise CodingToolsClientError(CodingToolsClientFailure.RESPONSE_MALFORMED)
+    if list_changed:
+        raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REJECTED)
+
+
 def _validated_endpoint(value: object) -> tuple[str, int, str]:
     if value != CODING_TOOLS_MCP_ENDPOINT:
         raise CodingToolsClientError(CodingToolsClientFailure.INVALID_CONFIGURATION)
@@ -859,6 +1132,9 @@ class PostOnlyMCPTransport:
         resolver: DNSResolver,
         backend: ValidatedIPPostBackend,
         bearer_provider: BearerProvider,
+        credential_snapshot: OutboundCredentialSnapshot,
+        session_binding: CatalogSessionBinding,
+        clock: Callable[[], float] = time.monotonic,
         endpoint: str = CODING_TOOLS_MCP_ENDPOINT,
     ) -> None:
         self._hostname, self._port, _path = _validated_endpoint(endpoint)
@@ -871,6 +1147,33 @@ class PostOnlyMCPTransport:
         self._resolver = resolver
         self._backend = backend
         self._bearer_provider = bearer_provider
+        self._credential_snapshot = _validated_credential_snapshot(
+            credential_snapshot
+        )
+        if not isinstance(session_binding, CatalogSessionBinding) or not callable(clock):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        if (
+            session_binding.resource_audience
+            != self._credential_snapshot.resource_audience
+            or session_binding.credential_generation
+            != self._credential_snapshot.generation
+            or not hmac.compare_digest(
+                session_binding.outbound_principal_hmac_sha256,
+                self._credential_snapshot.principal_hmac_sha256,
+            )
+            or session_binding.granted_scopes
+            != self._credential_snapshot.granted_scopes
+            or session_binding.credential_expires_at_monotonic
+            != self._credential_snapshot.expires_at_monotonic
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        self._session_binding = session_binding
+        self._clock = clock
+        self._dns_generation = 0
         self._stack: AsyncExitStack | None = None
         self._task_group: anyio.abc.TaskGroup | None = None
         self._session_id: str | None = None
@@ -878,7 +1181,10 @@ class PostOnlyMCPTransport:
         self._last_error: CodingToolsClientError | None = None
         self._last_raw_result_json: str | None = None
         self._raw_results_by_method: dict[str, str] = {}
-        self._pending_tool_call_arguments: tuple[str, str | None] | None = None
+        self._pending_tool_call_arguments: (
+            tuple[str, str | None, CatalogGate | None, CatalogSessionBinding | None]
+            | None
+        ) = None
 
     @property
     def last_observation(self) -> CodingToolsWireObservation | None:
@@ -896,7 +1202,12 @@ class PostOnlyMCPTransport:
         return self._raw_results_by_method.get(method)
 
     def install_tool_call_arguments(
-        self, name: str, canonical_arguments: str | None
+        self,
+        name: str,
+        canonical_arguments: str | None,
+        *,
+        catalog_gate: CatalogGate | None = None,
+        session_binding: CatalogSessionBinding | None = None,
     ) -> None:
         """Bind one exact arguments object to the next tools/call request."""
 
@@ -919,10 +1230,90 @@ class PostOnlyMCPTransport:
                 raise CodingToolsClientError(
                     CodingToolsClientFailure.INVALID_REQUEST
                 ) from exc
-        self._pending_tool_call_arguments = (name, canonical_arguments)
+        if (catalog_gate is None) != (session_binding is None):
+            raise CodingToolsClientError(CodingToolsClientFailure.INVALID_REQUEST)
+        self._pending_tool_call_arguments = (
+            name,
+            canonical_arguments,
+            catalog_gate,
+            session_binding,
+        )
 
     def clear_tool_call_arguments(self) -> None:
         self._pending_tool_call_arguments = None
+
+    def _current_credential_snapshot(self) -> OutboundCredentialSnapshot:
+        getter = getattr(self._bearer_provider, "get_snapshot", None)
+        if not callable(getter):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        current = _validated_credential_snapshot(getter())
+        if (
+            not _same_credential_snapshot(current, self._credential_snapshot)
+            or _monotonic_now(self._clock) >= current.expires_at_monotonic
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.DISCOVERY_REQUIRED
+            )
+        return current
+
+    def _resolved_dns(
+        self, value: DNSResolution | tuple[str, ...]
+    ) -> DNSResolution:
+        now = _monotonic_now(self._clock)
+        if isinstance(value, DNSResolution):
+            resolution = value
+        else:
+            try:
+                addresses = tuple(value)
+            except TypeError as exc:
+                raise CodingToolsClientError(
+                    CodingToolsClientFailure.DNS_REJECTED
+                ) from exc
+            self._dns_generation += 1
+            resolution = DNSResolution(
+                addresses=addresses,
+                generation=self._dns_generation,
+                expires_at_monotonic=now + MAX_DNS_TTL_SECONDS,
+            )
+        if (
+            type(resolution.generation) is not int
+            or resolution.generation <= 0
+            or type(resolution.expires_at_monotonic) not in {int, float}
+            or isinstance(resolution.expires_at_monotonic, bool)
+            or not math.isfinite(float(resolution.expires_at_monotonic))
+            or not now < float(resolution.expires_at_monotonic)
+            or float(resolution.expires_at_monotonic)
+            > now + MAX_DNS_TTL_SECONDS
+        ):
+            raise CodingToolsClientError(CodingToolsClientFailure.DNS_REJECTED)
+        return DNSResolution(
+            addresses=_validated_addresses(resolution.addresses),
+            generation=resolution.generation,
+            expires_at_monotonic=float(resolution.expires_at_monotonic),
+        )
+
+    @staticmethod
+    def _catalog_deadline(
+        catalog_gate: CatalogGate,
+        catalog_binding: CatalogSessionBinding,
+    ) -> float:
+        try:
+            deadline = catalog_gate.validate_tool_call_preflight(catalog_binding)
+        except CatalogGateError as exc:
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.DISCOVERY_REQUIRED
+            ) from exc
+        if (
+            type(deadline) not in {int, float}
+            or isinstance(deadline, bool)
+            or not math.isfinite(float(deadline))
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.DISCOVERY_REQUIRED
+            )
+        return float(deadline)
 
     async def __aenter__(self):
         if self._stack is not None:
@@ -1047,6 +1438,8 @@ class PostOnlyMCPTransport:
         except Exception as exc:
             raise CodingToolsClientError(CodingToolsClientFailure.INVALID_REQUEST) from exc
         method_name = getattr(message, "method", None)
+        catalog_gate: CatalogGate | None = None
+        catalog_binding: CatalogSessionBinding | None = None
         if method_name == "tools/call":
             pending = self._pending_tool_call_arguments
             self._pending_tool_call_arguments = None
@@ -1063,6 +1456,8 @@ class PostOnlyMCPTransport:
                         CodingToolsClientFailure.TRANSPORT_REJECTED
                     )
                 params["arguments"] = parsed_arguments
+            catalog_gate = pending[2]
+            catalog_binding = pending[3]
         stamped_name = next(
             (
                 value
@@ -1082,18 +1477,52 @@ class PostOnlyMCPTransport:
         body = body_text.encode("utf-8")
         _parse_json_bytes(body, maximum_bytes=MAX_REQUEST_BYTES)
 
-        bearer = self._bearer_provider.get_bearer()
-        bearer_bytes = InMemoryBearerProvider._validated_bytes(bearer)
+        operation_started = _monotonic_now(self._clock)
+        credential = self._current_credential_snapshot()
+        catalog_deadline: float | None = None
+        if catalog_gate is not None and catalog_binding is not None:
+            catalog_deadline = self._catalog_deadline(
+                catalog_gate,
+                catalog_binding,
+            )
+        pre_dns_deadline = min(
+            operation_started + WHOLE_OPERATION_TIMEOUT_SECONDS,
+            credential.expires_at_monotonic,
+            *(() if catalog_deadline is None else (catalog_deadline,)),
+        )
+        dns_budget = min(
+            CONNECT_TIMEOUT_SECONDS,
+            pre_dns_deadline - _monotonic_now(self._clock),
+        )
+        if dns_budget <= 0:
+            raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REQUIRED)
         try:
-            with anyio.fail_after(CONNECT_TIMEOUT_SECONDS):
-                resolved_addresses = await self._resolver.resolve(
+            with anyio.fail_after(dns_budget):
+                raw_resolution = await self._resolver.resolve(
                     self._hostname, self._port
                 )
         except TimeoutError as exc:
             raise CodingToolsClientError(
                 CodingToolsClientFailure.DNS_REJECTED
             ) from exc
-        addresses = _validated_addresses(resolved_addresses)
+        resolution = self._resolved_dns(raw_resolution)
+        addresses = resolution.addresses
+        credential = self._current_credential_snapshot()
+        if catalog_gate is not None and catalog_binding is not None:
+            catalog_deadline = self._catalog_deadline(
+                catalog_gate,
+                catalog_binding,
+            )
+        deadline = min(
+            operation_started + WHOLE_OPERATION_TIMEOUT_SECONDS,
+            credential.expires_at_monotonic,
+            resolution.expires_at_monotonic,
+            *(() if catalog_deadline is None else (catalog_deadline,)),
+        )
+        remaining = deadline - _monotonic_now(self._clock)
+        if remaining <= 0:
+            raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REQUIRED)
+        bearer_bytes = InMemoryBearerProvider._validated_bytes(credential.bearer)
         headers = {
             "Accept": "application/json, text/event-stream",
             "Authorization": f"Bearer {bearer_bytes.decode('ascii')}",
@@ -1112,13 +1541,29 @@ class PostOnlyMCPTransport:
             server_hostname=self._hostname,
             headers=tuple(sorted(headers.items(), key=lambda item: item[0].lower())),
             body=body,
+            dns_generation=resolution.generation,
+            credential_generation=credential.generation,
+            catalog_sha256=(
+                None
+                if catalog_gate is None
+                or getattr(catalog_gate, "observation", None) is None
+                else catalog_gate.observation.catalog_sha256
+            ),
+            deadline_monotonic=deadline,
+            connect_timeout_seconds=min(CONNECT_TIMEOUT_SECONDS, remaining),
+            write_timeout_seconds=min(WRITE_TIMEOUT_SECONDS, remaining),
+            read_timeout_seconds=min(READ_TIMEOUT_SECONDS, remaining),
+            whole_operation_timeout_seconds=min(
+                WHOLE_OPERATION_TIMEOUT_SECONDS, remaining
+            ),
         )
         method_name = getattr(message, "method", "unknown")
         if not isinstance(method_name, str):
             method_name = "unknown"
         try:
-            response = await self._backend.post(request)
-        except Exception:
+            with anyio.fail_after(request.whole_operation_timeout_seconds):
+                response = await self._backend.post(request)
+        except Exception as exc:
             self._last_observation = CodingToolsWireObservation(
                 method=method_name,
                 http_status=None,
@@ -1134,7 +1579,17 @@ class PostOnlyMCPTransport:
                 json_rpc_id_sha256=None,
                 transport_failed=True,
             )
+            if isinstance(exc, TimeoutError):
+                raise CodingToolsClientError(
+                    CodingToolsClientFailure.TIMEOUT,
+                    observation=self._last_observation,
+                ) from exc
             raise
+        self._current_credential_snapshot()
+        if _monotonic_now(self._clock) >= deadline:
+            raise CodingToolsClientError(CodingToolsClientFailure.TIMEOUT)
+        if catalog_gate is not None and catalog_binding is not None:
+            self._catalog_deadline(catalog_gate, catalog_binding)
         if not isinstance(response, ValidatedPostResponse):
             raise CodingToolsClientError(CodingToolsClientFailure.TRANSPORT_REJECTED)
         try:
@@ -1341,15 +1796,34 @@ class CodingToolsMCPClient:
         bearer_provider: BearerProvider,
         endpoint: str = CODING_TOOLS_MCP_ENDPOINT,
         catalog_gate: CatalogGate | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         _validated_endpoint(endpoint)
         if mode not in {LEGACY_MODE, MODERN_MODE}:
             raise CodingToolsClientError(CodingToolsClientFailure.INVALID_CONFIGURATION)
+        if not callable(clock):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        if catalog_gate is not None and any(
+            not callable(getattr(catalog_gate, method, None))
+            for method in (
+                "invalidate_list_changed",
+                "validate_discovery",
+                "validate_tool_call",
+                "validate_tool_call_preflight",
+                "validate_tool_list",
+            )
+        ):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
         self._mode = mode
         self._resolver = resolver
         self._backend = backend
         self._bearer_provider = bearer_provider
         self._endpoint = endpoint
+        self._clock = clock
         self._catalog_gate = catalog_gate
         self._prior_discover: object | None = None
         self._discovery_result: CodingToolsDiscoveryResult | None = None
@@ -1361,17 +1835,98 @@ class CodingToolsMCPClient:
         self._catalog_expected_cursor: str | None = None
         self._catalog_seen_cursors: set[str] = set()
         self._catalog_tool_names: set[str] = set()
+        self._active_credential_snapshot: OutboundCredentialSnapshot | None = None
+        self._discovery_credential_snapshot: OutboundCredentialSnapshot | None = None
+        self._catalog_session_binding: CatalogSessionBinding | None = None
+        self._session_generation = 0
+        self._list_changed_generation = 0
 
     @property
     def mode(self) -> str:
         return self._mode
 
-    def _transport(self) -> PostOnlyMCPTransport:
+    def _credential_snapshot(self) -> OutboundCredentialSnapshot:
+        getter = getattr(self._bearer_provider, "get_snapshot", None)
+        if not callable(getter):
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.INVALID_CONFIGURATION
+            )
+        snapshot = _validated_credential_snapshot(getter())
+        if _monotonic_now(self._clock) >= snapshot.expires_at_monotonic:
+            raise CodingToolsClientError(
+                CodingToolsClientFailure.DISCOVERY_REQUIRED
+            )
+        return snapshot
+
+    def _session_binding_for(
+        self,
+        snapshot: OutboundCredentialSnapshot,
+        *,
+        session_generation: int | None = None,
+    ) -> CatalogSessionBinding:
+        return CatalogSessionBinding(
+            profile_id=(
+                LEGACY_PROFILE_ID
+                if self._mode == LEGACY_MODE
+                else MODERN_PROFILE_ID
+            ),
+            resource_audience=snapshot.resource_audience,
+            credential_generation=snapshot.generation,
+            outbound_principal_hmac_sha256=snapshot.principal_hmac_sha256,
+            granted_scopes=snapshot.granted_scopes,
+            credential_expires_at_monotonic=snapshot.expires_at_monotonic,
+            session_generation=(
+                self._session_generation
+                if session_generation is None
+                else session_generation
+            ),
+            list_changed_generation=self._list_changed_generation,
+        )
+
+    def _current_catalog_session_binding(self) -> CatalogSessionBinding:
+        bound = self._active_credential_snapshot
+        expected = self._catalog_session_binding
+        if bound is None or expected is None:
+            raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REQUIRED)
+        current = self._credential_snapshot()
+        if not _same_credential_snapshot(current, bound):
+            raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REQUIRED)
+        return self._session_binding_for(current)
+
+    async def _handle_server_message(self, message: object) -> None:
+        if isinstance(message, mcp_types.ToolListChangedNotification):
+            self._list_changed_generation += 1
+            gate = self._catalog_gate
+            invalidator = None if gate is None else getattr(
+                gate, "invalidate_list_changed", None
+            )
+            if callable(invalidator):
+                invalidator()
+
+    def _transport(
+        self,
+        *,
+        credential_snapshot: OutboundCredentialSnapshot | None = None,
+        session_binding: CatalogSessionBinding | None = None,
+    ) -> PostOnlyMCPTransport:
+        snapshot = (
+            self._active_credential_snapshot
+            if credential_snapshot is None
+            else credential_snapshot
+        )
+        binding = self._catalog_session_binding if session_binding is None else (
+            session_binding
+        )
+        if snapshot is None or binding is None:
+            raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REQUIRED)
         transport = PostOnlyMCPTransport(
             mode=self._mode,
             resolver=self._resolver,
             backend=self._backend,
             bearer_provider=self._bearer_provider,
+            credential_snapshot=snapshot,
+            session_binding=binding,
+            clock=self._clock,
             endpoint=self._endpoint,
         )
         self._last_transport = transport
@@ -1395,6 +1950,10 @@ class CodingToolsMCPClient:
     def connection_metadata(self) -> CodingToolsConnectionMetadata | None:
         return self._connection_metadata
 
+    @property
+    def catalog_session_binding(self) -> CatalogSessionBinding | None:
+        return self._catalog_session_binding
+
     def install_catalog_gate(self, gate: CatalogGate) -> None:
         """Install one live-metadata catalog gate before listing begins."""
 
@@ -1404,7 +1963,9 @@ class CodingToolsMCPClient:
             or self._catalog_started
             or self._catalog_complete
             or not callable(getattr(gate, "validate_tool_list", None))
+            or not callable(getattr(gate, "validate_tool_call_preflight", None))
             or not callable(getattr(gate, "validate_tool_call", None))
+            or not callable(getattr(gate, "invalidate_list_changed", None))
         ):
             raise CodingToolsClientError(CodingToolsClientFailure.INVALID_REQUEST)
         self._catalog_gate = gate
@@ -1457,6 +2018,7 @@ class CodingToolsMCPClient:
             cache=None,
             raise_exceptions=False,
             read_timeout_seconds=READ_TIMEOUT_SECONDS,
+            message_handler=self._handle_server_message,
         )
 
     def _validate_connected_protocol(self, client: mcp.Client) -> None:
@@ -1472,12 +2034,26 @@ class CodingToolsMCPClient:
     async def __aenter__(self) -> "CodingToolsMCPClient":
         if self._active_client is not None:
             raise RuntimeError("CodingToolsMCPClient cannot be reentered")
+        snapshot = self._credential_snapshot()
+        if self._mode == MODERN_MODE:
+            discovered_snapshot = self._discovery_credential_snapshot
+            if discovered_snapshot is None or not _same_credential_snapshot(
+                snapshot, discovered_snapshot
+            ):
+                raise CodingToolsClientError(
+                    CodingToolsClientFailure.DISCOVERY_REQUIRED
+                )
+        self._session_generation += 1
+        self._active_credential_snapshot = snapshot
+        self._catalog_session_binding = self._session_binding_for(snapshot)
         client = self._sdk_client()
         try:
             await client.__aenter__()
             self._validate_connected_protocol(client)
         except BaseException as exc:
             await client.__aexit__(None, None, None)
+            self._active_credential_snapshot = None
+            self._catalog_session_binding = None
             if isinstance(exc, CodingToolsClientError):
                 raise
             transport_error = self._last_client_error(
@@ -1495,9 +2071,19 @@ class CodingToolsMCPClient:
         if connection_json is None:
             await client.__aexit__(None, None, None)
             self._active_client = None
+            self._active_credential_snapshot = None
+            self._catalog_session_binding = None
             raise CodingToolsClientError(
                 CodingToolsClientFailure.DISCOVERY_REJECTED
             )
+        try:
+            _reject_unsupported_tools_list_changed(connection_json)
+        except CodingToolsClientError:
+            await client.__aexit__(None, None, None)
+            self._active_client = None
+            self._active_credential_snapshot = None
+            self._catalog_session_binding = None
+            raise
         self._connection_metadata = CodingToolsConnectionMetadata(
             mode=self._mode,
             protocol_version=client.protocol_version,
@@ -1520,6 +2106,8 @@ class CodingToolsMCPClient:
         self._catalog_expected_cursor = None
         self._catalog_seen_cursors.clear()
         self._catalog_tool_names.clear()
+        self._catalog_session_binding = None
+        self._active_credential_snapshot = None
         if client is not None:
             await client.__aexit__(None, None, None)
 
@@ -1529,13 +2117,30 @@ class CodingToolsMCPClient:
         if self._active_client is not None:
             raise CodingToolsClientError(CodingToolsClientFailure.INVALID_REQUEST)
         if self._discovery_result is not None:
+            current = self._credential_snapshot()
+            discovered = self._discovery_credential_snapshot
+            if discovered is None or not _same_credential_snapshot(
+                current, discovered
+            ):
+                raise CodingToolsClientError(
+                    CodingToolsClientFailure.DISCOVERY_REQUIRED
+                )
             return self._discovery_result
+        snapshot = self._credential_snapshot()
+        probe_binding = self._session_binding_for(
+            snapshot,
+            session_generation=self._session_generation + 1,
+        )
         probe = mcp.Client(
-            self._transport(),
+            self._transport(
+                credential_snapshot=snapshot,
+                session_binding=probe_binding,
+            ),
             mode=MODERN_MODE,
             cache=None,
             raise_exceptions=False,
             read_timeout_seconds=READ_TIMEOUT_SECONDS,
+            message_handler=self._handle_server_message,
         )
         try:
             async with probe:
@@ -1561,6 +2166,7 @@ class CodingToolsMCPClient:
                 CodingToolsClientFailure.RESPONSE_MALFORMED
             )
         raw_result = _parse_canonical_json(canonical)
+        _reject_unsupported_tools_list_changed(canonical)
         if not isinstance(raw_result, dict):
             raise CodingToolsClientError(CodingToolsClientFailure.RESPONSE_MALFORMED)
         raw_supported = raw_result.get("supportedVersions")
@@ -1602,8 +2208,11 @@ class CodingToolsMCPClient:
                 raise CodingToolsClientError(
                     CodingToolsClientFailure.DISCOVERY_REJECTED
                 )
+        if self._list_changed_generation != probe_binding.list_changed_generation:
+            raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REJECTED)
         self._prior_discover = parsed
         self._discovery_result = result
+        self._discovery_credential_snapshot = snapshot
         return result
 
     async def list_tools(self, *, cursor: str | None = None) -> CodingToolsToolListResult:
@@ -1760,6 +2369,27 @@ class CodingToolsMCPClient:
             argument_value = cast(dict[str, object], parsed_arguments)
         else:
             raise CodingToolsClientError(CodingToolsClientFailure.INVALID_REQUEST)
+        gate = self._catalog_gate
+        session_binding: CatalogSessionBinding | None = None
+        if gate is not None:
+            session_binding = self._current_catalog_session_binding()
+            try:
+                preflight_deadline = gate.validate_tool_call_preflight(
+                    session_binding
+                )
+            except CatalogGateError as exc:
+                raise CodingToolsClientError(
+                    CodingToolsClientFailure.DISCOVERY_REQUIRED
+                ) from exc
+            if (
+                type(preflight_deadline) not in {int, float}
+                or isinstance(preflight_deadline, bool)
+                or not math.isfinite(float(preflight_deadline))
+                or _monotonic_now(self._clock) >= float(preflight_deadline)
+            ):
+                raise CodingToolsClientError(
+                    CodingToolsClientFailure.DISCOVERY_REQUIRED
+                )
         try:
             client = self._active_client
             if client is None:  # guarded above, retained for type narrowing
@@ -1771,7 +2401,12 @@ class CodingToolsMCPClient:
                 raise CodingToolsClientError(
                     CodingToolsClientFailure.TRANSPORT_REJECTED
                 )
-            transport.install_tool_call_arguments(name, canonical_arguments)
+            transport.install_tool_call_arguments(
+                name,
+                canonical_arguments,
+                catalog_gate=gate,
+                session_binding=session_binding,
+            )
             try:
                 sdk_result = await client.session.call_tool(
                     name,
@@ -1856,9 +2491,18 @@ class CodingToolsMCPClient:
                 CodingToolsClientFailure.RESPONSE_MALFORMED,
                 observation=observation,
             )
-        gate = self._catalog_gate
         if gate is not None:
-            result = gate.validate_tool_call(result)
+            try:
+                current_binding = self._current_catalog_session_binding()
+                result = gate.validate_tool_call(
+                    result,
+                    session_binding=current_binding,
+                )
+            except CatalogGateError as exc:
+                raise CodingToolsClientError(
+                    CodingToolsClientFailure.DISCOVERY_REQUIRED,
+                    observation=observation,
+                ) from exc
             if not isinstance(result, CodingToolsToolCallResult):
                 raise CodingToolsClientError(
                     CodingToolsClientFailure.RESPONSE_MALFORMED
@@ -1868,6 +2512,7 @@ class CodingToolsMCPClient:
 
 __all__ = [
     "CODING_TOOLS_MCP_ENDPOINT",
+    "CODING_TOOLS_RESOURCE_AUDIENCE",
     "LEGACY_MODE",
     "LEGACY_PROTOCOL_VERSION",
     "MODERN_MODE",
@@ -1883,8 +2528,10 @@ __all__ = [
     "CodingToolsToolListResult",
     "CodingToolsWireObservation",
     "DNSResolver",
+    "DNSResolution",
     "IPAddressClass",
     "InMemoryBearerProvider",
+    "OutboundCredentialSnapshot",
     "HTTPXValidatedIPPostBackend",
     "PostOnlyMCPTransport",
     "SystemDNSResolver",

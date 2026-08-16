@@ -6,12 +6,13 @@ import hashlib
 import json
 import math
 import re
+import time
 from dataclasses import dataclass, field
 from decimal import Decimal, DecimalException
 from enum import Enum
 from importlib import resources
 from types import MappingProxyType
-from typing import Mapping, Protocol, Sequence, cast
+from typing import Callable, Mapping, Protocol, Sequence, cast
 
 from jsonschema.exceptions import SchemaError as JSONSchemaSchemaError
 from jsonschema.exceptions import ValidationError as JSONSchemaValidationError
@@ -56,6 +57,8 @@ MAX_SCHEMA_NODES = 16_384
 MAX_CATALOG_CURSOR_BYTES = 4_096
 LEGACY_CATALOG_TTL_SECONDS = 0
 MAX_CATALOG_TTL_SECONDS = 300
+MAX_OUTBOUND_SCOPES = 64
+MAX_OUTBOUND_SCOPE_BYTES = 256
 
 _POLICY_RESOURCE = "coding-tools-vps.policy.json"
 _LOCK_RESOURCE = "coding-tools-vps.catalog.lock.json"
@@ -616,6 +619,62 @@ class CatalogObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class CatalogSessionBinding:
+    """Ephemeral authentication/session identity for one catalog gate."""
+
+    profile_id: str
+    resource_audience: str
+    credential_generation: int
+    outbound_principal_hmac_sha256: str
+    granted_scopes: tuple[str, ...]
+    credential_expires_at_monotonic: float
+    session_generation: int
+    list_changed_generation: int
+
+    def __post_init__(self) -> None:
+        if self.profile_id not in _PROFILE_PROTOCOLS:
+            raise ValueError("catalog session profile is invalid")
+        if self.resource_audience != CODING_TOOLS_MCP_ENDPOINT:
+            raise ValueError("catalog session audience is invalid")
+        if type(self.credential_generation) is not int or self.credential_generation <= 0:
+            raise ValueError("catalog credential generation is invalid")
+        if (
+            not isinstance(self.outbound_principal_hmac_sha256, str)
+            or re.fullmatch(
+                r"[0-9a-f]{64}", self.outbound_principal_hmac_sha256
+            )
+            is None
+        ):
+            raise ValueError("catalog principal identity is invalid")
+        if (
+            not isinstance(self.granted_scopes, tuple)
+            or tuple(sorted(set(self.granted_scopes))) != self.granted_scopes
+            or len(self.granted_scopes) > MAX_OUTBOUND_SCOPES
+            or any(
+                not isinstance(scope, str)
+                or not scope
+                or "\x00" in scope
+                or len(scope.encode("utf-8")) > MAX_OUTBOUND_SCOPE_BYTES
+                for scope in self.granted_scopes
+            )
+        ):
+            raise ValueError("catalog outbound scopes are invalid")
+        if (
+            type(self.credential_expires_at_monotonic) not in {int, float}
+            or isinstance(self.credential_expires_at_monotonic, bool)
+            or not math.isfinite(float(self.credential_expires_at_monotonic))
+        ):
+            raise ValueError("catalog credential expiry is invalid")
+        if type(self.session_generation) is not int or self.session_generation <= 0:
+            raise ValueError("catalog session generation is invalid")
+        if (
+            type(self.list_changed_generation) is not int
+            or self.list_changed_generation < 0
+        ):
+            raise ValueError("catalog list-changed generation is invalid")
+
+
+@dataclass(frozen=True, slots=True)
 class CatalogLock:
     profile_id: str
     protocol_version: str
@@ -895,6 +954,14 @@ class CatalogAccumulator:
         if not isinstance(tools_capability, Mapping):
             raise _malformed("tools capability must be an object")
         capability_value = dict(tools_capability)
+        list_changed = capability_value.get("listChanged", False)
+        if type(list_changed) is not bool:
+            raise _malformed("tools listChanged capability is invalid")
+        if list_changed:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_UNAVAILABLE,
+                "tools listChanged requires an unsupported notification channel",
+            )
         _json_shape(
             capability_value,
             maximum_depth=MAX_SCHEMA_DEPTH,
@@ -1400,15 +1467,122 @@ class CatalogObservationProvider(Protocol):
 class CodingToolsCatalogGate:
     """Duck-typed gate for the SDK-isolated CodingToolsMCPClient facade."""
 
-    def __init__(self, accumulator: CatalogAccumulator, lock: CatalogLock) -> None:
+    def __init__(
+        self,
+        accumulator: CatalogAccumulator,
+        lock: CatalogLock,
+        *,
+        session_binding: CatalogSessionBinding | None = None,
+        observation_started_at_monotonic: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if not callable(clock):
+            raise _malformed("catalog clock is unavailable")
+        if session_binding is not None and not isinstance(
+            session_binding, CatalogSessionBinding
+        ):
+            raise _malformed("catalog session binding is invalid")
+        started_at = clock() if observation_started_at_monotonic is None else (
+            observation_started_at_monotonic
+        )
+        if (
+            type(started_at) not in {int, float}
+            or isinstance(started_at, bool)
+            or not math.isfinite(float(started_at))
+        ):
+            raise _malformed("catalog observation start is invalid")
         self._accumulator = accumulator
         self._lock = lock
+        self._session_binding = session_binding
+        self._observation_started_at_monotonic = float(started_at)
+        self._clock = clock
         self._expected_cursor: str | None = None
         self._observation: CatalogObservation | None = None
+        self._list_changed_invalidated = False
+        self._tool_call_started = False
+        self._tool_call_completed = False
 
     @property
     def observation(self) -> CatalogObservation | None:
         return self._observation
+
+    @property
+    def catalog_deadline_monotonic(self) -> float | None:
+        observation = self._observation
+        if observation is None or observation.effective_ttl_ms == 0:
+            return None
+        return self._observation_started_at_monotonic + (
+            observation.effective_ttl_ms / 1_000
+        )
+
+    def invalidate_list_changed(self) -> None:
+        self._list_changed_invalidated = True
+
+    def _runtime_deadline(self, session_binding: CatalogSessionBinding) -> float:
+        observation = self._observation
+        if observation is None:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_UNAVAILABLE,
+                "tool call has no verified catalog observation",
+            )
+        expected = self._session_binding
+        if expected is None or session_binding != expected:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_DRIFT,
+                "catalog authentication or session binding changed",
+            )
+        if session_binding.profile_id != observation.profile_id:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_DRIFT,
+                "catalog profile changed",
+            )
+        if self._list_changed_invalidated:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_DRIFT,
+                "catalog listChanged invalidated the observation",
+            )
+        now = self._clock()
+        if (
+            type(now) not in {int, float}
+            or isinstance(now, bool)
+            or not math.isfinite(float(now))
+        ):
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_UNAVAILABLE,
+                "catalog clock is unavailable",
+            )
+        now = float(now)
+        credential_deadline = float(
+            session_binding.credential_expires_at_monotonic
+        )
+        if now >= credential_deadline:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_UNAVAILABLE,
+                "catalog credential snapshot expired",
+            )
+        catalog_deadline = self.catalog_deadline_monotonic
+        if catalog_deadline is not None and now >= catalog_deadline:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_DRIFT,
+                "catalog observation expired",
+            )
+        if self._tool_call_completed:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_DRIFT,
+                "catalog observation was already consumed",
+            )
+        return (
+            credential_deadline
+            if catalog_deadline is None
+            else min(credential_deadline, catalog_deadline)
+        )
+
+    def validate_tool_call_preflight(
+        self, session_binding: CatalogSessionBinding
+    ) -> float:
+        deadline = self._runtime_deadline(session_binding)
+        self._tool_call_started = True
+        return deadline
 
     def validate_discovery(self, result: object) -> object:
         if getattr(result, "protocol_version", None) != self._accumulator.protocol_version:
@@ -1451,12 +1625,27 @@ class CodingToolsCatalogGate:
             self._observation = observation
         return result
 
-    def validate_tool_call(self, result: object) -> object:
-        if self._observation is None:
+    def validate_tool_call(
+        self,
+        result: object,
+        *,
+        session_binding: CatalogSessionBinding | None = None,
+    ) -> object:
+        selected_binding = self._session_binding if session_binding is None else (
+            session_binding
+        )
+        if selected_binding is None:
             raise CatalogGateError(
                 CatalogFailure.CATALOG_UNAVAILABLE,
-                "tool call has no verified catalog observation",
+                "tool call has no catalog session binding",
             )
+        self._runtime_deadline(selected_binding)
+        if not self._tool_call_started:
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_UNAVAILABLE,
+                "tool call did not pass catalog preflight",
+            )
+        self._tool_call_completed = True
         return result
 
 
@@ -1470,12 +1659,15 @@ class CodingToolsBindingProvider:
         lock: CatalogLock,
         catalog_observer: CatalogObservationProvider,
         workspace_root_sha256: str,
+        enable_e4_apply_patch: bool = False,
     ) -> None:
         if (
             not isinstance(workspace_root_sha256, str)
             or re.fullmatch(r"[0-9a-f]{64}", workspace_root_sha256) is None
         ):
             raise _malformed("workspace root digest is invalid")
+        if type(enable_e4_apply_patch) is not bool:
+            raise _malformed("E4 apply-patch activation must be boolean")
         if (
             policy.profile_id != lock.profile_id
             or policy.protocol_version != lock.protocol_version
@@ -1493,6 +1685,7 @@ class CodingToolsBindingProvider:
             raise _malformed("catalog observer is unavailable")
         self._catalog_observer = catalog_observer
         self._workspace_root_sha256 = workspace_root_sha256
+        self._enable_e4_apply_patch = enable_e4_apply_patch
 
     @property
     def policy(self) -> CatalogPolicy:
@@ -1514,6 +1707,22 @@ class CodingToolsBindingProvider:
                 return self._policy.wrapper_for_upstream_tool(tool_name)
             except KeyError as exc:
                 raise ToolBrokerError(ToolFailureCode.INVALID_TOOL) from exc
+
+    def _require_enabled_wrapper(self, wrapper: WrapperPolicy) -> None:
+        if (
+            wrapper.activation is PolicyActivation.E2_ACTIVE
+            and wrapper.effect is ToolEffect.READ_ONLY
+        ):
+            return
+        if (
+            self._enable_e4_apply_patch
+            and wrapper.activation is PolicyActivation.E4_RESERVED
+            and wrapper.wrapper_name == "coding_apply_patch"
+            and wrapper.upstream_tool_name == "apply_patch"
+            and wrapper.effect is ToolEffect.MUTATING
+        ):
+            return
+        raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
 
     @staticmethod
     def _input_schema(
@@ -1663,11 +1872,7 @@ class CodingToolsBindingProvider:
         if not isinstance(operation_task_id, str):
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
         wrapper = self._wrapper(tool_name)
-        if (
-            wrapper.activation is not PolicyActivation.E2_ACTIVE
-            or wrapper.effect is not ToolEffect.READ_ONLY
-        ):
-            raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
+        self._require_enabled_wrapper(wrapper)
         arguments_json: str | None = None
         if request is not None:
             if getattr(request, "tool_name", None) != tool_name or not isinstance(
@@ -1711,12 +1916,13 @@ class CodingToolsBindingProvider:
         arguments_json: str,
         observation: CatalogObservation,
     ) -> CodingToolsDispatchPlan:
+        wrapper = self._wrapper(tool_name)
+        self._require_enabled_wrapper(wrapper)
         binding = self.binding_for_observation(
             tool_name,
             operation_task_id=operation_task_id,
             observation=observation,
         )
-        wrapper = self._wrapper(tool_name)
         catalog_tool = self._catalog_tool(wrapper, observation)
         projected = self.project_arguments(
             wrapper,
@@ -1738,6 +1944,7 @@ class CodingToolsBindingProvider:
         observation: CatalogObservation,
     ) -> ToolBinding:
         wrapper = self._wrapper(tool_name)
+        self._require_enabled_wrapper(wrapper)
         try:
             verify_catalog_lock(observation, self._lock)
         except CatalogGateError as exc:
@@ -1783,6 +1990,7 @@ __all__ = [
     "CatalogObservationProvider",
     "CatalogPage",
     "CatalogPolicy",
+    "CatalogSessionBinding",
     "CatalogTool",
     "canonicalize_strict_json",
     "CodingToolsCatalogGate",

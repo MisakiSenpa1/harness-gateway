@@ -6,8 +6,9 @@ import asyncio
 import hashlib
 import json
 import math
+import time
 from collections.abc import Mapping
-from typing import Protocol, cast
+from typing import Callable, Protocol, cast
 
 from jsonschema.exceptions import SchemaError as JSONSchemaSchemaError
 from jsonschema.exceptions import ValidationError as JSONSchemaValidationError
@@ -45,6 +46,7 @@ from .coding_tools_catalog import (
     CatalogLock,
     CatalogObservation,
     CatalogPolicy,
+    CatalogSessionBinding,
     CatalogTool,
     CodingToolsBindingProvider,
     CodingToolsCatalogGate,
@@ -338,14 +340,22 @@ class CodingToolsAdapter:
         backend: ValidatedIPPostBackend | None = None,
         client_factory: CodingToolsClientFactory | None = None,
         local_catalog_ttl_seconds: int = MAX_CATALOG_TTL_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+        enable_e4_apply_patch: bool = False,
     ) -> None:
         if type(local_catalog_ttl_seconds) is not int or not (
             0 <= local_catalog_ttl_seconds <= MAX_CATALOG_TTL_SECONDS
         ):
             raise ValueError("local catalog TTL is invalid")
+        if not callable(clock):
+            raise ValueError("clock is unavailable")
+        if type(enable_e4_apply_patch) is not bool:
+            raise ValueError("E4 apply-patch activation must be boolean")
+        self._clock = clock
         self._policy = load_catalog_policy() if policy is None else policy
         self._lock = load_catalog_lock() if catalog_lock is None else catalog_lock
         self._local_catalog_ttl_seconds = local_catalog_ttl_seconds
+        self._enable_e4_apply_patch = enable_e4_apply_patch
         self._mode = (
             LEGACY_MODE if self._policy.profile_id == LEGACY_PROFILE_ID else MODERN_MODE
         )
@@ -354,7 +364,9 @@ class CodingToolsAdapter:
         if client_factory is None:
             if bearer_provider is None:
                 raise ValueError("bearer_provider is required")
-            selected_resolver = SystemDNSResolver() if resolver is None else resolver
+            selected_resolver = (
+                SystemDNSResolver(clock=self._clock) if resolver is None else resolver
+            )
             selected_backend = (
                 HTTPXValidatedIPPostBackend() if backend is None else backend
             )
@@ -365,6 +377,7 @@ class CodingToolsAdapter:
                     resolver=cast(object, selected_resolver),
                     backend=selected_backend,
                     bearer_provider=bearer_provider,
+                    clock=self._clock,
                 )
 
             self._client_factory: CodingToolsClientFactory = default_factory
@@ -375,6 +388,7 @@ class CodingToolsAdapter:
             lock=self._lock,
             catalog_observer=self,
             workspace_root_sha256=workspace_root_sha256,
+            enable_e4_apply_patch=enable_e4_apply_patch,
         )
 
     async def _catalog_for_active_client(self, client: object) -> CatalogObservation:
@@ -394,6 +408,13 @@ class CodingToolsAdapter:
             metadata.canonical_json,
             profile_id=self._policy.profile_id,
         )
+        session_binding = getattr(client, "catalog_session_binding", None)
+        if not isinstance(session_binding, CatalogSessionBinding):
+            raise CatalogGateError(
+                CatalogFailure.CATALOG_UNAVAILABLE,
+                "client catalog session binding is unavailable",
+            )
+        observation_started_at = self._clock()
         accumulator = CatalogAccumulator(
             profile_id=self._policy.profile_id,
             protocol_version=self._policy.protocol_version,
@@ -403,7 +424,13 @@ class CodingToolsAdapter:
             policy=self._policy,
             local_ttl_seconds=self._local_catalog_ttl_seconds,
         )
-        gate = CodingToolsCatalogGate(accumulator, self._lock)
+        gate = CodingToolsCatalogGate(
+            accumulator,
+            self._lock,
+            session_binding=session_binding,
+            observation_started_at_monotonic=observation_started_at,
+            clock=self._clock,
+        )
         install_gate = getattr(client, "install_catalog_gate", None)
         if not callable(install_gate):
             raise CatalogGateError(
@@ -553,10 +580,15 @@ class CodingToolsAdapter:
             return None
         return observation
 
-    def _raise_client_failure(self, error: CodingToolsClientError) -> None:
+    def _raise_client_failure(
+        self,
+        error: CodingToolsClientError,
+        *,
+        effect: ToolEffect = ToolEffect.READ_ONLY,
+    ) -> None:
         observation = self._validated_wire_observation(error.observation)
         if observation is not None:
-            rule = self._policy.complete_nonexecution_rule(ToolEffect.READ_ONLY)
+            rule = self._policy.complete_nonexecution_rule(effect)
             if (
                 type(observation.protocol_code) is int
                 and rule.allows_jsonrpc_error(observation.protocol_code)
@@ -786,7 +818,7 @@ class CodingToolsAdapter:
                 ToolFailureCode.CATALOG_DRIFT,
             ) from exc
         except CodingToolsClientError as exc:
-            self._raise_client_failure(exc)
+            self._raise_client_failure(exc, effect=invocation.effect)
         except (
             ContractValidationError,
             JSONSchemaSchemaError,
@@ -810,7 +842,15 @@ class CodingToolsAdapter:
         if (
             not isinstance(invocation, ToolInvocation)
             or invocation.adapter_id is not ToolAdapterId.CODING_TOOLS_VPS
-            or invocation.effect is not ToolEffect.READ_ONLY
+            or (
+                invocation.effect is not ToolEffect.READ_ONLY
+                and not (
+                    self._enable_e4_apply_patch
+                    and invocation.effect is ToolEffect.MUTATING
+                    and invocation.tool_name == "coding_apply_patch"
+                    and tool_name == "coding_apply_patch"
+                )
+            )
             or invocation.tool_name != tool_name
             or type(timeout_seconds) not in {int, float}
             or isinstance(timeout_seconds, bool)

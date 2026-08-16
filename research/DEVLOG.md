@@ -2842,3 +2842,78 @@ next_action: begin E2 fixed Coding Tools MCP VPS adapter; keep all remote refs u
 - The packaged catalog lock remains `unobserved_fail_closed`; no real VPS tool
   call or deployment occurred. E3 begins after one local E2 commit. No remote
   ref moves before verified E4 completion.
+
+## 2026-08-16 E3 and E4 execution plane sealed locally
+
+- Implemented the inbound modern MCP Gateway with fixed RFC 7662 mTLS
+  introspection, strict request bounds, fresh opaque-token verification, exact
+  project/task/scope confinement, deterministic step-up challenges, and the
+  frozen fifteen-tool read-only E3 registry.
+- Added schema-8 atomic Gateway local-operation authorization facts. Task/event
+  reads now commit their exact TaskCapabilityLease decision and monotonic
+  authority-time high-water edge before returning data, so clock rollback
+  cannot revive expired read authority.
+- Added `harness_task_create` and `harness_task_transition` with one-use signed
+  `ProjectTaskCreateGrant`, TaskCapabilityLease-authorized transitions,
+  durable task/event-linked receipts, bounded denials, response-loss recovery,
+  restart replay, and principal-HMAC key-rotation replay.
+- Added immutable `0008_tool_mutation_authorization.sql`: seven tables,
+  thirteen named indexes, and twenty-nine named triggers. Migrations 0001-0007
+  remain unchanged.
+- Activated only `coding_apply_patch` as the mutating alpha, behind explicit
+  default-off switches in the wrapper registry, server composition,
+  Gateway/Broker factory, Tool Broker, binding provider, and adapter. The real
+  scripted Gateway -> Broker -> CodingToolsAdapter -> catalog -> SQLite
+  vertical covers both success and ambiguous post-dispatch failure.
+- Ambiguous apply-patch outcomes atomically create one durable mutation fence,
+  never replay the adapter, and retain the original `outcome_unknown` after a
+  separately signed human reconciliation. Reconciliation uses the authority
+  high-water chain and an independent signature domain.
+- Independent audit exposed and closed three P1 reopen gaps: fence
+  reconstruction now checks the complete invocation binding/task version;
+  reconciliation reconstruction recomputes the evidence ID from provider/fence/
+  nonce/window; and readiness rejects provider/key/nonce replay across grant,
+  revocation, and reconciliation evidence domains. Added duplicate-zero-clock,
+  expiry, within/beyond-skew, insert rollback, signature-domain, all three
+  cross-domain nonce pairings, and coherent-tamper regressions.
+- Schema-8 readiness now rejects unexpected objects in its owned namespaces.
+  Historical schema-7 inventory tests explicitly subtract the schema-8 names
+  that share `idx_tool_*` and `trg_tool_*` prefixes, preserving the 41/71
+  schema-7 invariants.
+- Verification passed: focused E3/E4/Gateway 111/111; complete CPython 3.11.15
+  suite 669 executed, 668 passed, one existing Windows directory-link
+  privilege skip; compileall, diff check, strict UTF-8 over all 138
+  version-controlled files, fresh/reopen schema 8, WAL, empty FK check, and
+  `git fsck --full` all passed.
+- Built working-tree wheel
+  `harness_gateway-0.1.0-py3-none-any.whl`, SHA-256
+  `a53a3d7107a93754bc6f515011b17da33955c17b4a724f52ab5c9d4da0aa584b`.
+  Its 55 entries include all ingress modules, migration 0008, and both Coding
+  Tools policy/catalog JSON files.
+- No production Coding Tools call, deployment, experiment, permanent-ref move,
+  E5, V4, delegation, model loop, `exec_command`, or session wrapper was added
+  or activated. The packaged catalog lock remains `unobserved_fail_closed`.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/post-v3-tool-broker-authority
+implementation_scope: replacement-e1-through-e4-continuous-local-build
+implementation_present: true
+candidate_commit: pending-final-e3-e4-commit
+e1_commit: 053f93d3b340c382e3830d99b22f4210dbd33538
+e2_commit: 1dcd3b1a83eeb81c490460eca9cf05de9409d79e
+e3_status: complete-local-verification
+e4_status: complete-local-verification
+schema_status: local-candidate-schema-8
+focused_tests: 111 passed
+complete_tests: 669 executed; 668 passed; 1 existing Windows privilege skip
+remote_push_status: pending-final-commit
+review_status: local-e1-through-e4-seal-complete
+implementation_review_status: local-verification-complete
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+remaining_work: final diff review, one scoped commit, and task-branch-only push
+next_action: commit and push only task/post-v3-tool-broker-authority
+~~~

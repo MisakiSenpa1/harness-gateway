@@ -390,6 +390,7 @@ class ToolBroker:
         clock: Callable[[], str] = utc_timestamp,
         nonce_factory: Callable[[], bytes] = lambda: secrets.token_bytes(32),
         admission_provider: object | None = None,
+        enable_e4_apply_patch: bool = False,
     ) -> None:
         if not callable(clock) or not callable(nonce_factory):
             raise ValidationError("ToolBroker", "clock and nonce factory must be callable")
@@ -417,6 +418,8 @@ class ToolBroker:
             )
         if worker_instance_hmac_sha256 is None:
             raise ValidationError("worker_instance_hmac_sha256", "must be supplied")
+        if type(enable_e4_apply_patch) is not bool:
+            raise ValidationError("enable_e4_apply_patch", "must be boolean")
         _sha(worker_instance_hmac_sha256)
         self._repository = repository
         self._adapter = adapter
@@ -428,6 +431,7 @@ class ToolBroker:
         self._clock = clock
         self._nonce_factory = nonce_factory
         self._worker_instance_hmac_sha256 = worker_instance_hmac_sha256
+        self._enable_e4_apply_patch = enable_e4_apply_patch
 
     @staticmethod
     def _facts(request: ToolInvocationRequest) -> tuple[str, int, int]:
@@ -472,9 +476,18 @@ class ToolBroker:
         view = self._binding_view(binding)
         if view.tool_name != request.tool_name:
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
-        if _enum_value(view.effect) != _enum_value(getattr(ToolEffect, "READ_ONLY", "read_only")):
+        effect = _enum_value(view.effect)
+        adapter_id = _enum_value(view.adapter_id)
+        allowed_read = effect == _enum_value(ToolEffect.READ_ONLY)
+        allowed_e4_mutation = (
+            self._enable_e4_apply_patch
+            and effect == _enum_value(ToolEffect.MUTATING)
+            and view.tool_name == "coding_apply_patch"
+            and adapter_id == _enum_value(ToolAdapterId.CODING_TOOLS_VPS)
+        )
+        if not (allowed_read or allowed_e4_mutation):
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
-        if _enum_value(view.adapter_id) not in {
+        if adapter_id not in {
             _enum_value(ToolAdapterId.OFFLINE_FAKE),
             _enum_value(ToolAdapterId.CODING_TOOLS_VPS),
         }:
@@ -677,6 +690,11 @@ class ToolBroker:
         if existing is not None:
             return existing
         binding, view = self._resolve_binding(request)
+        if (
+            binding.effect is ToolEffect.MUTATING
+            and request.retry_of_invocation_id is not None
+        ):
+            raise ToolBrokerError(ToolFailureCode.REPLAY_FORBIDDEN)
         expected_binding = getattr(request, "expected_tool_binding_sha256", None)
         if expected_binding is not None and view.binding_sha256 != expected_binding:
             raise ToolBrokerError(ToolFailureCode.CATALOG_DRIFT)

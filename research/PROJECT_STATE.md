@@ -1921,3 +1921,95 @@ deployed: false
 remaining_work: implement and verify E3 and E4, run the final E1-E4 seal, then push only the task branch
 next_action: create the local E2 commit without pushing, then implement inbound read-only Gateway MCP E3
 ~~~
+
+## Current E3 and E4 execution plane complete locally (2026-08-16, authoritative)
+
+The continuous replacement-E1 through E4 implementation is complete in the
+`task/post-v3-tool-broker-authority` worktree. E1 remains sealed at
+`053f93d3b340c382e3830d99b22f4210dbd33538`; E2 remains sealed at
+`1dcd3b1a83eeb81c490460eca9cf05de9409d79e`. The E3/E4 candidate is awaiting
+its final scoped commit and task-branch-only push.
+
+E3 adds the inbound modern MCP Gateway composition with a fixed RFC 7662 mTLS
+introspection transport, strict Host/Origin/body/header/JSON bounds, fresh
+opaque-token verification, exact project/task/scope confinement, deterministic
+OAuth challenges, and a frozen fifteen-tool read-only allowlist. Gateway task
+and event reads now persist schema-8 local-operation authorization facts in the
+same transaction as monotonic authority-time advancement, closing the prior
+clock-rollback gap. The real scripted vertical crosses GatewayService,
+ToolBroker, CodingToolsAdapter, catalog verification, and SQLite without
+persisting raw arguments or results.
+
+E4 adds immutable `0008_tool_mutation_authorization.sql` while preserving
+migrations 0001-0007. Schema 8 owns seven tables, thirteen named indexes, and
+twenty-nine named triggers for one-use project task-create grants and
+revocations, Gateway local-operation facts, bounded local-write denials and
+durable receipts, mutation fences, and human reconciliation facts. Reopen
+readiness reconstructs every typed row, authority-time edge, receipt/event
+link, fence/outcome binding, reconciliation evidence identity, cross-domain
+provider-nonce uniqueness, and exact owned schema namespace.
+
+The explicit E4 registry contains the fifteen E3 tools plus
+`harness_task_create`, `harness_task_transition`, and `coding_apply_patch`.
+Task creation requires one signed, exact-request, one-use
+`ProjectTaskCreateGrant`; task transition and apply-patch require current
+TaskCapabilityLease coverage. OAuth authenticates and narrows but never grants
+Harness capability. Local-write receipts survive response loss, restart, task
+changes, and principal-HMAC key rotation without repeating the task/event
+write. `coding_apply_patch` is disabled by default at the wrapper, composition,
+Broker, binding, and adapter layers. An ambiguous post-dispatch mutation opens
+one durable fence, is never replayed, and remains `outcome_unknown` after a
+separately signed reconciliation.
+
+Final E4 audit closed three P1 reconstruction/readiness defects: mutation
+fences now bind the complete durable invocation authority/task/workspace tuple;
+reconciliation rows recompute their evidence identity from the persisted
+fence, nonce, provider, and evidence window; and reopen rejects a provider/key/
+nonce replay across grant, revocation, and reconciliation evidence domains.
+Schema-8 readiness also rejects unexpected objects injected into its owned
+namespaces. `coding_exec_command`,
+session tools, the historical approval registrar, E5, V4, deployment,
+experiment, delegation, and every model/Agent loop remain absent or disabled.
+
+Verification is complete locally: the focused E3/E4/Gateway matrix passed
+111/111; the complete CPython 3.11.15 offline suite executed 669 tests with 668
+passing and the one existing Windows directory-link privilege fixture skipped;
+`compileall`, `git diff --check`, strict UTF-8 validation, and `git fsck --full`
+passed. Strict UTF-8 validation covered all 138 version-controlled files. A
+fresh and reopened schema-8 database reported WAL and an empty
+`PRAGMA foreign_key_check`. The working-tree wheel SHA-256 is
+`a53a3d7107a93754bc6f515011b17da33955c17b4a724f52ab5c9d4da0aa584b`; its 55
+entries include the full ingress package, migration 0008, and both packaged
+Coding Tools policy/catalog resources. The packaged catalog lock intentionally
+remains `unobserved_fail_closed`, so no production Coding Tools call is enabled.
+
+~~~text
+change_origin: codex-bootstrap
+required_base: b25cc7c476a76609b4051231a8da7a304d22c341
+branch: task/post-v3-tool-broker-authority
+implementation_scope: replacement-e1-through-e4-continuous-local-build
+implementation_authorized: replacement-e1-through-e4
+implementation_present: true
+candidate_commit: pending-final-e3-e4-commit
+e1_commit: 053f93d3b340c382e3830d99b22f4210dbd33538
+e2_commit: 1dcd3b1a83eeb81c490460eca9cf05de9409d79e
+e3_status: complete-local-verification
+e4_status: complete-local-verification
+schema_status: local-candidate-schema-8; migrations-0001-through-0008-immutable
+gateway_wrapper_count: 18
+mutating_alpha: coding_apply_patch-only-default-closed
+catalog_lock_state: unobserved_fail_closed
+focused_tests: 111 passed
+complete_tests: 669 executed; 668 passed; 1 existing Windows privilege skip
+package_verification: wheel-built-with-ingress-schema8-policy-and-catalog-data
+remote_push_status: pending-final-commit
+review_status: local-e1-through-e4-seal-complete
+implementation_review_status: local-verification-complete
+merge_status: unmerged
+permanent_ref_state_sha: b25cc7c476a76609b4051231a8da7a304d22c341
+experiment_eligible: false
+deployed: false
+production_impact: none
+remaining_work: create one final scoped commit and push only the task branch; prepare the VPS delivery handoff without deployment activation
+next_action: review the complete diff, commit the E3/E4 candidate, and push only task/post-v3-tool-broker-authority
+~~~

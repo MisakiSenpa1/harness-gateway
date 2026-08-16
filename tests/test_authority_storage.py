@@ -66,6 +66,24 @@ SCHEMA7_TABLES = {
     "tool_dispatch_claims",
 }
 
+SCHEMA8_INDEXES_MATCHING_SCHEMA7_PREFIXES = {
+    "idx_tool_mutation_fences_scope_order",
+    "idx_tool_mutation_reconciliations_time",
+    "ux_tool_mutation_reconciliations_provider_nonce",
+}
+
+SCHEMA8_TRIGGERS_MATCHING_SCHEMA7_PREFIXES = {
+    "trg_tool_invocation_outcomes_schema8_mutation_fence_parity",
+    "trg_tool_invocations_schema8_mutation_guard",
+    "trg_tool_mutation_fences_insert_guard",
+    "trg_tool_mutation_fences_no_delete",
+    "trg_tool_mutation_fences_no_update",
+    "trg_tool_mutation_reconciliations_insert_guard",
+    "trg_tool_mutation_reconciliations_no_delete",
+    "trg_tool_mutation_reconciliations_no_update",
+    "trg_tool_mutation_reconciliations_parent_parity",
+}
+
 TASK_ID = "11111111-1111-4111-8111-111111111111"
 EVENT_ID = "22222222-2222-4222-8222-222222222222"
 RECEIPT_ID = "33333333-3333-4333-8333-333333333333"
@@ -699,10 +717,12 @@ class AuthorityStorageTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
 
-    def test_schema7_exact_inventory_and_digest_only_denial_columns(self) -> None:
+    def test_schema7_inventory_survives_schema8_and_denials_remain_digest_only(
+        self,
+    ) -> None:
         storage = SQLiteStorage(self.database_path)
         storage.initialize()
-        self.assertEqual(7, storage.schema_version())
+        self.assertEqual(8, storage.schema_version())
         storage.close()
 
         with closing(sqlite3.connect(self.database_path)) as connection:
@@ -711,11 +731,11 @@ class AuthorityStorageTests(unittest.TestCase):
             ).fetchall()
             table_names = {str(row[0]) for row in rows}
             self.assertTrue(SCHEMA7_TABLES.issubset(table_names))
-            self.assertEqual(
-                41,
-                connection.execute(
+            index_names = {
+                str(row[0])
+                for row in connection.execute(
                     """
-                    SELECT count(*) FROM sqlite_schema
+                    SELECT name FROM sqlite_schema
                     WHERE type='index' AND sql IS NOT NULL
                       AND (name GLOB 'idx_authority_*'
                            OR name GLOB 'ux_authority_*'
@@ -727,13 +747,20 @@ class AuthorityStorageTests(unittest.TestCase):
                            OR name GLOB 'ux_task_authorization_*'
                            OR name GLOB 'ux_task_capability_*')
                     """
-                ).fetchone()[0],
+                ).fetchall()
+            }
+            self.assertTrue(
+                SCHEMA8_INDEXES_MATCHING_SCHEMA7_PREFIXES.issubset(index_names)
             )
             self.assertEqual(
-                71,
-                connection.execute(
+                41, len(index_names - SCHEMA8_INDEXES_MATCHING_SCHEMA7_PREFIXES)
+            )
+
+            trigger_names = {
+                str(row[0])
+                for row in connection.execute(
                     """
-                    SELECT count(*) FROM sqlite_schema
+                    SELECT name FROM sqlite_schema
                     WHERE type='trigger'
                       AND (name GLOB 'trg_authority_*'
                            OR name GLOB 'trg_containment_*'
@@ -743,7 +770,13 @@ class AuthorityStorageTests(unittest.TestCase):
                            OR name GLOB 'trg_principal_binding_*'
                            OR name='trg_harness_events_schema7_reserved_insert_guard')
                     """
-                ).fetchone()[0],
+                ).fetchall()
+            }
+            self.assertTrue(
+                SCHEMA8_TRIGGERS_MATCHING_SCHEMA7_PREFIXES.issubset(trigger_names)
+            )
+            self.assertEqual(
+                71, len(trigger_names - SCHEMA8_TRIGGERS_MATCHING_SCHEMA7_PREFIXES)
             )
             denial_columns = {
                 str(row[1])

@@ -15196,3 +15196,1719 @@ class ContainmentAttempt:
             raise ValidationError("outcome_sha256", "does not match attempt")
         if expected_attempt != self.attempt_sha256:
             raise ValidationError("attempt_sha256", "does not match attempt")
+
+
+# ---------------------------------------------------------------------------
+# E4 Gateway-local authority, write receipt, and mutation-fence contracts
+# ---------------------------------------------------------------------------
+
+PROJECT_AUTHORITY_BINDING_SCHEMA_VERSION = 1
+PROJECT_TASK_CREATE_GRANT_SCHEMA_VERSION = 1
+PROJECT_TASK_CREATE_GRANT_REVOCATION_SCHEMA_VERSION = 1
+GATEWAY_LOCAL_AUTHORIZATION_SCHEMA_VERSION = 1
+GATEWAY_LOCAL_WRITE_SCHEMA_VERSION = 1
+GATEWAY_LOCAL_WRITE_DENIAL_SCHEMA_VERSION = 1
+GATEWAY_LOCAL_WRITE_RESULT_SCHEMA_VERSION = 1
+GATEWAY_LOCAL_WRITE_RECEIPT_SCHEMA_VERSION = 1
+MUTATION_FENCE_SCHEMA_VERSION = 1
+MUTATION_RECONCILIATION_EVIDENCE_SCHEMA_VERSION = 1
+MUTATION_RECONCILIATION_SCHEMA_VERSION = 1
+
+MAX_PROJECT_TASK_CREATE_GRANT_SECONDS = 600
+MAX_PROJECT_TASK_CREATE_GRANTS_PER_PROJECT = 100_000
+MAX_GATEWAY_LOCAL_WRITE_ARGUMENT_BYTES = MAX_TOOL_ARGUMENT_BYTES
+MAX_GATEWAY_LOCAL_WRITE_ARGUMENT_ITEMS = MAX_TOOL_ARGUMENT_VALUES
+MAX_GATEWAY_LOCAL_AUTHORIZATIONS_PER_TASK = 100_000
+MAX_GATEWAY_LOCAL_AUTHORIZATIONS_GLOBAL = 1_000_000
+MAX_GATEWAY_LOCAL_WRITE_RECEIPTS_PER_PROJECT = 100_000
+MAX_GATEWAY_LOCAL_WRITE_DENIALS_PER_PROJECT = 100_000
+MUTATION_FENCE_TOOL_NAME = "coding_apply_patch"
+
+
+class GatewayLocalOperationKind(str, Enum):
+    TASK_GET = "task_get"
+    EVENT_LIST = "event_list"
+    TASK_TRANSITION = "task_transition"
+
+
+class GatewayLocalAuthorizationDecision(str, Enum):
+    ALLOW = "allow"
+    DENY = "deny"
+
+
+class GatewayLocalWriteKind(str, Enum):
+    TASK_CREATE = "task_create"
+    TASK_TRANSITION = "task_transition"
+
+
+class GatewayLocalWriteResultKind(str, Enum):
+    TASK_CREATED = "task_created"
+    TASK_TRANSITIONED = "task_transitioned"
+
+
+class GatewayLocalWriteDenialReason(str, Enum):
+    CREATE_GRANT_REQUIRED = "grant_required"
+    CREATE_GRANT_EXPIRED = "grant_expired"
+    CREATE_GRANT_REVOKED = "grant_revoked"
+    QUOTA = "quota"
+
+
+_GATEWAY_LOCAL_WRAPPERS = {
+    GatewayLocalOperationKind.TASK_GET: "harness_task_get",
+    GatewayLocalOperationKind.EVENT_LIST: "harness_event_list",
+    GatewayLocalOperationKind.TASK_TRANSITION: "harness_task_transition",
+}
+
+
+def compute_project_authority_binding_sha256(
+    *,
+    project_id: str,
+    stable_principal_binding_id: str,
+    principal_binding_hmac_key_id: str,
+    principal_binding_hmac_sha256: str,
+    execution_target_id: str,
+    workspace_root_sha256: str,
+) -> str:
+    return _authority_digest(
+        "harness.gateway.authority.project-binding.v1",
+        project_id=_tool_text(project_id, "project_id", MAX_PROJECT_ID_BYTES),
+        stable_principal_binding_id=_tool_text(
+            stable_principal_binding_id,
+            "stable_principal_binding_id",
+            MAX_STABLE_PRINCIPAL_BINDING_ID_BYTES,
+        ),
+        principal_binding_hmac_key_id=_authority_token(
+            principal_binding_hmac_key_id,
+            "principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        principal_binding_hmac_sha256=_tool_sha(
+            principal_binding_hmac_sha256, "principal_binding_hmac_sha256"
+        ),
+        execution_target_id=_authority_token(
+            execution_target_id,
+            "execution_target_id",
+            MAX_EXECUTION_TARGET_ID_BYTES,
+        ),
+        workspace_root_sha256=_tool_sha(
+            workspace_root_sha256, "workspace_root_sha256"
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectAuthorityBinding:
+    """Project-scoped authority binding with no implicit task identity."""
+
+    project_id: str
+    stable_principal_binding_id: str
+    principal_binding_hmac_key_id: str
+    principal_binding_hmac_sha256: str
+    execution_target_id: str
+    workspace_root_sha256: str
+    binding_schema_version: int = PROJECT_AUTHORITY_BINDING_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.binding_schema_version != PROJECT_AUTHORITY_BINDING_SCHEMA_VERSION:
+            raise ValidationError("binding_schema_version", "must equal 1")
+        compute_project_authority_binding_sha256(
+            project_id=self.project_id,
+            stable_principal_binding_id=self.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.principal_binding_hmac_sha256,
+            execution_target_id=self.execution_target_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+        )
+
+    @property
+    def binding_sha256(self) -> str:
+        return compute_project_authority_binding_sha256(
+            project_id=self.project_id,
+            stable_principal_binding_id=self.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.principal_binding_hmac_sha256,
+            execution_target_id=self.execution_target_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+        )
+
+    @property
+    def stable_family_key(self) -> tuple[str, str, str, str]:
+        return (
+            self.project_id,
+            self.stable_principal_binding_id,
+            self.execution_target_id,
+            self.workspace_root_sha256,
+        )
+
+
+def compute_project_task_create_grant_evidence_id_sha256(
+    *,
+    provider_id: str,
+    provider_key_id: str,
+    binding: ProjectAuthorityBinding,
+    create_invocation_id: str,
+    create_request_sha256: str,
+    grant_expires_at: str,
+    evidence_issued_at: str,
+    evidence_expires_at: str,
+    nonce_sha256: str,
+) -> str:
+    if not isinstance(binding, ProjectAuthorityBinding):
+        raise ValidationError("binding", "must be a ProjectAuthorityBinding")
+    issued = _authority_datetime(evidence_issued_at, "evidence_issued_at")
+    expires = _authority_datetime(evidence_expires_at, "evidence_expires_at")
+    grant_expires = _authority_datetime(grant_expires_at, "grant_expires_at")
+    if not issued < expires or not issued < grant_expires:
+        raise ValidationError("evidence_expires_at", "has an invalid time window")
+    return _authority_digest(
+        "harness.gateway.authority.project-task-create-evidence.v1",
+        provider_id=_tool_text(
+            provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        provider_key_id=_tool_text(
+            provider_key_id,
+            "provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        project_binding_sha256=binding.binding_sha256,
+        create_invocation_id=_tool_uuid(
+            create_invocation_id, "create_invocation_id"
+        ),
+        create_request_sha256=_tool_sha(
+            create_request_sha256, "create_request_sha256"
+        ),
+        grant_expires_at=_tool_timestamp(
+            grant_expires_at, "grant_expires_at"
+        ),
+        evidence_issued_at=_tool_timestamp(
+            evidence_issued_at, "evidence_issued_at"
+        ),
+        evidence_expires_at=_tool_timestamp(
+            evidence_expires_at, "evidence_expires_at"
+        ),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectTaskCreateGrantEvidence:
+    provider_id: str
+    provider_key_id: str
+    binding: ProjectAuthorityBinding
+    create_invocation_id: str
+    create_request_sha256: str
+    grant_expires_at: str
+    evidence_issued_at: str
+    evidence_expires_at: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+
+    def __post_init__(self) -> None:
+        expected = compute_project_task_create_grant_evidence_id_sha256(
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            binding=self.binding,
+            create_invocation_id=self.create_invocation_id,
+            create_request_sha256=self.create_request_sha256,
+            grant_expires_at=self.grant_expires_at,
+            evidence_issued_at=self.evidence_issued_at,
+            evidence_expires_at=self.evidence_expires_at,
+            nonce_sha256=self.nonce_sha256,
+        )
+        _tool_sha(self.evidence_id_sha256, "evidence_id_sha256")
+        if self.evidence_id_sha256 != expected:
+            raise ValidationError("evidence_id_sha256", "does not match evidence")
+
+
+def compute_project_task_create_grant_revocation_evidence_id_sha256(
+    *,
+    provider_id: str,
+    provider_key_id: str,
+    grant_id: str,
+    grant_sha256: str,
+    binding: ProjectAuthorityBinding,
+    evidence_issued_at: str,
+    evidence_expires_at: str,
+    nonce_sha256: str,
+) -> str:
+    if not isinstance(binding, ProjectAuthorityBinding):
+        raise ValidationError("binding", "must be a ProjectAuthorityBinding")
+    if not _authority_datetime(
+        evidence_issued_at, "evidence_issued_at"
+    ) < _authority_datetime(evidence_expires_at, "evidence_expires_at"):
+        raise ValidationError("evidence_expires_at", "must follow issuance")
+    return _authority_digest(
+        "harness.gateway.authority.project-task-create-revocation-evidence.v1",
+        provider_id=_tool_text(
+            provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        provider_key_id=_tool_text(
+            provider_key_id,
+            "provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        grant_id=_tool_uuid(grant_id, "grant_id"),
+        grant_sha256=_tool_sha(grant_sha256, "grant_sha256"),
+        project_binding_sha256=binding.binding_sha256,
+        evidence_issued_at=_tool_timestamp(
+            evidence_issued_at, "evidence_issued_at"
+        ),
+        evidence_expires_at=_tool_timestamp(
+            evidence_expires_at, "evidence_expires_at"
+        ),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectTaskCreateGrantRevocationEvidence:
+    provider_id: str
+    provider_key_id: str
+    grant_id: str
+    grant_sha256: str
+    binding: ProjectAuthorityBinding
+    evidence_issued_at: str
+    evidence_expires_at: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+
+    def __post_init__(self) -> None:
+        expected = compute_project_task_create_grant_revocation_evidence_id_sha256(
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            grant_id=self.grant_id,
+            grant_sha256=self.grant_sha256,
+            binding=self.binding,
+            evidence_issued_at=self.evidence_issued_at,
+            evidence_expires_at=self.evidence_expires_at,
+            nonce_sha256=self.nonce_sha256,
+        )
+        _tool_sha(self.evidence_id_sha256, "evidence_id_sha256")
+        if self.evidence_id_sha256 != expected:
+            raise ValidationError("evidence_id_sha256", "does not match evidence")
+
+
+def compute_project_task_create_grant_sha256(
+    *,
+    grant_id: str,
+    binding: ProjectAuthorityBinding,
+    create_invocation_id: str,
+    create_request_sha256: str,
+    provider_id: str,
+    provider_key_id: str,
+    evidence_id_sha256: str,
+    nonce_sha256: str,
+    authority_time: AuthorityTime,
+    issued_at: str,
+    not_before: str,
+    expires_at: str,
+) -> str:
+    if not isinstance(binding, ProjectAuthorityBinding):
+        raise ValidationError("binding", "must be a ProjectAuthorityBinding")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    issued = _authority_datetime(issued_at, "issued_at")
+    starts = _authority_datetime(not_before, "not_before")
+    expires = _authority_datetime(expires_at, "expires_at")
+    effective = _authority_datetime(
+        authority_time.effective_authority_at, "effective_authority_at"
+    )
+    if issued != starts or starts != effective or not starts < expires:
+        raise ValidationError(
+            "expires_at",
+            "requires issued_at=not_before=effective_authority_at<expires_at",
+        )
+    if (expires - starts).total_seconds() > MAX_PROJECT_TASK_CREATE_GRANT_SECONDS:
+        raise ValidationError("expires_at", "exceeds maximum create-grant lifetime")
+    return _authority_digest(
+        "harness.gateway.authority.project-task-create-grant.v1",
+        grant_id=_tool_uuid(grant_id, "grant_id"),
+        project_binding_sha256=binding.binding_sha256,
+        project_id=binding.project_id,
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        principal_binding_hmac_key_id=binding.principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=binding.principal_binding_hmac_sha256,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        create_invocation_id=_tool_uuid(
+            create_invocation_id, "create_invocation_id"
+        ),
+        create_request_sha256=_tool_sha(
+            create_request_sha256, "create_request_sha256"
+        ),
+        provider_id=_tool_text(
+            provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        provider_key_id=_tool_text(
+            provider_key_id,
+            "provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        evidence_id_sha256=_tool_sha(evidence_id_sha256, "evidence_id_sha256"),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=(
+            authority_time.authority_time_high_water_before
+        ),
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=(
+            authority_time.authority_time_high_water_after
+        ),
+        authority_time_version=authority_time.authority_time_version,
+        issued_at=_tool_timestamp(issued_at, "issued_at"),
+        not_before=_tool_timestamp(not_before, "not_before"),
+        expires_at=_tool_timestamp(expires_at, "expires_at"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectTaskCreateGrant:
+    """One-use project authority for one exact task-create request."""
+
+    grant_id: str
+    binding: ProjectAuthorityBinding
+    create_invocation_id: str
+    create_request_sha256: str
+    provider_id: str
+    provider_key_id: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+    authority_time: AuthorityTime
+    issued_at: str
+    not_before: str
+    expires_at: str
+    grant_sha256: str
+    grant_schema_version: int = PROJECT_TASK_CREATE_GRANT_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.grant_schema_version != PROJECT_TASK_CREATE_GRANT_SCHEMA_VERSION:
+            raise ValidationError("grant_schema_version", "must equal 1")
+        expected = compute_project_task_create_grant_sha256(
+            grant_id=self.grant_id,
+            binding=self.binding,
+            create_invocation_id=self.create_invocation_id,
+            create_request_sha256=self.create_request_sha256,
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            evidence_id_sha256=self.evidence_id_sha256,
+            nonce_sha256=self.nonce_sha256,
+            authority_time=self.authority_time,
+            issued_at=self.issued_at,
+            not_before=self.not_before,
+            expires_at=self.expires_at,
+        )
+        _tool_sha(self.grant_sha256, "grant_sha256")
+        if self.grant_sha256 != expected:
+            raise ValidationError("grant_sha256", "does not match create grant")
+
+    def is_effective_at(
+        self,
+        effective_at: str,
+        *,
+        revocation: "ProjectTaskCreateGrantRevocation | None" = None,
+    ) -> bool:
+        now = _authority_datetime(effective_at, "effective_at")
+        if revocation is not None:
+            if not isinstance(revocation, ProjectTaskCreateGrantRevocation):
+                raise ValidationError(
+                    "revocation", "must be a ProjectTaskCreateGrantRevocation"
+                )
+            if (
+                revocation.grant_id != self.grant_id
+                or revocation.grant_sha256 != self.grant_sha256
+            ):
+                raise ValidationError("revocation", "does not bind this grant")
+            if _authority_datetime(revocation.revoked_at, "revoked_at") <= now:
+                return False
+        return (
+            _authority_datetime(self.not_before, "not_before")
+            <= now
+            < _authority_datetime(self.expires_at, "expires_at")
+        )
+
+
+def compute_project_task_create_grant_revocation_sha256(
+    *,
+    revocation_id: str,
+    grant_id: str,
+    grant_sha256: str,
+    binding: ProjectAuthorityBinding,
+    provider_id: str,
+    provider_key_id: str,
+    evidence_id_sha256: str,
+    nonce_sha256: str,
+    authority_time: AuthorityTime,
+    revoked_at: str,
+) -> str:
+    if not isinstance(binding, ProjectAuthorityBinding):
+        raise ValidationError("binding", "must be a ProjectAuthorityBinding")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    revoked = _tool_timestamp(revoked_at, "revoked_at")
+    if revoked != authority_time.effective_authority_at:
+        raise ValidationError("revoked_at", "must equal effective authority time")
+    return _authority_digest(
+        "harness.gateway.authority.project-task-create-grant-revocation.v1",
+        revocation_id=_tool_uuid(revocation_id, "revocation_id"),
+        grant_id=_tool_uuid(grant_id, "grant_id"),
+        grant_sha256=_tool_sha(grant_sha256, "grant_sha256"),
+        project_binding_sha256=binding.binding_sha256,
+        project_id=binding.project_id,
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        principal_binding_hmac_key_id=binding.principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=binding.principal_binding_hmac_sha256,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        provider_id=_tool_text(
+            provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        provider_key_id=_tool_text(
+            provider_key_id,
+            "provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        evidence_id_sha256=_tool_sha(evidence_id_sha256, "evidence_id_sha256"),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=(
+            authority_time.authority_time_high_water_before
+        ),
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=(
+            authority_time.authority_time_high_water_after
+        ),
+        authority_time_version=authority_time.authority_time_version,
+        revoked_at=revoked,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectTaskCreateGrantRevocation:
+    revocation_id: str
+    grant_id: str
+    grant_sha256: str
+    binding: ProjectAuthorityBinding
+    provider_id: str
+    provider_key_id: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+    authority_time: AuthorityTime
+    revoked_at: str
+    revocation_sha256: str
+    revocation_schema_version: int = (
+        PROJECT_TASK_CREATE_GRANT_REVOCATION_SCHEMA_VERSION
+    )
+
+    def __post_init__(self) -> None:
+        if (
+            self.revocation_schema_version
+            != PROJECT_TASK_CREATE_GRANT_REVOCATION_SCHEMA_VERSION
+        ):
+            raise ValidationError("revocation_schema_version", "must equal 1")
+        expected = compute_project_task_create_grant_revocation_sha256(
+            revocation_id=self.revocation_id,
+            grant_id=self.grant_id,
+            grant_sha256=self.grant_sha256,
+            binding=self.binding,
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            evidence_id_sha256=self.evidence_id_sha256,
+            nonce_sha256=self.nonce_sha256,
+            authority_time=self.authority_time,
+            revoked_at=self.revoked_at,
+        )
+        _tool_sha(self.revocation_sha256, "revocation_sha256")
+        if self.revocation_sha256 != expected:
+            raise ValidationError(
+                "revocation_sha256", "does not match create-grant revocation"
+            )
+
+
+def _gateway_local_authorization_members(
+    *,
+    operation_id: str,
+    operation_kind: GatewayLocalOperationKind | str,
+    wrapper_name: str,
+    request_sha256: str,
+    binding: AuthorityBinding,
+    operation_task_version: int,
+    lease: TaskCapabilityLease | None,
+    head: AuthorityHeadSnapshot | None,
+    required_grants: Iterable[TaskCapabilityGrant],
+    effective_grants: Iterable[TaskCapabilityGrant],
+    missing_grants: Iterable[TaskCapabilityGrant],
+    authority_time: AuthorityTime,
+    decision: GatewayLocalAuthorizationDecision | str,
+    public_reason: ToolAuthorizationPublicReason | str | None,
+    internal_reason: ToolAuthorizationInternalReason | str | None,
+) -> dict[str, object]:
+    kind = _tool_enum(
+        operation_kind, GatewayLocalOperationKind, "operation_kind"
+    )
+    if wrapper_name != _GATEWAY_LOCAL_WRAPPERS[kind]:
+        raise ValidationError("wrapper_name", "does not match operation_kind")
+    if not isinstance(binding, AuthorityBinding):
+        raise ValidationError("binding", "must be an AuthorityBinding")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    if (lease is None) != (head is None):
+        raise ValidationError("lease", "lease and head must be both present or absent")
+
+    required, required_json, required_sha, required_count = (
+        task_capability_grant_facts(required_grants, require_nonempty=True)
+    )
+    effective, effective_json, effective_sha, effective_count = (
+        task_capability_grant_facts(effective_grants)
+    )
+    missing, missing_json, missing_sha, missing_count = (
+        task_capability_grant_facts(missing_grants)
+    )
+    expected_missing = missing_task_capability_grants(effective, required)
+    if missing != expected_missing:
+        raise ValidationError("missing_grants", "must be the exact uncovered tuple")
+
+    if lease is None:
+        if effective:
+            raise ValidationError(
+                "effective_grants", "must be empty without a selected lease/head"
+            )
+        lease_members: dict[str, object] = {
+            "capability_lease_family_id": None,
+            "capability_lease_version_id": None,
+            "capability_lease_version": None,
+            "capability_lease_sha256": None,
+            "current_head_kind": None,
+            "current_head_ordinal": None,
+            "current_head_transition_id": None,
+            "current_head_transition_sha256": None,
+        }
+    else:
+        if not isinstance(lease, TaskCapabilityLease):
+            raise ValidationError("lease", "must be a TaskCapabilityLease")
+        if not isinstance(head, AuthorityHeadSnapshot):
+            raise ValidationError("head", "must be an AuthorityHeadSnapshot")
+        if lease.binding.stable_family_key != binding.stable_family_key:
+            raise ValidationError("lease", "does not match the authority family")
+        if (
+            head.selected_lease_version_id != lease.lease_version_id
+            or head.selected_lease_sha256 != lease.lease_sha256
+            or head.selected_lease_version != lease.lease_version
+        ):
+            raise ValidationError("head", "does not select the supplied lease")
+        expected_effective = lease.effective_grants(
+            head, authority_time.effective_authority_at
+        )
+        if effective != expected_effective:
+            raise ValidationError(
+                "effective_grants", "does not match lease/head/time effectiveness"
+            )
+        lease_members = {
+            "capability_lease_family_id": lease.lease_family_id,
+            "capability_lease_version_id": lease.lease_version_id,
+            "capability_lease_version": lease.lease_version,
+            "capability_lease_sha256": lease.lease_sha256,
+            "current_head_kind": head.head_kind.value,
+            "current_head_ordinal": head.head_ordinal,
+            "current_head_transition_id": head.head_transition_id,
+            "current_head_transition_sha256": head.head_transition_sha256,
+        }
+
+    decision_value = _tool_enum(
+        decision, GatewayLocalAuthorizationDecision, "decision"
+    )
+    public = (
+        None
+        if public_reason is None
+        else _tool_enum(
+            public_reason, ToolAuthorizationPublicReason, "public_reason"
+        )
+    )
+    internal = (
+        None
+        if internal_reason is None
+        else _tool_enum(
+            internal_reason, ToolAuthorizationInternalReason, "internal_reason"
+        )
+    )
+    if decision_value is GatewayLocalAuthorizationDecision.ALLOW:
+        if lease is None or missing or not task_capability_grants_cover(
+            effective, required
+        ):
+            raise ValidationError("decision", "allow requires exact effective coverage")
+        if public is not None or internal is not None:
+            raise ValidationError("public_reason", "allow facts have no block reason")
+    else:
+        if not missing:
+            raise ValidationError("decision", "deny requires an uncovered grant")
+        if public is None or internal is None:
+            raise ValidationError("public_reason", "deny requires both finite reasons")
+        admissible_pairs = {
+            (
+                ToolAuthorizationPublicReason.CAPABILITY_REQUIRED,
+                ToolAuthorizationInternalReason.GRANT_MISSING,
+            ),
+            (
+                ToolAuthorizationPublicReason.OPERATION_UNAVAILABLE,
+                ToolAuthorizationInternalReason.FUTURE_ACTIVATION,
+            ),
+            *(
+                (
+                    ToolAuthorizationPublicReason.AUTHORITY_UNAVAILABLE,
+                    reason,
+                )
+                for reason in (
+                    ToolAuthorizationInternalReason.MISSING_FAMILY_OR_HEAD,
+                    ToolAuthorizationInternalReason.UNTRUSTED_CLOCK,
+                    ToolAuthorizationInternalReason.AUDIT_FAILURE,
+                    ToolAuthorizationInternalReason.QUOTA,
+                )
+            ),
+        }
+        if (public, internal) not in admissible_pairs:
+            raise ValidationError(
+                "public_reason", "does not use the closed authorization reason matrix"
+            )
+
+    members: dict[str, object] = {
+        "operation_id": _tool_uuid(operation_id, "operation_id"),
+        "operation_kind": kind.value,
+        "wrapper_name": wrapper_name,
+        "request_sha256": _tool_sha(request_sha256, "request_sha256"),
+        "project_id": binding.project_id,
+        "operation_task_id": binding.operation_task_id,
+        "operation_task_version": _tool_integer(
+            operation_task_version, "operation_task_version", 0
+        ),
+        "stable_principal_binding_id": binding.stable_principal_binding_id,
+        "principal_binding_hmac_key_id": binding.principal_binding_hmac_key_id,
+        "principal_binding_hmac_sha256": binding.principal_binding_hmac_sha256,
+        "execution_target_id": binding.execution_target_id,
+        "workspace_root_sha256": binding.workspace_root_sha256,
+        **lease_members,
+        "required_grants_json": json.loads(required_json),
+        "required_grants_sha256": required_sha,
+        "required_grants_count": required_count,
+        "effective_grants_json": json.loads(effective_json),
+        "effective_grants_sha256": effective_sha,
+        "effective_grants_count": effective_count,
+        "missing_grants_json": json.loads(missing_json),
+        "missing_grants_sha256": missing_sha,
+        "missing_grants_count": missing_count,
+        "source_now": authority_time.source_now,
+        "authority_time_high_water_before": (
+            authority_time.authority_time_high_water_before
+        ),
+        "effective_authority_at": authority_time.effective_authority_at,
+        "authority_time_high_water_after": (
+            authority_time.authority_time_high_water_after
+        ),
+        "authority_time_version": authority_time.authority_time_version,
+        "decision": decision_value.value,
+        "public_reason": None if public is None else public.value,
+        "internal_reason": None if internal is None else internal.value,
+    }
+    return members
+
+
+def compute_gateway_local_authorization_fact_sha256(
+    *,
+    operation_id: str,
+    operation_kind: GatewayLocalOperationKind | str,
+    wrapper_name: str,
+    request_sha256: str,
+    binding: AuthorityBinding,
+    operation_task_version: int,
+    lease: TaskCapabilityLease | None,
+    head: AuthorityHeadSnapshot | None,
+    required_grants: Iterable[TaskCapabilityGrant],
+    effective_grants: Iterable[TaskCapabilityGrant],
+    missing_grants: Iterable[TaskCapabilityGrant],
+    authority_time: AuthorityTime,
+    decision: GatewayLocalAuthorizationDecision | str,
+    public_reason: ToolAuthorizationPublicReason | str | None,
+    internal_reason: ToolAuthorizationInternalReason | str | None,
+) -> str:
+    members = _gateway_local_authorization_members(
+        operation_id=operation_id,
+        operation_kind=operation_kind,
+        wrapper_name=wrapper_name,
+        request_sha256=request_sha256,
+        binding=binding,
+        operation_task_version=operation_task_version,
+        lease=lease,
+        head=head,
+        required_grants=required_grants,
+        effective_grants=effective_grants,
+        missing_grants=missing_grants,
+        authority_time=authority_time,
+        decision=decision,
+        public_reason=public_reason,
+        internal_reason=internal_reason,
+    )
+    return _authority_digest(
+        "harness.gateway.local-operation.authorization-fact.v1", **members
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayLocalAuthorizationFact:
+    operation_id: str
+    operation_kind: GatewayLocalOperationKind
+    wrapper_name: str
+    request_sha256: str
+    binding: AuthorityBinding
+    operation_task_version: int
+    lease: TaskCapabilityLease | None
+    head: AuthorityHeadSnapshot | None
+    required_grants: tuple[TaskCapabilityGrant, ...]
+    effective_grants: tuple[TaskCapabilityGrant, ...]
+    missing_grants: tuple[TaskCapabilityGrant, ...]
+    authority_time: AuthorityTime
+    decision: GatewayLocalAuthorizationDecision
+    public_reason: ToolAuthorizationPublicReason | None
+    internal_reason: ToolAuthorizationInternalReason | None
+    fact_sha256: str
+    fact_schema_version: int = GATEWAY_LOCAL_AUTHORIZATION_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.fact_schema_version != GATEWAY_LOCAL_AUTHORIZATION_SCHEMA_VERSION:
+            raise ValidationError("fact_schema_version", "must equal 1")
+        kind = _tool_enum(
+            self.operation_kind, GatewayLocalOperationKind, "operation_kind"
+        )
+        decision = _tool_enum(
+            self.decision, GatewayLocalAuthorizationDecision, "decision"
+        )
+        object.__setattr__(self, "operation_kind", kind)
+        object.__setattr__(self, "decision", decision)
+        if self.public_reason is not None:
+            object.__setattr__(
+                self,
+                "public_reason",
+                _tool_enum(
+                    self.public_reason,
+                    ToolAuthorizationPublicReason,
+                    "public_reason",
+                ),
+            )
+        if self.internal_reason is not None:
+            object.__setattr__(
+                self,
+                "internal_reason",
+                _tool_enum(
+                    self.internal_reason,
+                    ToolAuthorizationInternalReason,
+                    "internal_reason",
+                ),
+            )
+        required = tuple(self.required_grants)
+        effective = tuple(self.effective_grants)
+        missing = tuple(self.missing_grants)
+        object.__setattr__(self, "required_grants", required)
+        object.__setattr__(self, "effective_grants", effective)
+        object.__setattr__(self, "missing_grants", missing)
+        expected = compute_gateway_local_authorization_fact_sha256(
+            operation_id=self.operation_id,
+            operation_kind=kind,
+            wrapper_name=self.wrapper_name,
+            request_sha256=self.request_sha256,
+            binding=self.binding,
+            operation_task_version=self.operation_task_version,
+            lease=self.lease,
+            head=self.head,
+            required_grants=required,
+            effective_grants=effective,
+            missing_grants=missing,
+            authority_time=self.authority_time,
+            decision=decision,
+            public_reason=self.public_reason,
+            internal_reason=self.internal_reason,
+        )
+        _tool_sha(self.fact_sha256, "fact_sha256")
+        if self.fact_sha256 != expected:
+            raise ValidationError("fact_sha256", "does not match authorization fact")
+
+    @property
+    def allowed(self) -> bool:
+        return self.decision is GatewayLocalAuthorizationDecision.ALLOW
+
+    @property
+    def required_grants_sha256(self) -> str:
+        return task_capability_grant_facts(
+            self.required_grants, require_nonempty=True
+        )[2]
+
+    @property
+    def effective_grants_sha256(self) -> str:
+        return task_capability_grant_facts(self.effective_grants)[2]
+
+    @property
+    def missing_grants_sha256(self) -> str:
+        return task_capability_grant_facts(self.missing_grants)[2]
+
+
+def _gateway_local_write_request_members(
+    *,
+    local_write_invocation_id: str,
+    kind: GatewayLocalWriteKind | str,
+    project_binding: ProjectAuthorityBinding | None,
+    task_binding: AuthorityBinding | None,
+    arguments_sha256: str,
+    arguments_byte_count: int,
+    arguments_item_count: int,
+    expected_task_version: int | None,
+    target_status: TaskStatus | str | None,
+    parent_task_id: str | None,
+    parent_expected_version: int | None,
+) -> dict[str, object]:
+    kind_value = _tool_enum(kind, GatewayLocalWriteKind, "kind")
+    if (project_binding is None) == (task_binding is None):
+        raise ValidationError(
+            "binding", "exactly one project or task binding must be present"
+        )
+    if kind_value is GatewayLocalWriteKind.TASK_CREATE:
+        if not isinstance(project_binding, ProjectAuthorityBinding):
+            raise ValidationError(
+                "project_binding", "task_create requires ProjectAuthorityBinding"
+            )
+        if task_binding is not None:
+            raise ValidationError("task_binding", "must be absent for task_create")
+        if expected_task_version is not None or target_status is not None:
+            raise ValidationError(
+                "expected_task_version", "task_create has no transition fields"
+            )
+        if (parent_task_id is None) != (parent_expected_version is None):
+            raise ValidationError(
+                "parent_task_id",
+                "parent task ID and expected version must be both present or absent",
+            )
+        parent_id = (
+            None
+            if parent_task_id is None
+            else _tool_uuid(parent_task_id, "parent_task_id")
+        )
+        parent_version = (
+            None
+            if parent_expected_version is None
+            else _tool_integer(
+                parent_expected_version, "parent_expected_version", 0
+            )
+        )
+        binding_members: dict[str, object] = {
+            "project_binding_sha256": project_binding.binding_sha256,
+            "project_id": project_binding.project_id,
+            "operation_task_id": None,
+            "stable_principal_binding_id": (
+                project_binding.stable_principal_binding_id
+            ),
+            "principal_binding_hmac_key_id": (
+                project_binding.principal_binding_hmac_key_id
+            ),
+            "principal_binding_hmac_sha256": (
+                project_binding.principal_binding_hmac_sha256
+            ),
+            "execution_target_id": project_binding.execution_target_id,
+            "workspace_root_sha256": project_binding.workspace_root_sha256,
+            "expected_task_version": None,
+            "target_status": None,
+            "parent_task_id": parent_id,
+            "parent_expected_version": parent_version,
+        }
+    else:
+        if not isinstance(task_binding, AuthorityBinding):
+            raise ValidationError(
+                "task_binding", "task_transition requires AuthorityBinding"
+            )
+        if project_binding is not None:
+            raise ValidationError(
+                "project_binding", "must be absent for task_transition"
+            )
+        if parent_task_id is not None or parent_expected_version is not None:
+            raise ValidationError(
+                "parent_task_id", "task_transition has no parent fields"
+            )
+        version = _tool_integer(
+            expected_task_version, "expected_task_version", 0
+        )
+        status = _tool_enum(target_status, TaskStatus, "target_status")
+        if status is TaskStatus.CREATED:
+            raise ValidationError(
+                "target_status", "task_transition cannot target created"
+            )
+        binding_members = {
+            "project_binding_sha256": None,
+            "project_id": task_binding.project_id,
+            "operation_task_id": task_binding.operation_task_id,
+            "stable_principal_binding_id": (
+                task_binding.stable_principal_binding_id
+            ),
+            "principal_binding_hmac_key_id": (
+                task_binding.principal_binding_hmac_key_id
+            ),
+            "principal_binding_hmac_sha256": (
+                task_binding.principal_binding_hmac_sha256
+            ),
+            "execution_target_id": task_binding.execution_target_id,
+            "workspace_root_sha256": task_binding.workspace_root_sha256,
+            "expected_task_version": version,
+            "target_status": status.value,
+            "parent_task_id": None,
+            "parent_expected_version": None,
+        }
+    return {
+        "local_write_invocation_id": _tool_uuid(
+            local_write_invocation_id, "local_write_invocation_id"
+        ),
+        "kind": kind_value.value,
+        **binding_members,
+        "arguments_sha256": _tool_sha(arguments_sha256, "arguments_sha256"),
+        "arguments_byte_count": _tool_integer(
+            arguments_byte_count,
+            "arguments_byte_count",
+            1,
+            MAX_GATEWAY_LOCAL_WRITE_ARGUMENT_BYTES,
+        ),
+        "arguments_item_count": _tool_integer(
+            arguments_item_count,
+            "arguments_item_count",
+            1,
+            MAX_GATEWAY_LOCAL_WRITE_ARGUMENT_ITEMS,
+        ),
+    }
+
+
+def compute_gateway_local_write_request_sha256(
+    *,
+    local_write_invocation_id: str,
+    kind: GatewayLocalWriteKind | str,
+    project_binding: ProjectAuthorityBinding | None,
+    task_binding: AuthorityBinding | None,
+    arguments_sha256: str,
+    arguments_byte_count: int,
+    arguments_item_count: int,
+    expected_task_version: int | None,
+    target_status: TaskStatus | str | None,
+    parent_task_id: str | None,
+    parent_expected_version: int | None,
+) -> str:
+    members = _gateway_local_write_request_members(
+        local_write_invocation_id=local_write_invocation_id,
+        kind=kind,
+        project_binding=project_binding,
+        task_binding=task_binding,
+        arguments_sha256=arguments_sha256,
+        arguments_byte_count=arguments_byte_count,
+        arguments_item_count=arguments_item_count,
+        expected_task_version=expected_task_version,
+        target_status=target_status,
+        parent_task_id=parent_task_id,
+        parent_expected_version=parent_expected_version,
+    )
+    return _authority_digest(
+        "harness.gateway.local-write.request.v1", **members
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayLocalWriteRequest:
+    local_write_invocation_id: str
+    kind: GatewayLocalWriteKind
+    project_binding: ProjectAuthorityBinding | None
+    task_binding: AuthorityBinding | None
+    arguments_sha256: str
+    arguments_byte_count: int
+    arguments_item_count: int
+    expected_task_version: int | None
+    target_status: TaskStatus | None
+    parent_task_id: str | None
+    parent_expected_version: int | None
+    request_sha256: str
+    request_schema_version: int = GATEWAY_LOCAL_WRITE_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.request_schema_version != GATEWAY_LOCAL_WRITE_SCHEMA_VERSION:
+            raise ValidationError("request_schema_version", "must equal 1")
+        kind = _tool_enum(self.kind, GatewayLocalWriteKind, "kind")
+        object.__setattr__(self, "kind", kind)
+        if self.target_status is not None:
+            object.__setattr__(
+                self,
+                "target_status",
+                _tool_enum(self.target_status, TaskStatus, "target_status"),
+            )
+        expected = compute_gateway_local_write_request_sha256(
+            local_write_invocation_id=self.local_write_invocation_id,
+            kind=kind,
+            project_binding=self.project_binding,
+            task_binding=self.task_binding,
+            arguments_sha256=self.arguments_sha256,
+            arguments_byte_count=self.arguments_byte_count,
+            arguments_item_count=self.arguments_item_count,
+            expected_task_version=self.expected_task_version,
+            target_status=self.target_status,
+            parent_task_id=self.parent_task_id,
+            parent_expected_version=self.parent_expected_version,
+        )
+        _tool_sha(self.request_sha256, "request_sha256")
+        if self.request_sha256 != expected:
+            raise ValidationError("request_sha256", "does not match local write request")
+
+    @property
+    def create_request_sha256(self) -> str:
+        if self.kind is not GatewayLocalWriteKind.TASK_CREATE:
+            raise ValidationError("kind", "only task_create has a create request")
+        return self.request_sha256
+
+
+def compute_gateway_local_write_denial_sha256(
+    *,
+    denial_id: str,
+    request: GatewayLocalWriteRequest,
+    create_grant: ProjectTaskCreateGrant | None,
+    create_grant_revocation: ProjectTaskCreateGrantRevocation | None,
+    authority_time: AuthorityTime,
+    reason: GatewayLocalWriteDenialReason | str,
+    denied_at: str,
+) -> str:
+    if (
+        not isinstance(request, GatewayLocalWriteRequest)
+        or request.kind is not GatewayLocalWriteKind.TASK_CREATE
+        or request.project_binding is None
+    ):
+        raise ValidationError("request", "must be one task-create request")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    if denied_at != authority_time.effective_authority_at:
+        raise ValidationError("denied_at", "must equal effective authority time")
+    reason_value = _tool_enum(
+        reason, GatewayLocalWriteDenialReason, "reason"
+    )
+    grant_sha256: str | None = None
+    revocation_sha256: str | None = None
+    if reason_value in {
+        GatewayLocalWriteDenialReason.CREATE_GRANT_REQUIRED,
+        GatewayLocalWriteDenialReason.QUOTA,
+    }:
+        if create_grant is not None or create_grant_revocation is not None:
+            raise ValidationError("create_grant", "must be absent for this denial")
+    else:
+        if not isinstance(create_grant, ProjectTaskCreateGrant):
+            raise ValidationError("create_grant", "must identify the denied grant")
+        if (
+            create_grant.binding != request.project_binding
+            or create_grant.create_invocation_id
+            != request.local_write_invocation_id
+            or create_grant.create_request_sha256 != request.request_sha256
+        ):
+            raise ValidationError("create_grant", "does not bind the request")
+        grant_sha256 = create_grant.grant_sha256
+        if reason_value is GatewayLocalWriteDenialReason.CREATE_GRANT_EXPIRED:
+            if create_grant_revocation is not None or create_grant.is_effective_at(
+                authority_time.effective_authority_at
+            ):
+                raise ValidationError("reason", "grant is not expired")
+        else:
+            if not isinstance(
+                create_grant_revocation, ProjectTaskCreateGrantRevocation
+            ):
+                raise ValidationError(
+                    "create_grant_revocation", "revoked denial requires revocation"
+                )
+            if (
+                create_grant_revocation.grant_id != create_grant.grant_id
+                or create_grant_revocation.grant_sha256
+                != create_grant.grant_sha256
+                or create_grant.is_effective_at(
+                    authority_time.effective_authority_at,
+                    revocation=create_grant_revocation,
+                )
+            ):
+                raise ValidationError(
+                    "create_grant_revocation", "does not revoke the grant"
+                )
+            revocation_sha256 = create_grant_revocation.revocation_sha256
+    return _authority_digest(
+        "harness.gateway.local-write.denial.v1",
+        denial_id=_tool_uuid(denial_id, "denial_id"),
+        local_write_invocation_id=request.local_write_invocation_id,
+        request_sha256=request.request_sha256,
+        project_binding_sha256=request.project_binding.binding_sha256,
+        create_grant_sha256=grant_sha256,
+        create_grant_revocation_sha256=revocation_sha256,
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=(
+            authority_time.authority_time_high_water_before
+        ),
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=(
+            authority_time.authority_time_high_water_after
+        ),
+        authority_time_version=authority_time.authority_time_version,
+        reason=reason_value.value,
+        denied_at=_tool_timestamp(denied_at, "denied_at"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayLocalWriteDenial:
+    denial_id: str
+    request: GatewayLocalWriteRequest
+    create_grant: ProjectTaskCreateGrant | None
+    create_grant_revocation: ProjectTaskCreateGrantRevocation | None
+    authority_time: AuthorityTime
+    reason: GatewayLocalWriteDenialReason
+    denied_at: str
+    denial_sha256: str
+    denial_schema_version: int = GATEWAY_LOCAL_WRITE_DENIAL_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.denial_schema_version != GATEWAY_LOCAL_WRITE_DENIAL_SCHEMA_VERSION:
+            raise ValidationError("denial_schema_version", "must equal 1")
+        reason = _tool_enum(
+            self.reason, GatewayLocalWriteDenialReason, "reason"
+        )
+        object.__setattr__(self, "reason", reason)
+        expected = compute_gateway_local_write_denial_sha256(
+            denial_id=self.denial_id,
+            request=self.request,
+            create_grant=self.create_grant,
+            create_grant_revocation=self.create_grant_revocation,
+            authority_time=self.authority_time,
+            reason=reason,
+            denied_at=self.denied_at,
+        )
+        _tool_sha(self.denial_sha256, "denial_sha256")
+        if self.denial_sha256 != expected:
+            raise ValidationError("denial_sha256", "does not match local denial")
+
+
+def compute_gateway_local_write_result_sha256(
+    *,
+    kind: GatewayLocalWriteResultKind | str,
+    task_event_id: str,
+    task_event_sequence: int,
+    task_id: str,
+    task_status: TaskStatus | str,
+    task_version: int,
+) -> str:
+    kind_value = _tool_enum(kind, GatewayLocalWriteResultKind, "kind")
+    status = _tool_enum(task_status, TaskStatus, "task_status")
+    version = _tool_integer(task_version, "task_version", 0)
+    if kind_value is GatewayLocalWriteResultKind.TASK_CREATED:
+        if status is not TaskStatus.CREATED or version != 0:
+            raise ValidationError(
+                "task_status", "task_created requires created at version zero"
+            )
+    elif status is TaskStatus.CREATED or version == 0:
+        raise ValidationError(
+            "task_status", "task_transitioned requires a non-created positive version"
+        )
+    return _authority_digest(
+        "harness.gateway.local-write.result.v1",
+        kind=kind_value.value,
+        task_event_id=_tool_uuid(task_event_id, "task_event_id"),
+        task_event_sequence=_tool_integer(
+            task_event_sequence, "task_event_sequence", 1
+        ),
+        task_id=_tool_uuid(task_id, "task_id"),
+        task_status=status.value,
+        task_version=version,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayLocalWriteResult:
+    kind: GatewayLocalWriteResultKind
+    task_event_id: str
+    task_event_sequence: int
+    task_id: str
+    task_status: TaskStatus
+    task_version: int
+    result_sha256: str
+    result_schema_version: int = GATEWAY_LOCAL_WRITE_RESULT_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.result_schema_version != GATEWAY_LOCAL_WRITE_RESULT_SCHEMA_VERSION:
+            raise ValidationError("result_schema_version", "must equal 1")
+        kind = _tool_enum(self.kind, GatewayLocalWriteResultKind, "kind")
+        status = _tool_enum(self.task_status, TaskStatus, "task_status")
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "task_status", status)
+        expected = compute_gateway_local_write_result_sha256(
+            kind=kind,
+            task_event_id=self.task_event_id,
+            task_event_sequence=self.task_event_sequence,
+            task_id=self.task_id,
+            task_status=status,
+            task_version=self.task_version,
+        )
+        _tool_sha(self.result_sha256, "result_sha256")
+        if self.result_sha256 != expected:
+            raise ValidationError("result_sha256", "does not match local write result")
+
+
+def compute_gateway_local_write_receipt_sha256(
+    *,
+    receipt_id: str,
+    request: GatewayLocalWriteRequest,
+    result: GatewayLocalWriteResult,
+    authorization_fact: GatewayLocalAuthorizationFact | None,
+    create_grant: ProjectTaskCreateGrant | None,
+    authority_time: AuthorityTime,
+    completed_at: str,
+) -> str:
+    if not isinstance(request, GatewayLocalWriteRequest):
+        raise ValidationError("request", "must be a GatewayLocalWriteRequest")
+    if not isinstance(result, GatewayLocalWriteResult):
+        raise ValidationError("result", "must be a GatewayLocalWriteResult")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    if completed_at != authority_time.effective_authority_at:
+        raise ValidationError(
+            "completed_at", "must equal the receipt authority time"
+        )
+    if (authorization_fact is None) == (create_grant is None):
+        raise ValidationError(
+            "authority", "exactly one authorization fact or create grant is required"
+        )
+    if request.kind is GatewayLocalWriteKind.TASK_CREATE:
+        if not isinstance(create_grant, ProjectTaskCreateGrant):
+            raise ValidationError("create_grant", "task_create requires its grant")
+        if authorization_fact is not None:
+            raise ValidationError(
+                "authorization_fact", "must be absent for task_create"
+            )
+        if request.project_binding != create_grant.binding:
+            raise ValidationError("create_grant", "does not match project binding")
+        if (
+            request.local_write_invocation_id != create_grant.create_invocation_id
+            or request.request_sha256 != create_grant.create_request_sha256
+        ):
+            raise ValidationError("create_grant", "does not bind the exact request")
+        if result.kind is not GatewayLocalWriteResultKind.TASK_CREATED:
+            raise ValidationError("result", "task_create requires task_created")
+        if not create_grant.is_effective_at(
+            authority_time.effective_authority_at
+        ):
+            raise ValidationError(
+                "completed_at", "must fall inside the create-grant validity"
+            )
+        authorization_sha256 = None
+        create_grant_id = create_grant.grant_id
+        create_grant_sha256 = create_grant.grant_sha256
+    else:
+        if not isinstance(authorization_fact, GatewayLocalAuthorizationFact):
+            raise ValidationError(
+                "authorization_fact", "task_transition requires an allow fact"
+            )
+        if create_grant is not None:
+            raise ValidationError("create_grant", "must be absent for task_transition")
+        if (
+            not authorization_fact.allowed
+            or authorization_fact.operation_kind
+            is not GatewayLocalOperationKind.TASK_TRANSITION
+            or authorization_fact.operation_id
+            != request.local_write_invocation_id
+            or authorization_fact.request_sha256 != request.request_sha256
+            or authorization_fact.binding != request.task_binding
+        ):
+            raise ValidationError(
+                "authorization_fact", "does not authorize the exact transition"
+            )
+        if (
+            result.kind is not GatewayLocalWriteResultKind.TASK_TRANSITIONED
+            or result.task_id != authorization_fact.binding.operation_task_id
+            or result.task_version != request.expected_task_version + 1
+            or result.task_status is not request.target_status
+        ):
+            raise ValidationError("result", "does not match task transition binding")
+        if authority_time != authorization_fact.authority_time:
+            raise ValidationError(
+                "authority_time", "must equal the transition authorization time"
+            )
+        authorization_sha256 = authorization_fact.fact_sha256
+        create_grant_id = None
+        create_grant_sha256 = None
+    return _authority_digest(
+        "harness.gateway.local-write.receipt.v1",
+        receipt_id=_tool_uuid(receipt_id, "receipt_id"),
+        local_write_invocation_id=request.local_write_invocation_id,
+        local_write_kind=request.kind.value,
+        request_sha256=request.request_sha256,
+        result_kind=result.kind.value,
+        result_sha256=result.result_sha256,
+        task_event_id=result.task_event_id,
+        task_event_sequence=result.task_event_sequence,
+        authorization_fact_sha256=authorization_sha256,
+        create_grant_id=create_grant_id,
+        create_grant_sha256=create_grant_sha256,
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=(
+            authority_time.authority_time_high_water_before
+        ),
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=(
+            authority_time.authority_time_high_water_after
+        ),
+        authority_time_version=authority_time.authority_time_version,
+        completed_at=_tool_timestamp(completed_at, "completed_at"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayLocalWriteReceipt:
+    receipt_id: str
+    request: GatewayLocalWriteRequest
+    result: GatewayLocalWriteResult
+    authorization_fact: GatewayLocalAuthorizationFact | None
+    create_grant: ProjectTaskCreateGrant | None
+    authority_time: AuthorityTime
+    completed_at: str
+    receipt_sha256: str
+    receipt_schema_version: int = GATEWAY_LOCAL_WRITE_RECEIPT_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.receipt_schema_version != GATEWAY_LOCAL_WRITE_RECEIPT_SCHEMA_VERSION:
+            raise ValidationError("receipt_schema_version", "must equal 1")
+        expected = compute_gateway_local_write_receipt_sha256(
+            receipt_id=self.receipt_id,
+            request=self.request,
+            result=self.result,
+            authorization_fact=self.authorization_fact,
+            create_grant=self.create_grant,
+            authority_time=self.authority_time,
+            completed_at=self.completed_at,
+        )
+        _tool_sha(self.receipt_sha256, "receipt_sha256")
+        if self.receipt_sha256 != expected:
+            raise ValidationError("receipt_sha256", "does not match local write receipt")
+
+
+def compute_mutation_fence_sha256(
+    *,
+    fence_id: str,
+    invocation_id: str,
+    request_sha256: str,
+    binding: AuthorityBinding,
+    operation_task_version: int,
+    tool_binding_sha256: str,
+    required_grants_sha256: str,
+    required_grants_count: int,
+    terminal_transition_id: str,
+    terminal_transition_sha256: str,
+    outcome_sha256: str,
+    unknown_reason: ToolUnknownReason | str,
+    opened_at: str,
+) -> str:
+    if not isinstance(binding, AuthorityBinding):
+        raise ValidationError("binding", "must be an AuthorityBinding")
+    reason = _tool_enum(unknown_reason, ToolUnknownReason, "unknown_reason")
+    return _authority_digest(
+        "harness.gateway.tool.mutation-fence.v1",
+        fence_id=_tool_uuid(fence_id, "fence_id"),
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        request_sha256=_tool_sha(request_sha256, "request_sha256"),
+        project_id=binding.project_id,
+        operation_task_id=binding.operation_task_id,
+        operation_task_version=_tool_integer(
+            operation_task_version, "operation_task_version", 0
+        ),
+        stable_principal_binding_id=binding.stable_principal_binding_id,
+        principal_binding_hmac_key_id=binding.principal_binding_hmac_key_id,
+        principal_binding_hmac_sha256=binding.principal_binding_hmac_sha256,
+        execution_target_id=binding.execution_target_id,
+        workspace_root_sha256=binding.workspace_root_sha256,
+        tool_name=MUTATION_FENCE_TOOL_NAME,
+        tool_binding_sha256=_tool_sha(
+            tool_binding_sha256, "tool_binding_sha256"
+        ),
+        required_grants_sha256=_tool_sha(
+            required_grants_sha256, "required_grants_sha256"
+        ),
+        required_grants_count=_tool_integer(
+            required_grants_count,
+            "required_grants_count",
+            1,
+            MAX_TASK_CAPABILITY_GRANTS,
+        ),
+        terminal_state=ToolInvocationState.OUTCOME_UNKNOWN.value,
+        terminal_transition_id=_tool_uuid(
+            terminal_transition_id, "terminal_transition_id"
+        ),
+        terminal_transition_sha256=_tool_sha(
+            terminal_transition_sha256, "terminal_transition_sha256"
+        ),
+        outcome_sha256=_tool_sha(outcome_sha256, "outcome_sha256"),
+        unknown_reason=reason.value,
+        opened_at=_tool_timestamp(opened_at, "opened_at"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class MutationFence:
+    """Immutable fence created only for an ambiguous apply-patch outcome."""
+
+    fence_id: str
+    invocation_id: str
+    request_sha256: str
+    binding: AuthorityBinding
+    operation_task_version: int
+    tool_binding_sha256: str
+    required_grants_sha256: str
+    required_grants_count: int
+    terminal_transition_id: str
+    terminal_transition_sha256: str
+    outcome_sha256: str
+    unknown_reason: ToolUnknownReason
+    opened_at: str
+    fence_sha256: str
+    fence_schema_version: int = MUTATION_FENCE_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.fence_schema_version != MUTATION_FENCE_SCHEMA_VERSION:
+            raise ValidationError("fence_schema_version", "must equal 1")
+        reason = _tool_enum(self.unknown_reason, ToolUnknownReason, "unknown_reason")
+        object.__setattr__(self, "unknown_reason", reason)
+        expected = compute_mutation_fence_sha256(
+            fence_id=self.fence_id,
+            invocation_id=self.invocation_id,
+            request_sha256=self.request_sha256,
+            binding=self.binding,
+            operation_task_version=self.operation_task_version,
+            tool_binding_sha256=self.tool_binding_sha256,
+            required_grants_sha256=self.required_grants_sha256,
+            required_grants_count=self.required_grants_count,
+            terminal_transition_id=self.terminal_transition_id,
+            terminal_transition_sha256=self.terminal_transition_sha256,
+            outcome_sha256=self.outcome_sha256,
+            unknown_reason=reason,
+            opened_at=self.opened_at,
+        )
+        _tool_sha(self.fence_sha256, "fence_sha256")
+        if self.fence_sha256 != expected:
+            raise ValidationError("fence_sha256", "does not match mutation fence")
+
+    @property
+    def tool_name(self) -> str:
+        return MUTATION_FENCE_TOOL_NAME
+
+    @property
+    def terminal_state(self) -> ToolInvocationState:
+        return ToolInvocationState.OUTCOME_UNKNOWN
+
+
+def compute_mutation_reconciliation_sha256(
+    *,
+    reconciliation_id: str,
+    fence: MutationFence,
+    provider_id: str,
+    provider_key_id: str,
+    evidence_id_sha256: str,
+    nonce_sha256: str,
+    evidence_issued_at: str,
+    evidence_expires_at: str,
+    authority_time: AuthorityTime,
+    reconciled_at: str,
+) -> str:
+    if not isinstance(fence, MutationFence):
+        raise ValidationError("fence", "must be a MutationFence")
+    if not isinstance(authority_time, AuthorityTime):
+        raise ValidationError("authority_time", "must be AuthorityTime")
+    issued = _authority_datetime(evidence_issued_at, "evidence_issued_at")
+    expires = _authority_datetime(evidence_expires_at, "evidence_expires_at")
+    reconciled = _authority_datetime(reconciled_at, "reconciled_at")
+    effective = _authority_datetime(
+        authority_time.effective_authority_at, "effective_authority_at"
+    )
+    if (
+        reconciled != effective
+        or reconciled < _authority_datetime(fence.opened_at, "opened_at")
+        or not issued <= effective < expires
+    ):
+        raise ValidationError(
+            "reconciled_at",
+            "must use effective authority time inside the evidence window",
+        )
+    return _authority_digest(
+        "harness.gateway.tool.mutation-reconciliation.v1",
+        reconciliation_id=_tool_uuid(
+            reconciliation_id, "reconciliation_id"
+        ),
+        fence_id=fence.fence_id,
+        fence_sha256=fence.fence_sha256,
+        invocation_id=fence.invocation_id,
+        original_outcome_sha256=fence.outcome_sha256,
+        provider_id=_tool_text(
+            provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        provider_key_id=_tool_text(
+            provider_key_id,
+            "provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        evidence_id_sha256=_tool_sha(evidence_id_sha256, "evidence_id_sha256"),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+        evidence_issued_at=_tool_timestamp(
+            evidence_issued_at, "evidence_issued_at"
+        ),
+        evidence_expires_at=_tool_timestamp(
+            evidence_expires_at, "evidence_expires_at"
+        ),
+        source_now=authority_time.source_now,
+        authority_time_high_water_before=(
+            authority_time.authority_time_high_water_before
+        ),
+        effective_authority_at=authority_time.effective_authority_at,
+        authority_time_high_water_after=(
+            authority_time.authority_time_high_water_after
+        ),
+        authority_time_version=authority_time.authority_time_version,
+        reconciled_at=_tool_timestamp(reconciled_at, "reconciled_at"),
+    )
+
+
+def compute_mutation_reconciliation_evidence_id_sha256(
+    *,
+    provider_id: str,
+    provider_key_id: str,
+    fence_id: str,
+    fence_sha256: str,
+    invocation_id: str,
+    original_outcome_sha256: str,
+    evidence_issued_at: str,
+    evidence_expires_at: str,
+    nonce_sha256: str,
+) -> str:
+    if not _authority_datetime(
+        evidence_issued_at, "evidence_issued_at"
+    ) < _authority_datetime(evidence_expires_at, "evidence_expires_at"):
+        raise ValidationError("evidence_expires_at", "must follow issuance")
+    return _authority_digest(
+        "harness.gateway.tool.mutation-reconciliation-evidence.v1",
+        provider_id=_tool_text(
+            provider_id, "provider_id", MAX_AUTHORITY_PROVIDER_ID_BYTES
+        ),
+        provider_key_id=_tool_text(
+            provider_key_id,
+            "provider_key_id",
+            MAX_AUTHORITY_PROVIDER_KEY_ID_BYTES,
+        ),
+        fence_id=_tool_uuid(fence_id, "fence_id"),
+        fence_sha256=_tool_sha(fence_sha256, "fence_sha256"),
+        invocation_id=_tool_uuid(invocation_id, "invocation_id"),
+        original_outcome_sha256=_tool_sha(
+            original_outcome_sha256, "original_outcome_sha256"
+        ),
+        evidence_issued_at=_tool_timestamp(
+            evidence_issued_at, "evidence_issued_at"
+        ),
+        evidence_expires_at=_tool_timestamp(
+            evidence_expires_at, "evidence_expires_at"
+        ),
+        nonce_sha256=_tool_sha(nonce_sha256, "nonce_sha256"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class MutationReconciliationEvidence:
+    provider_id: str
+    provider_key_id: str
+    fence_id: str
+    fence_sha256: str
+    invocation_id: str
+    original_outcome_sha256: str
+    evidence_issued_at: str
+    evidence_expires_at: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+    evidence_schema_version: int = (
+        MUTATION_RECONCILIATION_EVIDENCE_SCHEMA_VERSION
+    )
+
+    def __post_init__(self) -> None:
+        if (
+            self.evidence_schema_version
+            != MUTATION_RECONCILIATION_EVIDENCE_SCHEMA_VERSION
+        ):
+            raise ValidationError("evidence_schema_version", "must equal 1")
+        expected = compute_mutation_reconciliation_evidence_id_sha256(
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            fence_id=self.fence_id,
+            fence_sha256=self.fence_sha256,
+            invocation_id=self.invocation_id,
+            original_outcome_sha256=self.original_outcome_sha256,
+            evidence_issued_at=self.evidence_issued_at,
+            evidence_expires_at=self.evidence_expires_at,
+            nonce_sha256=self.nonce_sha256,
+        )
+        _tool_sha(self.evidence_id_sha256, "evidence_id_sha256")
+        if self.evidence_id_sha256 != expected:
+            raise ValidationError(
+                "evidence_id_sha256", "does not match reconciliation evidence"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class MutationReconciliation:
+    """Human reconciliation closes a fence without rewriting its outcome."""
+
+    reconciliation_id: str
+    fence: MutationFence
+    provider_id: str
+    provider_key_id: str
+    evidence_id_sha256: str
+    nonce_sha256: str
+    evidence_issued_at: str
+    evidence_expires_at: str
+    authority_time: AuthorityTime
+    reconciled_at: str
+    reconciliation_sha256: str
+    reconciliation_schema_version: int = MUTATION_RECONCILIATION_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if (
+            self.reconciliation_schema_version
+            != MUTATION_RECONCILIATION_SCHEMA_VERSION
+        ):
+            raise ValidationError("reconciliation_schema_version", "must equal 1")
+        expected_evidence_id = (
+            compute_mutation_reconciliation_evidence_id_sha256(
+                provider_id=self.provider_id,
+                provider_key_id=self.provider_key_id,
+                fence_id=self.fence.fence_id,
+                fence_sha256=self.fence.fence_sha256,
+                invocation_id=self.fence.invocation_id,
+                original_outcome_sha256=self.fence.outcome_sha256,
+                evidence_issued_at=self.evidence_issued_at,
+                evidence_expires_at=self.evidence_expires_at,
+                nonce_sha256=self.nonce_sha256,
+            )
+        )
+        _tool_sha(self.evidence_id_sha256, "evidence_id_sha256")
+        if self.evidence_id_sha256 != expected_evidence_id:
+            raise ValidationError(
+                "evidence_id_sha256",
+                "does not match mutation reconciliation evidence",
+            )
+        expected = compute_mutation_reconciliation_sha256(
+            reconciliation_id=self.reconciliation_id,
+            fence=self.fence,
+            provider_id=self.provider_id,
+            provider_key_id=self.provider_key_id,
+            evidence_id_sha256=self.evidence_id_sha256,
+            nonce_sha256=self.nonce_sha256,
+            evidence_issued_at=self.evidence_issued_at,
+            evidence_expires_at=self.evidence_expires_at,
+            authority_time=self.authority_time,
+            reconciled_at=self.reconciled_at,
+        )
+        _tool_sha(self.reconciliation_sha256, "reconciliation_sha256")
+        if self.reconciliation_sha256 != expected:
+            raise ValidationError(
+                "reconciliation_sha256", "does not match mutation reconciliation"
+            )
+
+    @property
+    def original_outcome_sha256(self) -> str:
+        return self.fence.outcome_sha256

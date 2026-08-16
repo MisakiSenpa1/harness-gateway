@@ -39,6 +39,7 @@ from harness_gateway.tools.coding_tools_catalog import (
     CatalogAccumulator,
     CatalogLock,
     CatalogLockState,
+    CatalogSessionBinding,
     CatalogTool,
     CodingToolsCatalogGate,
     load_catalog_lock,
@@ -307,6 +308,22 @@ class CodingToolsFailureMappingTests(unittest.TestCase):
                     caught.exception.digest_kind,
                 )
 
+    def test_mutating_jsonrpc_error_is_ambiguous_without_backend_proof(self) -> None:
+        error = CodingToolsClientError(
+            CodingToolsClientFailure.TRANSPORT_REJECTED,
+            observation=self._wire(protocol_code=-32602),
+        )
+        with self.assertRaises(ToolAdapterOutcomeUnknown) as caught:
+            self.adapter._raise_client_failure(error, effect=ToolEffect.MUTATING)
+        self.assertIs(
+            ToolUnknownReason.CONNECTION_LOST_AFTER_DISPATCH,
+            caught.exception.unknown_reason,
+        )
+        self.assertIs(
+            ToolFailureCode.PROTOCOL_ERROR,
+            caught.exception.failure_code,
+        )
+
     def test_timeout_oversize_malformed_404_5xx_and_redirect_are_finite(self) -> None:
         cases = (
             (
@@ -437,6 +454,16 @@ class _ModernClient:
         self.list_calls = 0
         self.tool_calls = 0
         self._gate: CodingToolsCatalogGate | None = None
+        self.catalog_session_binding = CatalogSessionBinding(
+            profile_id=MODERN_PROFILE_ID,
+            resource_audience="https://mcp.oceanode.space/mcp",
+            credential_generation=1,
+            outbound_principal_hmac_sha256="c" * 64,
+            granted_scopes=(),
+            credential_expires_at_monotonic=1_000_000_000.0,
+            session_generation=1,
+            list_changed_generation=0,
+        )
         metadata_json = _canonical(
             {
                 "_meta": {
@@ -495,9 +522,13 @@ class _ModernClient:
     async def call_tool(self, name: str, arguments: object):
         if self._gate is None or name != "read_file":
             raise AssertionError("unexpected modern tool call")
+        self._gate.validate_tool_call_preflight(self.catalog_session_binding)
         self.tool_calls += 1
         self.arguments = arguments
-        return self._gate.validate_tool_call(self.call_result)
+        return self._gate.validate_tool_call(
+            self.call_result,
+            session_binding=self.catalog_session_binding,
+        )
 
 
 class CodingToolsModernVerticalTests(unittest.TestCase):

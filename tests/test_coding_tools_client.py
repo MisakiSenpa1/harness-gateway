@@ -17,8 +17,10 @@ from harness_gateway.tools.coding_tools_client import (
     CodingToolsClientError,
     CodingToolsClientFailure,
     CodingToolsMCPClient,
+    DNSResolution,
     IPAddressClass,
     InMemoryBearerProvider,
+    OutboundCredentialSnapshot,
     ValidatedPostRequest,
     ValidatedPostResponse,
     classify_ip_address,
@@ -39,6 +41,41 @@ class _HangingResolver:
     async def resolve(self, hostname: str, port: int) -> tuple[str, ...]:
         del hostname, port
         await client_module.anyio.sleep_forever()
+
+
+class _Clock:
+    def __init__(self, value: float = 100.0) -> None:
+        self.value = value
+
+    def __call__(self) -> float:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value += seconds
+
+
+class _ExpiringResolver:
+    def __init__(self, clock: _Clock, ttl_seconds: float) -> None:
+        self.clock = clock
+        self.ttl_seconds = ttl_seconds
+        self.generation = 0
+
+    async def resolve(self, hostname: str, port: int) -> DNSResolution:
+        del hostname, port
+        self.generation += 1
+        return DNSResolution(
+            addresses=("93.184.216.34",),
+            generation=self.generation,
+            expires_at_monotonic=self.clock() + self.ttl_seconds,
+        )
+
+
+class _MutableSnapshotProvider:
+    def __init__(self, snapshot: OutboundCredentialSnapshot) -> None:
+        self.snapshot = snapshot
+
+    def get_snapshot(self) -> OutboundCredentialSnapshot:
+        return self.snapshot
 
 
 class _ScriptedBackend:
@@ -72,6 +109,7 @@ class _ScriptedBackend:
         input_required: bool = False,
         client_failure_method: str | None = None,
         client_failure_code: CodingToolsClientFailure = CodingToolsClientFailure.TIMEOUT,
+        tools_list_changed: object | None = None,
     ) -> None:
         self.sse_method = sse_method
         self.duplicate_json_method = duplicate_json_method
@@ -100,6 +138,7 @@ class _ScriptedBackend:
         self.input_required = input_required
         self.client_failure_method = client_failure_method
         self.client_failure_code = client_failure_code
+        self.tools_list_changed = tools_list_changed
         self.requests: list[ValidatedPostRequest] = []
 
     @staticmethod
@@ -142,13 +181,27 @@ class _ScriptedBackend:
         if method == "initialize":
             result: object = {
                 "protocolVersion": self.legacy_protocol_version,
-                "capabilities": {"tools": {}},
+                "capabilities": {
+                    "tools": (
+                        {}
+                        if self.tools_list_changed is None
+                        else {"listChanged": self.tools_list_changed}
+                    )
+                },
                 "serverInfo": {"name": "fake-coding-tools", "version": "1"},
             }
         elif method == "server/discover":
             result = {
                 "supportedVersions": [MODERN_MODE],
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": {
+                    "tools": {
+                        "listChanged": (
+                            False
+                            if self.tools_list_changed is None
+                            else self.tools_list_changed
+                        )
+                    }
+                },
                 "ttlMs": self.discover_ttl,
                 "cacheScope": "private",
             }
@@ -274,8 +327,10 @@ class _ScriptedBackend:
 
 
 class _CatalogGate:
-    def __init__(self) -> None:
+    def __init__(self, *, deadline_monotonic: float = 1_000_000_000.0) -> None:
         self.calls: list[str] = []
+        self.invalidated = False
+        self.deadline_monotonic = deadline_monotonic
 
     def validate_discovery(self, result):
         self.calls.append("discover")
@@ -285,9 +340,21 @@ class _CatalogGate:
         self.calls.append("list")
         return result
 
-    def validate_tool_call(self, result):
+    def validate_tool_call_preflight(self, session_binding):
+        del session_binding
+        if self.invalidated:
+            raise CodingToolsClientError(CodingToolsClientFailure.DISCOVERY_REQUIRED)
+        if "preflight" not in self.calls:
+            self.calls.append("preflight")
+        return self.deadline_monotonic
+
+    def validate_tool_call(self, result, *, session_binding=None):
+        del session_binding
         self.calls.append("call")
         return result
+
+    def invalidate_list_changed(self):
+        self.invalidated = True
 
 
 def _client(
@@ -348,6 +415,32 @@ class CodingToolsClientContractTests(unittest.TestCase):
         with self.assertRaises(CodingToolsClientError):
             InMemoryBearerProvider("contains space")
 
+    def test_credential_snapshots_are_immutable_versioned_and_identity_bound(self) -> None:
+        clock = _Clock()
+        provider = InMemoryBearerProvider(
+            "first-token",
+            granted_scopes=("coding.read",),
+            lifetime_seconds=30,
+            clock=clock,
+        )
+        first = provider.get_snapshot()
+        clock.advance(1)
+        provider.replace("second-token")
+        second = provider.get_snapshot()
+
+        self.assertEqual("first-token", first.bearer)
+        self.assertEqual("second-token", second.bearer)
+        self.assertEqual(first.generation + 1, second.generation)
+        self.assertNotEqual(
+            first.principal_hmac_sha256,
+            second.principal_hmac_sha256,
+        )
+        self.assertEqual(("coding.read",), second.granted_scopes)
+        self.assertEqual(131.0, second.expires_at_monotonic)
+        for rendered in (repr(provider), repr(first), repr(second)):
+            self.assertNotIn("first-token", rendered)
+            self.assertNotIn("second-token", rendered)
+
     def test_ip_classifier_and_mapped_ipv4(self) -> None:
         self.assertEqual(IPAddressClass.GLOBAL, classify_ip_address("8.8.8.8"))
         self.assertEqual(IPAddressClass.LOOPBACK, classify_ip_address("127.0.0.1"))
@@ -357,22 +450,38 @@ class CodingToolsClientContractTests(unittest.TestCase):
         self.assertEqual(IPAddressClass.UNSPECIFIED, classify_ip_address("::"))
         self.assertEqual(IPAddressClass.LOOPBACK, classify_ip_address("::ffff:127.0.0.1"))
 
-    def test_only_client_module_imports_sdk_packages(self) -> None:
+    def test_external_packages_are_isolated_to_transport_boundaries(self) -> None:
         repository = Path(__file__).resolve().parents[1]
         forbidden = re.compile(
             r"^\s*(?:from|import)\s+(?:mcp|httpx2|httpcore2|mcp_types|pydantic)\b",
             re.MULTILINE,
         )
         offenders: list[str] = []
-        allowed = (
-            repository
-            / "src"
-            / "harness_gateway"
-            / "tools"
-            / "coding_tools_client.py"
-        ).resolve()
+        allowed = {
+            (
+                repository
+                / "src"
+                / "harness_gateway"
+                / "ingress"
+                / "introspection.py"
+            ).resolve(),
+            (
+                repository
+                / "src"
+                / "harness_gateway"
+                / "ingress"
+                / "mcp_sdk.py"
+            ).resolve(),
+            (
+                repository
+                / "src"
+                / "harness_gateway"
+                / "tools"
+                / "coding_tools_client.py"
+            ).resolve(),
+        }
         for path in (repository / "src").rglob("*.py"):
-            if path.resolve() == allowed:
+            if path.resolve() in allowed:
                 continue
             if forbidden.search(path.read_text(encoding="utf-8")):
                 offenders.append(str(path.relative_to(repository)))
@@ -474,7 +583,7 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
             json.loads(client.connection_metadata.canonical_json)["serverInfo"]["name"],
         )
 
-    async def test_bearer_rotation_is_read_again_for_the_next_post(self) -> None:
+    async def test_bearer_rotation_invalidates_catalog_before_tool_post(self) -> None:
         backend = _ScriptedBackend()
         provider = InMemoryBearerProvider("first-token")
         client = CodingToolsMCPClient(
@@ -486,7 +595,12 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         async with client:
             await client.list_tools()
             provider.replace("second-token")
-            await client.call_tool("read_file", {"path": "README.md"})
+            with self.assertRaises(CodingToolsClientError) as rejected:
+                await client.call_tool("read_file", {"path": "README.md"})
+        self.assertEqual(
+            CodingToolsClientFailure.DISCOVERY_REQUIRED,
+            rejected.exception.code,
+        )
 
         authorization_by_method = [
             (
@@ -502,13 +616,59 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
                 if method != "tools/call"
             )
         )
+        self.assertEqual([], [item for item in authorization_by_method if item[0] == "tools/call"])
+
+    async def test_audience_or_secret_identity_change_fails_before_tool_post(self) -> None:
+        for changed in (
+            {"resource_audience": "https://example.invalid/mcp"},
+            {"principal_hmac_sha256": "d" * 64},
+        ):
+            with self.subTest(changed=changed):
+                clock = _Clock()
+                initial = OutboundCredentialSnapshot(
+                    bearer="test-token",
+                    resource_audience=CODING_TOOLS_MCP_ENDPOINT,
+                    generation=1,
+                    principal_hmac_sha256="c" * 64,
+                    granted_scopes=(),
+                    expires_at_monotonic=clock() + 30,
+                )
+                provider = _MutableSnapshotProvider(initial)
+                backend = _ScriptedBackend()
+                client = CodingToolsMCPClient(
+                    mode=LEGACY_MODE,
+                    resolver=_Resolver("93.184.216.34"),
+                    backend=backend,
+                    bearer_provider=provider,
+                    clock=clock,
+                )
+                async with client:
+                    await client.list_tools()
+                    provider.snapshot = replace(initial, **changed)
+                    with self.assertRaises(CodingToolsClientError):
+                        await client.call_tool("read_file", {"path": "README.md"})
+                methods = [
+                    json.loads(request.body).get("method")
+                    for request in backend.requests
+                ]
+                self.assertNotIn("tools/call", methods)
+
+    async def test_catalog_preflight_rejection_occurs_before_tool_post(self) -> None:
+        backend = _ScriptedBackend()
+        gate = _CatalogGate()
+        client = _client(mode=LEGACY_MODE, backend=backend, gate=gate)
+        async with client:
+            await client.list_tools()
+            gate.invalidate_list_changed()
+            with self.assertRaises(CodingToolsClientError) as rejected:
+                await client.call_tool("read_file", {"path": "README.md"})
         self.assertEqual(
-            [("tools/call", "Bearer second-token")],
-            [
-                item
-                for item in authorization_by_method
-                if item[0] == "tools/call"
-            ],
+            CodingToolsClientFailure.DISCOVERY_REQUIRED,
+            rejected.exception.code,
+        )
+        self.assertNotIn(
+            "tools/call",
+            [json.loads(request.body).get("method") for request in backend.requests],
         )
 
     async def test_modern_requires_one_explicit_discover_then_uses_prior_result(self) -> None:
@@ -535,7 +695,7 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, methods.count("tools/list"))
         self.assertEqual(1, methods.count("tools/call"))
         self.assertNotIn("initialize", methods)
-        self.assertEqual(["discover", "list", "call"], gate.calls)
+        self.assertEqual(["discover", "list", "preflight", "call"], gate.calls)
         self.assertEqual(MODERN_MODE, client.connection_metadata.mode)
         self.assertEqual(MODERN_MODE, client.connection_metadata.protocol_version)
         for request in backend.requests:
@@ -546,6 +706,28 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(method, headers["mcp-method"])
             if method == "tools/call":
                 self.assertEqual("read_file", headers["mcp-name"])
+
+    async def test_advertised_list_changed_without_supported_channel_fails_closed(self) -> None:
+        for mode in (LEGACY_MODE, MODERN_MODE):
+            with self.subTest(mode=mode):
+                backend = _ScriptedBackend(tools_list_changed=True)
+                client = _client(mode=mode, backend=backend)
+                with self.assertRaises(CodingToolsClientError) as rejected:
+                    if mode == MODERN_MODE:
+                        await client.discover()
+                    else:
+                        await client.list_tools()
+                self.assertEqual(
+                    CodingToolsClientFailure.DISCOVERY_REJECTED,
+                    rejected.exception.code,
+                )
+                self.assertNotIn(
+                    "tools/list",
+                    [
+                        json.loads(request.body).get("method")
+                        for request in backend.requests
+                    ],
+                )
 
     async def test_discovery_and_catalog_reject_non_2xx_result_envelopes(self) -> None:
         for status in (201, 204, 206, 401, 403, 404, 500):
@@ -825,6 +1007,76 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([], backend.requests)
 
+    async def test_tool_post_deadline_is_earliest_catalog_dns_or_credential_expiry(self) -> None:
+        clock = _Clock()
+        backend = _ScriptedBackend()
+        provider = InMemoryBearerProvider(
+            "test-token",
+            lifetime_seconds=10,
+            clock=clock,
+        )
+        client = CodingToolsMCPClient(
+            mode=LEGACY_MODE,
+            resolver=_ExpiringResolver(clock, 4),
+            backend=backend,
+            bearer_provider=provider,
+            catalog_gate=_CatalogGate(deadline_monotonic=103.0),
+            clock=clock,
+        )
+        async with client:
+            await client.list_tools()
+            await client.call_tool("read_file", {"path": "README.md"})
+
+        request = next(
+            request
+            for request in backend.requests
+            if json.loads(request.body).get("method") == "tools/call"
+        )
+        self.assertEqual(103.0, request.deadline_monotonic)
+        self.assertEqual(3.0, request.whole_operation_timeout_seconds)
+        self.assertEqual(3.0, request.connect_timeout_seconds)
+        self.assertEqual(3.0, request.write_timeout_seconds)
+        self.assertEqual(3.0, request.read_timeout_seconds)
+        self.assertEqual(provider.get_snapshot().generation, request.credential_generation)
+        self.assertGreater(request.dns_generation, 0)
+
+    async def test_active_tool_post_closes_at_dns_expiry_without_retry(self) -> None:
+        clock = _Clock()
+
+        class _ExpiryBackend(_ScriptedBackend):
+            async def post(self, request: ValidatedPostRequest) -> ValidatedPostResponse:
+                response = await super().post(request)
+                if json.loads(request.body).get("method") == "tools/call":
+                    clock.advance(2)
+                return response
+
+        backend = _ExpiryBackend()
+        provider = InMemoryBearerProvider(
+            "test-token",
+            lifetime_seconds=10,
+            clock=clock,
+        )
+        client = CodingToolsMCPClient(
+            mode=LEGACY_MODE,
+            resolver=_ExpiringResolver(clock, 2),
+            backend=backend,
+            bearer_provider=provider,
+            catalog_gate=_CatalogGate(deadline_monotonic=105.0),
+            clock=clock,
+        )
+        async with client:
+            await client.list_tools()
+            with self.assertRaises(CodingToolsClientError) as expired:
+                await client.call_tool("read_file", {"path": "README.md"})
+        self.assertEqual(CodingToolsClientFailure.TIMEOUT, expired.exception.code)
+        self.assertEqual(
+            1,
+            sum(
+                json.loads(request.body).get("method") == "tools/call"
+                for request in backend.requests
+            ),
+        )
+
     async def test_debug_logging_never_contains_transport_secrets(self) -> None:
         records: list[str] = []
 
@@ -944,6 +1196,7 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
             server_hostname="mcp.oceanode.space",
             headers=(("Host", "mcp.oceanode.space"),),
             body=b"{}",
+            deadline_monotonic=client_module.time.monotonic() + 600.0,
         )
         with patch.object(client_module, "_PinnedHTTPTransport", _Transport):
             response = await client_module.HTTPXValidatedIPPostBackend().post(request)
@@ -999,6 +1252,7 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
             server_hostname="mcp.oceanode.space",
             headers=(("Host", "mcp.oceanode.space"),),
             body=b"{}",
+            deadline_monotonic=client_module.time.monotonic() + 600.0,
         )
         backend = client_module.HTTPXValidatedIPPostBackend()
         with patch.object(client_module, "_PinnedHTTPTransport", _Transport):
@@ -1095,6 +1349,7 @@ class CodingToolsClientAsyncTests(unittest.IsolatedAsyncioTestCase):
             server_hostname="mcp.oceanode.space",
             headers=(("Host", "mcp.oceanode.space"),),
             body=b"{}",
+            deadline_monotonic=client_module.time.monotonic() + 600.0,
         )
 
         class _Transport:
