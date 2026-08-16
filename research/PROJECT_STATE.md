@@ -2053,3 +2053,59 @@ deployment_status: pending-rollout-and-Gateway-restart
 experiment_eligible: false
 next_action: review, commit, and push this scoped bugfix on the existing task branch
 ~~~
+
+## Current E4 session-tool completion candidate (2026-08-17, authoritative)
+
+The user accepted the E3 source baseline at exact commit
+`7aaea14fae40cd5e3287f07dc89e768896a3c91c` and separately authorized only
+the missing E4 execution-session boundary. Desktop Codex created
+`task/post-v3-e4-session-tools` at that exact commit. E5 release expansion,
+V4, delegation, models, Agent loops, permanent-reference movement, and Coding
+Tools MCP modification remain inactive.
+
+The E4 Gateway allowlist now contains the existing `coding_apply_patch` plus
+`coding_exec_command`, `coding_read_output`, and `coding_kill_session`.
+Descriptors retain closed local argument projection, exact OAuth scopes,
+authority-derived grants, catalog-lock verification, normalized and bounded
+results, safe structured-content projection, and the existing
+`CodingToolsAdapter` as the sole upstream execution path. Raw upstream process-
+session identifiers exist only in one in-memory single-worker registry. Public
+results and SQLite use a Gateway-generated opaque UUID and an upstream
+identifier digest.
+
+Immutable migration `0009_execution_sessions.sql` advances the database to
+schema 9 without changing migrations 0001-0008. It adds durable task/project/
+principal/root/tool-binding/owner-bound session identity and append-only session
+events. Active, exited, killed, and outcome-unknown states are finite; one
+active session per task and one current child are enforced. A session child is
+re-authorized and atomically claimed before adapter entry. Missing sticky-owner
+runtime state after restart terminalizes the durable session as unknown; access
+denials are appended without persisting raw handles, arguments, output, or
+credentials. Active or unknown session fences prevent conflicting E4 mutation
+starts.
+
+The real owner-controlled Coding Tools catalog lock remains
+`219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd`;
+the source package retains the reviewed fail-closed placeholder and does not
+embed deployment credentials or configuration.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/post-v3-e4-session-tools
+base_commit: 7aaea14fae40cd5e3287f07dc89e768896a3c91c
+implementation_authorized: e4-session-tools-only
+implementation_present: true
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+database_schema_version: 9
+gateway_wrapper_count_when_e4_enabled: 21
+catalog_lock_sha256: 219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd
+coding_tools_mcp_modified: false
+permanent_refs_moved: false
+experiment_eligible: false
+v4_enabled: false
+storage_impact: additive immutable migration 0009; digest-only session identity and append-only session events
+security_impact: opaque task/principal/root/owner-bound session handles, fresh child authority, one-worker raw-ID custody, fail-closed restart and unknown fences
+known_environment_skip: one existing Windows directory-link privilege fixture
+remaining_work: final verification, scoped task-branch commit and push, then isolated Gateway rollout and fixed-origin public verification
+~~~

@@ -1660,6 +1660,7 @@ class CodingToolsBindingProvider:
         catalog_observer: CatalogObservationProvider,
         workspace_root_sha256: str,
         enable_e4_apply_patch: bool = False,
+        enable_e4_session_tools: bool = False,
     ) -> None:
         if (
             not isinstance(workspace_root_sha256, str)
@@ -1668,6 +1669,8 @@ class CodingToolsBindingProvider:
             raise _malformed("workspace root digest is invalid")
         if type(enable_e4_apply_patch) is not bool:
             raise _malformed("E4 apply-patch activation must be boolean")
+        if type(enable_e4_session_tools) is not bool:
+            raise _malformed("E4 session-tool activation must be boolean")
         if (
             policy.profile_id != lock.profile_id
             or policy.protocol_version != lock.protocol_version
@@ -1686,6 +1689,12 @@ class CodingToolsBindingProvider:
         self._catalog_observer = catalog_observer
         self._workspace_root_sha256 = workspace_root_sha256
         self._enable_e4_apply_patch = enable_e4_apply_patch
+        self._enable_e4_session_tools = enable_e4_session_tools
+
+    def configure_e4_session_tools(self, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise _malformed("E4 session-tool activation must be boolean")
+        self._enable_e4_session_tools = enabled
 
     @property
     def policy(self) -> CatalogPolicy:
@@ -1720,6 +1729,17 @@ class CodingToolsBindingProvider:
             and wrapper.wrapper_name == "coding_apply_patch"
             and wrapper.upstream_tool_name == "apply_patch"
             and wrapper.effect is ToolEffect.MUTATING
+        ):
+            return
+        if (
+            self._enable_e4_session_tools
+            and wrapper.activation is PolicyActivation.E4_RESERVED
+            and wrapper.wrapper_name
+            in {"coding_exec_command", "coding_read_output", "coding_kill_session"}
+            and wrapper.upstream_tool_name
+            in {"exec_command", "read_output", "kill_session"}
+            and wrapper.effect
+            in {ToolEffect.MUTATING, ToolEffect.READ_ONLY, ToolEffect.SESSION_CONTROL}
         ):
             return
         raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
@@ -1787,7 +1807,11 @@ class CodingToolsBindingProvider:
         ):
             raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS)
         if any(
-            projection.transform is not ArgumentTransform.IDENTITY
+            projection.transform
+            not in {
+                ArgumentTransform.IDENTITY,
+                ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID,
+            }
             for projection in wrapper.argument_projection
         ):
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)

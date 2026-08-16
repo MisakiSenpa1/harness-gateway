@@ -41,8 +41,12 @@ from harness_gateway.core.contracts import (
     ToolDispatchResponse,
     ToolFailureCode,
     ToolInvocationRequest,
+    ToolInvocationState,
     ToolResult,
     ToolTextContent,
+    ToolExecutionSession,
+    ToolExecutionSessionState,
+    ToolUnknownReason,
     ValidationError,
     canonicalize_tool_arguments,
     canonicalize_tool_json,
@@ -54,6 +58,7 @@ from harness_gateway.core.contracts import (
 from harness_gateway.core.events import EventLog, utc_timestamp
 from harness_gateway.core.tasks import TaskStore, normalize_workspace_root
 from harness_gateway.tools import ToolBroker
+from harness_gateway.tools.session_runtime import SessionRuntimeEntry, SessionRuntimeRegistry
 
 from .contracts import (
     IngressAuthentication,
@@ -96,6 +101,26 @@ class GatewayRepository(Protocol):
     def transition_task_with_gateway_receipt(
         self, request: GatewayLocalWriteRequest, **kwargs: object
     ) -> object: ...
+
+    def read_tool_execution_session(
+        self, session_handle: str
+    ) -> ToolExecutionSession | None: ...
+
+    def read_tool_execution_session_by_root(
+        self, root_invocation_id: str
+    ) -> ToolExecutionSession | None: ...
+
+    def validate_tool_execution_session(self, **kwargs: object) -> ToolExecutionSession: ...
+
+    def register_tool_execution_session(self, **kwargs: object) -> ToolExecutionSession: ...
+
+    def complete_tool_execution_session_control(
+        self, **kwargs: object
+    ) -> ToolExecutionSession: ...
+
+    def abandon_tool_execution_session(self, **kwargs: object) -> ToolExecutionSession: ...
+
+    def record_tool_execution_session_access_denial(self, **kwargs: object) -> None: ...
 
 
 class GatewayRepositoryFactory(Protocol):
@@ -380,11 +405,14 @@ class DefaultGatewayBrokerFactory:
         worker_instance_hmac_sha256: str,
         trusted_clock: Callable[[], str] = utc_timestamp,
         enable_e4_apply_patch: bool = False,
+        enable_e4_session_tools: bool = False,
     ) -> None:
         if not callable(adapter_factory) or not callable(trusted_clock):
             raise ValidationError("factory", "adapter and clock must be callable")
         if type(enable_e4_apply_patch) is not bool:
             raise ValidationError("enable_e4_apply_patch", "must be boolean")
+        if type(enable_e4_session_tools) is not bool:
+            raise ValidationError("enable_e4_session_tools", "must be boolean")
         self._project = project
         self._adapter_factory = adapter_factory
         self._principal_active_key_id = principal_active_key_id
@@ -392,6 +420,18 @@ class DefaultGatewayBrokerFactory:
         self._worker_instance_hmac_sha256 = worker_instance_hmac_sha256
         self._trusted_clock = trusted_clock
         self._enable_e4_apply_patch = enable_e4_apply_patch
+        self._enable_e4_session_tools = enable_e4_session_tools
+        self._session_runtime = SessionRuntimeRegistry()
+
+    @property
+    def worker_instance_hmac_sha256(self) -> str:
+        return self._worker_instance_hmac_sha256
+
+    def session_entry(self, session_handle: str) -> SessionRuntimeEntry | None:
+        return self._session_runtime.entry(session_handle)
+
+    def release_session(self, session_handle: str, operation_task_id: str) -> None:
+        self._session_runtime.release(session_handle, operation_task_id)
 
     def _principal_components(
         self, authentication: IngressAuthentication
@@ -513,6 +553,8 @@ class DefaultGatewayBrokerFactory:
             adapter,
             workspace_root=task.workspace_root,
             operation_task_id=task.task_id,
+            session_runtime=self._session_runtime,
+            enable_e4_session_tools=self._enable_e4_session_tools,
         )
         broker = ToolBroker(
             cast(object, repository),
@@ -524,6 +566,7 @@ class DefaultGatewayBrokerFactory:
             worker_instance_hmac_sha256=self._worker_instance_hmac_sha256,
             clock=self._trusted_clock,
             enable_e4_apply_patch=self._enable_e4_apply_patch,
+            enable_e4_session_tools=self._enable_e4_session_tools,
         )
         return _DefaultBrokerFacade(broker)
 
@@ -654,6 +697,67 @@ def _deadline(now: str) -> str:
     return (parsed + timedelta(seconds=HARD_CALL_TIMEOUT_SECONDS)).astimezone(
         timezone.utc
     ).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _structured_result_data(result: ToolResult) -> object | None:
+    if result.structured_content_json is None:
+        return None
+    try:
+        value = json.loads(result.structured_content_json)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    if isinstance(value, dict) and value.get("result_schema_version") == 1:
+        return value.get("data")
+    return value
+
+
+def _find_string_field(value: object, field_name: str) -> str | None:
+    found: list[str] = []
+
+    def walk(item: object) -> None:
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if key == field_name and isinstance(child, str):
+                    found.append(child)
+                else:
+                    walk(child)
+        elif isinstance(item, list):
+            for child in item:
+                walk(child)
+
+    walk(value)
+    return found[0] if found and len(set(found)) == 1 else None
+
+
+def _find_int_field(value: object, field_name: str) -> int | None:
+    found: list[int] = []
+
+    def walk(item: object) -> None:
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if key == field_name and type(child) is int:
+                    found.append(child)
+                else:
+                    walk(child)
+        elif isinstance(item, list):
+            for child in item:
+                walk(child)
+
+    walk(value)
+    return found[0] if found and len(set(found)) == 1 else None
+
+
+def _read_output_observed_exit(value: object) -> bool:
+    if _find_int_field(value, "exit_code") is not None:
+        return True
+    if isinstance(value, dict):
+        for key in ("running", "is_running", "active"):
+            if value.get(key) is False:
+                return True
+        return any(_read_output_observed_exit(child) for child in value.values())
+    if isinstance(value, list):
+        return any(_read_output_observed_exit(child) for child in value)
+    return False
 
 
 class GatewayService:
@@ -1037,6 +1141,100 @@ class GatewayService:
             existing = repository.read_tool_invocation(call.invocation_id)
         except Exception:
             raise ToolBrokerError(ToolFailureCode.STORAGE_UNAVAILABLE) from None
+        if (
+            call.wrapper_name == "coding_exec_command"
+            and existing is not None
+            and existing.invocation.state is ToolInvocationState.SUCCEEDED
+        ):
+            prior_session = repository.read_tool_execution_session_by_root(
+                call.invocation_id
+            )
+            if prior_session is not None:
+                return _result(
+                    {
+                        "session_handle": prior_session.session_handle,
+                        "state": prior_session.state.value,
+                    }
+                )
+        session_handle = cast(
+            str | None, call.local_arguments.get("session_handle")
+        )
+        if (
+            call.wrapper_name in {"coding_read_output", "coding_kill_session"}
+            and existing is None
+        ):
+            if session_handle is None:
+                raise IngressError(IngressFailureCode.INVALID_ARGUMENTS)
+            try:
+                session = repository.read_tool_execution_session(session_handle)
+                if session is None:
+                    raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+                binding = self._broker_factory.task_authority_binding(
+                    authentication=authentication,
+                    task=task,
+                    key_id=session.principal_binding_hmac_key_id,
+                )
+                owner = getattr(
+                    self._broker_factory,
+                    "worker_instance_hmac_sha256",
+                    None,
+                )
+                if not isinstance(owner, str):
+                    raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+                repository.validate_tool_execution_session(
+                    session_handle=session_handle,
+                    binding=binding,
+                    owner_instance_hmac_sha256=owner,
+                    trusted_clock=self._clock,
+                )
+                runtime_entry_getter = getattr(
+                    self._broker_factory, "session_entry", None
+                )
+                runtime_entry = (
+                    runtime_entry_getter(session_handle)
+                    if callable(runtime_entry_getter)
+                    else None
+                )
+                if (
+                    runtime_entry is None
+                    or runtime_entry.operation_task_id != session.operation_task_id
+                    or runtime_entry.root_invocation_id != session.root_invocation_id
+                    or runtime_entry.upstream_session_id_sha256
+                    != session.upstream_session_id_sha256
+                ):
+                    repository.abandon_tool_execution_session(
+                        session_handle=session_handle,
+                        reason=ToolUnknownReason.SESSION_LOST_AFTER_DISPATCH,
+                        detail_code="sticky_owner_runtime_missing",
+                        trusted_clock=self._clock,
+                    )
+                    raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+            except ToolBrokerError as exc:
+                try:
+                    repository.record_tool_execution_session_access_denial(
+                        session_handle=session_handle,
+                        detail_code=exc.code.value,
+                        trusted_clock=self._clock,
+                    )
+                    if exc.code is ToolFailureCode.SESSION_EXPIRED:
+                        repository.abandon_tool_execution_session(
+                            session_handle=session_handle,
+                            reason=ToolUnknownReason.SESSION_LOST_AFTER_DISPATCH,
+                            detail_code="session_expired",
+                            trusted_clock=self._clock,
+                        )
+                        release = getattr(
+                            self._broker_factory, "release_session", None
+                        )
+                        if callable(release):
+                            release(session_handle, task.task_id)
+                except (StorageError, ToolBrokerError, ValidationError):
+                    pass
+                return _local_write_failure_result(exc.code)
+            except (StorageError, ValidationError):
+                return _local_write_failure_result(
+                    ToolFailureCode.STORAGE_UNAVAILABLE
+                )
         deadline_at = (
             existing.invocation.deadline_at
             if isinstance(existing, ToolDispatchResponse)
@@ -1063,6 +1261,17 @@ class GatewayService:
             expected_tool_binding_sha256=call.expected_tool_binding_sha256,
         )
         response = facade.dispatch(request)
+        try:
+            self._record_execution_session_response(
+                repository,
+                call=call,
+                response=response,
+                session_handle=session_handle,
+            )
+        except ToolBrokerError as exc:
+            return _local_write_failure_result(exc.code)
+        except (StorageError, ValidationError):
+            return _local_write_failure_result(ToolFailureCode.STORAGE_UNAVAILABLE)
         if isinstance(response, ToolResult):
             return response
         if isinstance(response, ToolDispatchResponse):
@@ -1096,6 +1305,107 @@ class GatewayService:
                 is_error=True,
             )
         raise ToolBrokerError(ToolFailureCode.INTERNAL_BOUNDED_ERROR)
+
+    def _record_execution_session_response(
+        self,
+        repository: GatewayRepository,
+        *,
+        call: ValidatedWrapperCall,
+        response: object,
+        session_handle: str | None,
+    ) -> None:
+        durable = response if isinstance(response, ToolDispatchResponse) else None
+        result = (
+            response
+            if isinstance(response, ToolResult)
+            else durable.result
+            if durable is not None and durable.result_available
+            else None
+        )
+        if call.wrapper_name == "coding_exec_command":
+            if result is None or call.invocation_id is None:
+                return
+            data = _structured_result_data(result)
+            handle = _find_string_field(data, "session_handle")
+            if handle is None:
+                return
+            entry_getter = getattr(self._broker_factory, "session_entry", None)
+            entry = entry_getter(handle) if callable(entry_getter) else None
+            owner = getattr(
+                self._broker_factory, "worker_instance_hmac_sha256", None
+            )
+            if (
+                entry is None
+                or entry.root_invocation_id != call.invocation_id
+                or not isinstance(owner, str)
+            ):
+                raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+            repository.register_tool_execution_session(
+                session_handle=handle,
+                root_invocation_id=call.invocation_id,
+                upstream_session_id_sha256=entry.upstream_session_id_sha256,
+                owner_instance_hmac_sha256=owner,
+                trusted_clock=self._clock,
+            )
+            return
+        if (
+            call.wrapper_name not in {"coding_read_output", "coding_kill_session"}
+            or session_handle is None
+            or call.invocation_id is None
+            or durable is None
+        ):
+            return
+        data = None if result is None else _structured_result_data(result)
+        result_sha256 = None if result is None else result.result_sha256
+        exit_code = _find_int_field(data, "exit_code")
+        if (
+            durable.invocation.state
+            in {ToolInvocationState.OUTCOME_UNKNOWN, ToolInvocationState.PROTOCOL_ERROR}
+            or result is None
+            or result.is_error
+        ):
+            target = ToolExecutionSessionState.OUTCOME_UNKNOWN
+            unknown = (
+                durable.outcome.unknown_reason
+                if durable.outcome is not None
+                and durable.outcome.unknown_reason is not None
+                else ToolUnknownReason.UPSTREAM_AMBIGUOUS_ERROR
+            )
+            detail = (
+                durable.outcome.failure_code.value
+                if durable.outcome is not None
+                and durable.outcome.failure_code is not None
+                else "session_control_unconfirmed"
+            )
+        elif call.wrapper_name == "coding_kill_session":
+            target = ToolExecutionSessionState.KILLED
+            unknown = None
+            detail = "kill_confirmed"
+        elif _read_output_observed_exit(data):
+            target = ToolExecutionSessionState.EXITED
+            unknown = None
+            detail = "exit_observed"
+        else:
+            target = ToolExecutionSessionState.ACTIVE
+            unknown = None
+            detail = "incremental_output"
+        updated = repository.complete_tool_execution_session_control(
+            session_handle=session_handle,
+            child_invocation_id=call.invocation_id,
+            target_state=target,
+            result_sha256=result_sha256,
+            exit_code=exit_code,
+            unknown_reason=unknown,
+            detail_code=detail,
+            trusted_clock=self._clock,
+        )
+        if updated.state is not ToolExecutionSessionState.ACTIVE:
+            release = getattr(self._broker_factory, "release_session", None)
+            if callable(release):
+                try:
+                    release(session_handle, updated.operation_task_id)
+                except ToolBrokerError:
+                    pass
 
 
 __all__ = [

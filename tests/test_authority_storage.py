@@ -722,7 +722,7 @@ class AuthorityStorageTests(unittest.TestCase):
     ) -> None:
         storage = SQLiteStorage(self.database_path)
         storage.initialize()
-        self.assertEqual(8, storage.schema_version())
+        self.assertEqual(9, storage.schema_version())
         storage.close()
 
         with closing(sqlite3.connect(self.database_path)) as connection:
@@ -753,7 +753,7 @@ class AuthorityStorageTests(unittest.TestCase):
                 SCHEMA8_INDEXES_MATCHING_SCHEMA7_PREFIXES.issubset(index_names)
             )
             self.assertEqual(
-                41, len(index_names - SCHEMA8_INDEXES_MATCHING_SCHEMA7_PREFIXES)
+                44, len(index_names - SCHEMA8_INDEXES_MATCHING_SCHEMA7_PREFIXES)
             )
 
             trigger_names = {
@@ -776,7 +776,7 @@ class AuthorityStorageTests(unittest.TestCase):
                 SCHEMA8_TRIGGERS_MATCHING_SCHEMA7_PREFIXES.issubset(trigger_names)
             )
             self.assertEqual(
-                71, len(trigger_names - SCHEMA8_TRIGGERS_MATCHING_SCHEMA7_PREFIXES)
+                78, len(trigger_names - SCHEMA8_TRIGGERS_MATCHING_SCHEMA7_PREFIXES)
             )
             denial_columns = {
                 str(row[1])

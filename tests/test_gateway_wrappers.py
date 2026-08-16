@@ -62,7 +62,7 @@ class GatewayWrapperRegistryTests(unittest.TestCase):
                     self.registry.descriptor(excluded)
                 self.assertIs(IngressFailureCode.INVALID_TOOL, caught.exception.code)
 
-    def test_e4_allowlist_is_explicit_and_excludes_process_sessions(self) -> None:
+    def test_e4_allowlist_is_explicit_and_includes_bounded_process_sessions(self) -> None:
         enabled = build_gateway_wrapper_registry(enable_e4=True)
         self.assertEqual(
             E4_WRAPPER_NAMES,
@@ -72,18 +72,15 @@ class GatewayWrapperRegistryTests(unittest.TestCase):
             "harness_task_create",
             "harness_task_transition",
             "coding_apply_patch",
+            "coding_exec_command",
+            "coding_kill_session",
         ):
             descriptor = enabled.descriptor(name)
             self.assertFalse(descriptor.annotations["readOnlyHint"])
             self.assertTrue(descriptor.annotations["destructiveHint"])
-        for excluded in (
-            "coding_exec_command",
-            "coding_read_output",
-            "coding_kill_session",
-        ):
-            with self.subTest(excluded=excluded):
-                with self.assertRaises(IngressError):
-                    enabled.descriptor(excluded)
+        read_output = enabled.descriptor("coding_read_output")
+        self.assertTrue(read_output.annotations["readOnlyHint"])
+        self.assertFalse(read_output.annotations["destructiveHint"])
 
     def test_e4_apply_patch_forbids_retry_and_local_write_shapes_are_closed(self) -> None:
         enabled = build_gateway_wrapper_registry(enable_e4=True)
@@ -195,6 +192,19 @@ class GatewayWrapperRegistryTests(unittest.TestCase):
             "null",
             apply_patch.output_schema["properties"]["data"]["type"],
         )
+        for name in (
+            "coding_exec_command",
+            "coding_read_output",
+            "coding_kill_session",
+        ):
+            self.assertEqual(
+                json_types,
+                set(
+                    build_gateway_wrapper_registry(enable_e4=True)
+                    .descriptor(name)
+                    .output_schema["properties"]["data"]["type"]
+                ),
+            )
 
     def test_coding_descriptors_match_policy_without_importing_sdk_modules(self) -> None:
         policy = json.loads(

@@ -391,6 +391,7 @@ class ToolBroker:
         nonce_factory: Callable[[], bytes] = lambda: secrets.token_bytes(32),
         admission_provider: object | None = None,
         enable_e4_apply_patch: bool = False,
+        enable_e4_session_tools: bool = False,
     ) -> None:
         if not callable(clock) or not callable(nonce_factory):
             raise ValidationError("ToolBroker", "clock and nonce factory must be callable")
@@ -420,6 +421,8 @@ class ToolBroker:
             raise ValidationError("worker_instance_hmac_sha256", "must be supplied")
         if type(enable_e4_apply_patch) is not bool:
             raise ValidationError("enable_e4_apply_patch", "must be boolean")
+        if type(enable_e4_session_tools) is not bool:
+            raise ValidationError("enable_e4_session_tools", "must be boolean")
         _sha(worker_instance_hmac_sha256)
         self._repository = repository
         self._adapter = adapter
@@ -432,6 +435,7 @@ class ToolBroker:
         self._nonce_factory = nonce_factory
         self._worker_instance_hmac_sha256 = worker_instance_hmac_sha256
         self._enable_e4_apply_patch = enable_e4_apply_patch
+        self._enable_e4_session_tools = enable_e4_session_tools
 
     @staticmethod
     def _facts(request: ToolInvocationRequest) -> tuple[str, int, int]:
@@ -480,12 +484,23 @@ class ToolBroker:
         adapter_id = _enum_value(view.adapter_id)
         allowed_read = effect == _enum_value(ToolEffect.READ_ONLY)
         allowed_e4_mutation = (
-            self._enable_e4_apply_patch
+            (self._enable_e4_apply_patch or self._enable_e4_session_tools)
             and effect == _enum_value(ToolEffect.MUTATING)
-            and view.tool_name == "coding_apply_patch"
+            and view.tool_name
+            in (
+                {"coding_apply_patch"}
+                if not self._enable_e4_session_tools
+                else {"coding_apply_patch", "coding_exec_command"}
+            )
             and adapter_id == _enum_value(ToolAdapterId.CODING_TOOLS_VPS)
         )
-        if not (allowed_read or allowed_e4_mutation):
+        allowed_e4_session_control = (
+            self._enable_e4_session_tools
+            and effect == _enum_value(ToolEffect.SESSION_CONTROL)
+            and view.tool_name == "coding_kill_session"
+            and adapter_id == _enum_value(ToolAdapterId.CODING_TOOLS_VPS)
+        )
+        if not (allowed_read or allowed_e4_mutation or allowed_e4_session_control):
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
         if adapter_id not in {
             _enum_value(ToolAdapterId.OFFLINE_FAKE),

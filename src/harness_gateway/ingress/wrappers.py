@@ -18,6 +18,7 @@ from harness_gateway.core.contracts import (
     MAX_PAGE_SIZE,
     MAX_TOOL_ARGUMENT_BYTES,
     MAX_TOOL_CONTENT_ITEM_BYTES,
+    MAX_TOOL_RESULT_BYTES,
     ValidationError,
 )
 from harness_gateway.core.tasks import MAX_OBJECTIVE_BYTES, MAX_TITLE_BYTES
@@ -39,6 +40,8 @@ MAX_WRAPPER_LINE_NUMBER = 2_147_483_647
 MAX_EVENT_LIST_LIMIT = 100
 MAX_GIT_LOG_LIMIT = 100
 MAX_APPLY_PATCH_BYTES = MAX_TOOL_ARGUMENT_BYTES - 512
+MAX_EXEC_COMMAND_BYTES = 65_536
+MAX_EXEC_TIMEOUT_MS = 600_000
 
 E3_WRAPPER_NAMES = (
     "harness_health",
@@ -66,6 +69,9 @@ E4_WRAPPER_NAMES = (
     "harness_task_transition",
     *E3_WRAPPER_NAMES[3:],
     "coding_apply_patch",
+    "coding_exec_command",
+    "coding_read_output",
+    "coding_kill_session",
 )
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -387,7 +393,12 @@ class GatewayToolDescriptor:
                     "retry_of_invocation_id", "must differ from invocation_id"
                 )
             if (
-                self.name == "coding_apply_patch"
+                self.name in {
+                    "coding_apply_patch",
+                    "coding_exec_command",
+                    "coding_read_output",
+                    "coding_kill_session",
+                }
                 and normalized.get("retry_of_invocation_id") is not None
             ):
                 raise ValidationError(
@@ -964,23 +975,89 @@ def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescripto
             },
         ),
     )
-    apply_patch = _descriptor(
-        "coding_apply_patch",
-        "Apply workspace patch",
-        "Apply one bounded patch to the exact task workspace.",
-        "coding.mutate",
-        (_text_field("patch", MAX_APPLY_PATCH_BYTES, upstream_name="patch"),),
-        task_bound=True,
-        upstream_tool_name="apply_patch",
-        coding=True,
-        read_only=False,
-        destructive=True,
+    e4_coding = (
+        _descriptor(
+            "coding_apply_patch",
+            "Apply workspace patch",
+            "Apply one bounded patch to the exact task workspace.",
+            "coding.mutate",
+            (_text_field("patch", MAX_APPLY_PATCH_BYTES, upstream_name="patch"),),
+            task_bound=True,
+            upstream_tool_name="apply_patch",
+            coding=True,
+            read_only=False,
+            destructive=True,
+        ),
+        _descriptor(
+            "coding_exec_command",
+            "Execute workspace command",
+            "Start one bounded command in the exact task workspace.",
+            "coding.mutate",
+            (
+                _text_field("command", MAX_EXEC_COMMAND_BYTES, upstream_name="cmd"),
+                _integer_field(
+                    "timeout_ms",
+                    1,
+                    MAX_EXEC_TIMEOUT_MS,
+                    upstream_name="timeout_ms",
+                ),
+            ),
+            task_bound=True,
+            upstream_tool_name="exec_command",
+            coding=True,
+            read_only=False,
+            destructive=True,
+            data_schema={
+                "type": [
+                    "array", "boolean", "integer", "null", "number",
+                    "object", "string",
+                ]
+            },
+        ),
+        _descriptor(
+            "coding_read_output",
+            "Read command output",
+            "Read bounded incremental output from one task-bound Gateway session.",
+            "coding.session",
+            (
+                _uuid_field("session_handle", upstream_name="session_id"),
+                _integer_field(
+                    "max_bytes",
+                    1,
+                    MAX_TOOL_RESULT_BYTES,
+                    upstream_name="max_bytes",
+                ),
+            ),
+            task_bound=True,
+            upstream_tool_name="read_output",
+            coding=True,
+            read_only=True,
+            destructive=False,
+        ),
+        _descriptor(
+            "coding_kill_session",
+            "Terminate command session",
+            "Terminate one task-bound Gateway command session.",
+            "coding.session",
+            (_uuid_field("session_handle", upstream_name="session_id"),),
+            task_bound=True,
+            upstream_tool_name="kill_session",
+            coding=True,
+            read_only=False,
+            destructive=True,
+            data_schema={
+                "type": [
+                    "array", "boolean", "integer", "null", "number",
+                    "object", "string",
+                ]
+            },
+        ),
     )
     descriptors = (
         *e3_descriptors[:3],
         *local_writes,
         *e3_descriptors[3:],
-        apply_patch,
+        *e4_coding,
     )
     if tuple(item.name for item in descriptors) != E4_WRAPPER_NAMES:
         raise RuntimeError("the E4 wrapper registry is not the frozen allowlist")
@@ -1050,7 +1127,10 @@ def _verify_e2_policy(descriptors: tuple[GatewayToolDescriptor, ...]) -> None:
         if not isinstance(projection, list) or any(
             not isinstance(item, dict)
             or set(item) != {"local_name", "transform", "upstream_name"}
-            or item.get("transform") != "identity"
+            or item.get("transform") not in {
+                "identity",
+                "session_handle_to_upstream_session_id",
+            }
             or not isinstance(item.get("local_name"), str)
             or not isinstance(item.get("upstream_name"), str)
             for item in projection
@@ -1069,11 +1149,25 @@ def _verify_e2_policy(descriptors: tuple[GatewayToolDescriptor, ...]) -> None:
             descriptor.required_scopes != (wrapper.get("required_scope"),)
             or descriptor.upstream_tool_name != wrapper.get("upstream_tool_name")
             or wrapper.get("delivery_phase")
-            != ("e4_mutating_alpha" if descriptor.name == "coding_apply_patch" else "e3_read_only")
+            != (
+                "e4_mutating_alpha"
+                if descriptor.name in E4_WRAPPER_NAMES[-4:]
+                else "e3_read_only"
+            )
             or wrapper.get("effect")
-            != ("mutating" if descriptor.name == "coding_apply_patch" else "read_only")
+            != (
+                "mutating"
+                if descriptor.name in {"coding_apply_patch", "coding_exec_command"}
+                else "session_control"
+                if descriptor.name == "coding_kill_session"
+                else "read_only"
+            )
             or wrapper.get("activation")
-            != ("e4_reserved" if descriptor.name == "coding_apply_patch" else "e2_active")
+            != (
+                "e4_reserved"
+                if descriptor.name in E4_WRAPPER_NAMES[-4:]
+                else "e2_active"
+            )
             or len(policy_projection) != len(projection)
             or local_projection != policy_projection
         ):

@@ -2957,3 +2957,47 @@ compileall: passed
 deployment_status: source-fix-not-yet-rolled-out; Gateway restart required after rollout
 experiment_eligible: false
 ~~~
+
+## 2026-08-17 E4 session-tool completion candidate
+
+- Started clean branch `task/post-v3-e4-session-tools` from the user-accepted
+  E3 exact commit `7aaea14fae40cd5e3287f07dc89e768896a3c91c` after fresh remote verification.
+- Expanded the closed E4 registry from `coding_apply_patch` alone to include
+  `coding_exec_command`, `coding_read_output`, and `coding_kill_session`, with
+  exact mutate/session scopes, effects, local fields, catalog projections, and
+  output schemas. E3's fifteen read-only wrappers remain unchanged.
+- Reused the existing authority, Broker, real-catalog gate,
+  `CodingToolsAdapter`, result normalizer, safe projector, schema validation,
+  bounded-result policy, durable invocation receipts, and audit path. No shell,
+  PTY, Git, session, or sandbox execution was reimplemented.
+- Added the single-worker raw-session custody registry and opaque Gateway UUID
+  projection. Raw upstream process IDs are replaced in both content and
+  structured data before the public result and never enter SQLite.
+- Added immutable schema-9 migration `0009_execution_sessions.sql`, durable
+  session identity/digest/state, append-only lifecycle/access events, active and
+  unknown mutation fences, child-claim serialization, authorization/owner/task
+  validation, terminal/repeated-call behavior, and fail-closed restart loss.
+- Added a real scripted Gateway -> Broker -> `CodingToolsAdapter` -> catalog ->
+  SQLite exec/read/kill integration, restart-loss recovery, raw-ID absence,
+  runtime cross-task isolation, wrapper/MCP descriptor coverage, and an MCP
+  `structuredContent` regression for the public opaque handle.
+- Baseline before the E4 changes passed 671 tests with the one existing Windows
+  directory-link privilege skip. Focused E3/E4 tests, complete-suite reruns,
+  compileall, and `git diff --check` pass; exact final counts are recorded in
+  the task-branch handoff.
+- The real owner-controlled Coding Tools catalog lock is
+  `219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd`.
+  Coding Tools MCP itself, OAuth design, permanent refs, E5/V4, deployment
+  architecture, models, Agent loops, and delegation were not changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/post-v3-e4-session-tools
+base_commit: 7aaea14fae40cd5e3287f07dc89e768896a3c91c
+scope: e4-session-tools-only
+database_schema_version: 9
+implementation_review_status: pending-chatgpt-review
+review_status: pending-chatgpt-review
+experiment_eligible: false
+v4_enabled: false
+~~~

@@ -16912,3 +16912,237 @@ class MutationReconciliation:
     @property
     def original_outcome_sha256(self) -> str:
         return self.fence.outcome_sha256
+
+
+# ---------------------------------------------------------------------------
+# E4 task-bound Coding Tools process-session contracts
+# ---------------------------------------------------------------------------
+
+TOOL_EXECUTION_SESSION_SCHEMA_VERSION = 1
+TOOL_EXECUTION_SESSION_EVENT_SCHEMA_VERSION = 1
+MAX_ACTIVE_SESSION_SECONDS = 600
+SESSION_OWNER_LEASE_SECONDS = 30
+
+
+class ToolExecutionSessionState(str, Enum):
+    ACTIVE = "active"
+    EXITED = "exited"
+    KILLED = "killed"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
+
+class ToolExecutionSessionEventKind(str, Enum):
+    STARTED = "started"
+    OUTPUT_READ = "output_read"
+    EXIT_OBSERVED = "exit_observed"
+    KILL_CONFIRMED = "kill_confirmed"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+    ACCESS_DENIED = "access_denied"
+
+
+def compute_tool_execution_session_sha256(
+    *,
+    session_handle: object,
+    root_invocation_id: object,
+    operation_task_id: object,
+    project_id: object,
+    stable_principal_binding_id: object,
+    principal_binding_hmac_key_id: object,
+    principal_binding_hmac_sha256: object,
+    execution_target_id: object,
+    workspace_root_sha256: object,
+    tool_binding_sha256: object,
+    upstream_session_id_sha256: object,
+    owner_instance_hmac_sha256: object,
+    created_at: object,
+    expires_at: object,
+) -> str:
+    value = {
+        "created_at": _tool_timestamp(created_at, "created_at"),
+        "execution_target_id": _tool_text(
+            execution_target_id, "execution_target_id", 256
+        ),
+        "expires_at": _tool_timestamp(expires_at, "expires_at"),
+        "operation_task_id": _tool_uuid(operation_task_id, "operation_task_id"),
+        "owner_instance_hmac_sha256": _tool_sha(
+            owner_instance_hmac_sha256, "owner_instance_hmac_sha256"
+        ),
+        "principal_binding_hmac_key_id": _tool_text(
+            principal_binding_hmac_key_id,
+            "principal_binding_hmac_key_id",
+            MAX_PRINCIPAL_HMAC_KEY_ID_BYTES,
+        ),
+        "principal_binding_hmac_sha256": _tool_sha(
+            principal_binding_hmac_sha256, "principal_binding_hmac_sha256"
+        ),
+        "project_id": _tool_text(project_id, "project_id", 256),
+        "root_invocation_id": _tool_uuid(root_invocation_id, "root_invocation_id"),
+        "schema_version": TOOL_EXECUTION_SESSION_SCHEMA_VERSION,
+        "session_handle": _tool_uuid(session_handle, "session_handle"),
+        "stable_principal_binding_id": _tool_text(
+            stable_principal_binding_id,
+            "stable_principal_binding_id",
+            256,
+        ),
+        "tool_binding_sha256": _tool_sha(tool_binding_sha256, "tool_binding_sha256"),
+        "upstream_session_id_sha256": _tool_sha(
+            upstream_session_id_sha256, "upstream_session_id_sha256"
+        ),
+        "workspace_root_sha256": _tool_sha(
+            workspace_root_sha256, "workspace_root_sha256"
+        ),
+    }
+    return hashlib.sha256(
+        b"harness-tool-execution-session-v1\x00"
+        + canonicalize_tool_json(value, maximum_bytes=16_384).encode("utf-8")
+    ).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class ToolExecutionSession:
+    session_handle: str
+    root_invocation_id: str
+    operation_task_id: str
+    project_id: str
+    stable_principal_binding_id: str
+    principal_binding_hmac_key_id: str
+    principal_binding_hmac_sha256: str
+    execution_target_id: str
+    workspace_root_sha256: str
+    tool_binding_sha256: str
+    upstream_session_id_sha256: str
+    owner_instance_hmac_sha256: str
+    state: ToolExecutionSessionState
+    state_version: int
+    current_child_invocation_id: str | None
+    created_at: str
+    expires_at: str
+    updated_at: str
+    terminal_child_invocation_id: str | None
+    exit_code: int | None
+    terminal_result_sha256: str | None
+    unknown_reason: ToolUnknownReason | None
+    session_sha256: str
+    session_schema_version: int = TOOL_EXECUTION_SESSION_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.session_schema_version != TOOL_EXECUTION_SESSION_SCHEMA_VERSION:
+            raise ValidationError("session_schema_version", "must equal 1")
+        expected = compute_tool_execution_session_sha256(
+            session_handle=self.session_handle,
+            root_invocation_id=self.root_invocation_id,
+            operation_task_id=self.operation_task_id,
+            project_id=self.project_id,
+            stable_principal_binding_id=self.stable_principal_binding_id,
+            principal_binding_hmac_key_id=self.principal_binding_hmac_key_id,
+            principal_binding_hmac_sha256=self.principal_binding_hmac_sha256,
+            execution_target_id=self.execution_target_id,
+            workspace_root_sha256=self.workspace_root_sha256,
+            tool_binding_sha256=self.tool_binding_sha256,
+            upstream_session_id_sha256=self.upstream_session_id_sha256,
+            owner_instance_hmac_sha256=self.owner_instance_hmac_sha256,
+            created_at=self.created_at,
+            expires_at=self.expires_at,
+        )
+        if self.session_sha256 != expected:
+            raise ValidationError("session_sha256", "does not match session identity")
+        _tool_integer(self.state_version, "state_version", minimum=0)
+        if not isinstance(self.state, ToolExecutionSessionState):
+            raise ValidationError("state", "must be ToolExecutionSessionState")
+        updated = _tool_timestamp_datetime(self.updated_at, "updated_at")
+        created = _tool_timestamp_datetime(self.created_at, "created_at")
+        expires = _tool_timestamp_datetime(self.expires_at, "expires_at")
+        if not created <= updated or not created < expires:
+            raise ValidationError("updated_at", "session timestamps are inconsistent")
+        for field_name, value in (
+            ("current_child_invocation_id", self.current_child_invocation_id),
+            ("terminal_child_invocation_id", self.terminal_child_invocation_id),
+        ):
+            if value is not None:
+                _tool_uuid(value, field_name)
+        if self.exit_code is not None:
+            _tool_integer(self.exit_code, "exit_code", minimum=-2_147_483_648, maximum=2_147_483_647)
+        if self.terminal_result_sha256 is not None:
+            _tool_sha(self.terminal_result_sha256, "terminal_result_sha256")
+        if self.unknown_reason is not None and not isinstance(
+            self.unknown_reason, ToolUnknownReason
+        ):
+            raise ValidationError("unknown_reason", "must be ToolUnknownReason")
+        if self.state is ToolExecutionSessionState.ACTIVE:
+            if any(
+                value is not None
+                for value in (
+                    self.terminal_child_invocation_id,
+                    self.exit_code,
+                    self.terminal_result_sha256,
+                    self.unknown_reason,
+                )
+            ):
+                raise ValidationError("state", "active session has terminal facts")
+        else:
+            if self.current_child_invocation_id is not None:
+                raise ValidationError(
+                    "state", "terminal session retains a child claim"
+                )
+            if self.state is ToolExecutionSessionState.EXITED:
+                if (
+                    self.terminal_child_invocation_id is None
+                    or self.terminal_result_sha256 is None
+                    or self.unknown_reason is not None
+                ):
+                    raise ValidationError("state", "exit facts are incomplete")
+            elif self.state is ToolExecutionSessionState.KILLED:
+                if (
+                    self.terminal_child_invocation_id is None
+                    or self.terminal_result_sha256 is None
+                    or self.exit_code is not None
+                    or self.unknown_reason is not None
+                ):
+                    raise ValidationError("state", "kill facts are incomplete")
+            elif (
+                self.terminal_result_sha256 is not None
+                or self.exit_code is not None
+                or self.unknown_reason is None
+            ):
+                raise ValidationError("state", "unknown facts are incomplete")
+
+
+def compute_tool_execution_session_event_sha256(
+    *,
+    event_id: object,
+    session_handle: object,
+    event_kind: object,
+    from_state: object,
+    to_state: object,
+    child_invocation_id: object,
+    request_sha256: object,
+    result_sha256: object,
+    detail_code: object,
+    occurred_at: object,
+) -> str:
+    def optional_uuid(value: object, field: str) -> str | None:
+        return None if value is None else _tool_uuid(value, field)
+
+    def optional_sha(value: object, field: str) -> str | None:
+        return None if value is None else _tool_sha(value, field)
+
+    kind = event_kind if isinstance(event_kind, ToolExecutionSessionEventKind) else ToolExecutionSessionEventKind(event_kind)
+    old = from_state if isinstance(from_state, ToolExecutionSessionState) else ToolExecutionSessionState(from_state)
+    new = to_state if isinstance(to_state, ToolExecutionSessionState) else ToolExecutionSessionState(to_state)
+    value = {
+        "child_invocation_id": optional_uuid(child_invocation_id, "child_invocation_id"),
+        "detail_code": None if detail_code is None else _tool_text(detail_code, "detail_code", 128),
+        "event_id": _tool_uuid(event_id, "event_id"),
+        "event_kind": kind.value,
+        "from_state": old.value,
+        "occurred_at": _tool_timestamp(occurred_at, "occurred_at"),
+        "request_sha256": optional_sha(request_sha256, "request_sha256"),
+        "result_sha256": optional_sha(result_sha256, "result_sha256"),
+        "schema_version": TOOL_EXECUTION_SESSION_EVENT_SCHEMA_VERSION,
+        "session_handle": _tool_uuid(session_handle, "session_handle"),
+        "to_state": new.value,
+    }
+    return hashlib.sha256(
+        b"harness-tool-execution-session-event-v1\x00"
+        + canonicalize_tool_json(value, maximum_bytes=16_384).encode("utf-8")
+    ).hexdigest()

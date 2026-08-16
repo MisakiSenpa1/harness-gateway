@@ -50,6 +50,7 @@ from .coding_tools_catalog import (
     CatalogTool,
     CodingToolsBindingProvider,
     CodingToolsCatalogGate,
+    ArgumentTransform,
     LEGACY_PROFILE_ID,
     MODERN_PROFILE_ID,
     canonicalize_strict_json,
@@ -342,6 +343,7 @@ class CodingToolsAdapter:
         local_catalog_ttl_seconds: int = MAX_CATALOG_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         enable_e4_apply_patch: bool = False,
+        enable_e4_session_tools: bool = False,
     ) -> None:
         if type(local_catalog_ttl_seconds) is not int or not (
             0 <= local_catalog_ttl_seconds <= MAX_CATALOG_TTL_SECONDS
@@ -351,11 +353,15 @@ class CodingToolsAdapter:
             raise ValueError("clock is unavailable")
         if type(enable_e4_apply_patch) is not bool:
             raise ValueError("E4 apply-patch activation must be boolean")
+        if type(enable_e4_session_tools) is not bool:
+            raise ValueError("E4 session-tool activation must be boolean")
         self._clock = clock
         self._policy = load_catalog_policy() if policy is None else policy
         self._lock = load_catalog_lock() if catalog_lock is None else catalog_lock
         self._local_catalog_ttl_seconds = local_catalog_ttl_seconds
         self._enable_e4_apply_patch = enable_e4_apply_patch
+        self._enable_e4_session_tools = enable_e4_session_tools
+        self._session_resolver: Callable[[str, str], str] | None = None
         self._mode = (
             LEGACY_MODE if self._policy.profile_id == LEGACY_PROFILE_ID else MODERN_MODE
         )
@@ -389,7 +395,22 @@ class CodingToolsAdapter:
             catalog_observer=self,
             workspace_root_sha256=workspace_root_sha256,
             enable_e4_apply_patch=enable_e4_apply_patch,
+            enable_e4_session_tools=enable_e4_session_tools,
         )
+
+    def configure_e4_session_tools(
+        self,
+        *,
+        enabled: bool,
+        session_resolver: Callable[[str, str], str],
+    ) -> None:
+        """Install the single-worker opaque-handle resolver before dispatch."""
+
+        if type(enabled) is not bool or not callable(session_resolver):
+            raise ValueError("E4 session runtime configuration is invalid")
+        self._enable_e4_session_tools = enabled
+        self._session_resolver = session_resolver if enabled else None
+        self.binding_provider.configure_e4_session_tools(enabled)
 
     async def _catalog_for_active_client(self, client: object) -> CatalogObservation:
         metadata = getattr(client, "connection_metadata", None)
@@ -736,6 +757,27 @@ class CodingToolsAdapter:
                     )
                     if not isinstance(projected, dict):
                         raise ValueError("projected arguments are invalid")
+                    transformed = tuple(
+                        item
+                        for item in plan.wrapper.argument_projection
+                        if item.transform
+                        is ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID
+                    )
+                    if transformed:
+                        if (
+                            not self._enable_e4_session_tools
+                            or self._session_resolver is None
+                            or len(transformed) != 1
+                        ):
+                            raise ValueError("session runtime is unavailable")
+                        projection = transformed[0]
+                        handle = projected.get(projection.upstream_name)
+                        if not isinstance(handle, str):
+                            raise ValueError("session handle is unavailable")
+                        projected[projection.upstream_name] = self._session_resolver(
+                            handle,
+                            invocation.operation_task_id,
+                        )
                     called = await client.call_tool(
                         plan.wrapper.upstream_tool_name, projected
                     )
@@ -849,6 +891,22 @@ class CodingToolsAdapter:
                     and invocation.effect is ToolEffect.MUTATING
                     and invocation.tool_name == "coding_apply_patch"
                     and tool_name == "coding_apply_patch"
+                )
+                and not (
+                    self._enable_e4_session_tools
+                    and invocation.tool_name
+                    in {
+                        "coding_exec_command",
+                        "coding_read_output",
+                        "coding_kill_session",
+                    }
+                    and tool_name == invocation.tool_name
+                    and invocation.effect
+                    in {
+                        ToolEffect.MUTATING,
+                        ToolEffect.READ_ONLY,
+                        ToolEffect.SESSION_CONTROL,
+                    }
                 )
             )
             or invocation.tool_name != tool_name

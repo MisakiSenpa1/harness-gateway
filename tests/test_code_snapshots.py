@@ -141,7 +141,7 @@ class CodeSnapshotStorageTests(unittest.TestCase):
         self.assertTrue(first.created)
         self.assertFalse(second.created)
         self.assertEqual(first.build, second.build)
-        self.assertEqual(8, self.storage.schema_version())
+        self.assertEqual(9, self.storage.schema_version())
 
         events = EventLog(self.storage).query_events(task_id=self.task.task_id)
         code_events = [event for event in events if event.event_type == "code.snapshot_built"]

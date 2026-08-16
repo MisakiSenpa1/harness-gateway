@@ -79,6 +79,7 @@ def create_gateway_app(
         worker_instance_hmac_sha256=worker_instance_hmac_sha256,
         trusted_clock=trusted_clock,
         enable_e4_apply_patch=enable_e4,
+        enable_e4_session_tools=enable_e4,
     )
     service = GatewayService(
         repository_factory=repository_factory,

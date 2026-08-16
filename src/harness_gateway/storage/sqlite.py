@@ -95,6 +95,9 @@ from harness_gateway.core.contracts import (
     ToolTransition,
     ToolTransitionReason,
     ToolUnknownReason,
+    ToolExecutionSession,
+    ToolExecutionSessionState,
+    ToolExecutionSessionEventKind,
     ToolAuthorizationBlock,
     ToolAuthorizationInternalReason,
     ToolAuthorizationPublicReason,
@@ -162,6 +165,9 @@ from harness_gateway.core.contracts import (
     tool_outcome_sha256,
     tool_request_sha256,
     tool_transition_sha256,
+    compute_tool_execution_session_sha256,
+    compute_tool_execution_session_event_sha256,
+    MAX_ACTIVE_SESSION_SECONDS,
     validate_tool_transition_outcome,
     CODE_GRAPH_SCHEMA_VERSION,
     CODE_PARSER_PROFILE_PYTHON_AST_3_11_15_CANONICAL_V1,
@@ -389,6 +395,8 @@ _SCHEMA7_MIGRATION_VERSION = 7
 _SCHEMA7_MIGRATION_NAME = "0007_tool_invocations.sql"
 _SCHEMA8_MIGRATION_VERSION = 8
 _SCHEMA8_MIGRATION_NAME = "0008_tool_mutation_authorization.sql"
+_SCHEMA9_MIGRATION_VERSION = 9
+_SCHEMA9_MIGRATION_NAME = "0009_execution_sessions.sql"
 _MEMORY_FTS_PROBE_TABLE = "memory_fts5_capability_probe"
 _MEMORY_CREATED_EVENT = "memory.created"
 _MEMORY_UPDATED_EVENT = "memory.updated"
@@ -1554,6 +1562,35 @@ _SCHEMA8_REQUIRED_TRIGGER_NAMES = frozenset(
     }
 )
 
+_SCHEMA9_SUPERSEDED_TRIGGER_NAMES = frozenset(
+    {
+        "trg_tool_mutation_fences_insert_guard",
+        "trg_tool_invocations_schema8_mutation_guard",
+        "trg_tool_invocation_outcomes_schema8_mutation_fence_parity",
+    }
+)
+_SCHEMA9_REQUIRED_TABLE_NAMES = frozenset(
+    {"tool_execution_sessions", "tool_execution_session_events"}
+)
+_SCHEMA9_REQUIRED_INDEX_NAMES = frozenset(
+    {
+        "idx_tool_execution_sessions_task_state",
+        "ux_tool_execution_sessions_one_active_task",
+        "idx_tool_execution_session_events_session_order",
+    }
+)
+_SCHEMA9_REQUIRED_TRIGGER_NAMES = frozenset(
+    {
+        "trg_tool_execution_sessions_insert_guard",
+        "trg_tool_execution_sessions_update_cas",
+        "trg_tool_execution_sessions_no_delete",
+        "trg_tool_execution_session_events_insert_guard",
+        "trg_tool_execution_session_events_no_update",
+        "trg_tool_execution_session_events_no_delete",
+        "trg_tool_invocations_schema9_session_fence",
+    }
+) | _SCHEMA9_SUPERSEDED_TRIGGER_NAMES
+
 
 _SCHEMA_MIGRATIONS_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1861,6 +1898,40 @@ def _schema8_schema_definitions(script: str) -> dict[str, str]:
     return definitions
 
 
+def _schema9_schema_definitions(script: str) -> dict[str, str]:
+    """Extract new schema-9 objects and exact schema-8 trigger replacements."""
+
+    required_names = (
+        _SCHEMA9_REQUIRED_TABLE_NAMES
+        | _SCHEMA9_REQUIRED_INDEX_NAMES
+        | _SCHEMA9_REQUIRED_TRIGGER_NAMES
+    )
+    definitions: dict[str, str] = {}
+    dropped: set[str] = set()
+    for statement in _sql_statements(script):
+        canonical = _schema_create_statement(statement)
+        if canonical.upper().startswith("DROP TRIGGER "):
+            name = canonical.split()[-1].strip('"').lower()
+            if name not in _SCHEMA9_SUPERSEDED_TRIGGER_NAMES:
+                raise MigrationError("schema-9 migration drops an unexpected object")
+            dropped.add(name)
+            continue
+        if not canonical.upper().startswith("CREATE "):
+            raise MigrationError("schema-9 migration contains an unsupported statement")
+        match = _CODE_CREATE_SCHEMA_OBJECT_PATTERN.match(canonical)
+        if match is None:
+            raise MigrationError("schema-9 migration contains an unsupported CREATE")
+        name = match.group("name").lower()
+        if name not in required_names or name in definitions:
+            raise MigrationError("schema-9 migration object inventory differs")
+        definitions[name] = canonical
+    if frozenset(definitions) != required_names or dropped != set(
+        _SCHEMA9_SUPERSEDED_TRIGGER_NAMES
+    ):
+        raise MigrationError("schema-9 migration does not define the exact objects")
+    return definitions
+
+
 def _canonical_skill_json(value: object) -> str:
     return json.dumps(
         value,
@@ -1983,6 +2054,7 @@ class SQLiteStorage:
         self._code_graph_ready = False
         self._schema7_repository_ready = False
         self._schema8_repository_ready = False
+        self._schema9_repository_ready = False
         self._schema7_event_write_gate_active = False
         self._memory_failure_injector: Callable[[str], None] | None = None
         self._skill_failure_injector: Callable[[str], None] | None = None
@@ -2003,6 +2075,7 @@ class SQLiteStorage:
             self._code_graph_ready = False
             self._schema7_repository_ready = False
             self._schema8_repository_ready = False
+            self._schema9_repository_ready = False
             if self._connection is None:
                 self._database_path.parent.mkdir(parents=True, exist_ok=True)
                 connection = sqlite3.connect(
@@ -2113,6 +2186,20 @@ class SQLiteStorage:
                 if schema8_migration is not None
                 else None
             )
+            schema9_migration = next(
+                (
+                    migration
+                    for migration in migrations
+                    if migration.version == _SCHEMA9_MIGRATION_VERSION
+                    and migration.name == _SCHEMA9_MIGRATION_NAME
+                ),
+                None,
+            )
+            schema9_schema_definitions = (
+                _schema9_schema_definitions(schema9_migration.sql)
+                if schema9_migration is not None
+                else None
+            )
             code_graph_upgrade_data_version: int | None = None
             if (
                 code_schema_definitions is not None
@@ -2219,6 +2306,12 @@ class SQLiteStorage:
                             schema8_schema_definitions,
                         )
                 self._schema8_repository_ready = True
+            if schema9_schema_definitions is not None:
+                with self._read_transaction() as transaction:
+                    self._verify_schema9_readiness(
+                        transaction, schema9_schema_definitions
+                    )
+                self._schema9_repository_ready = True
         except (MigrationError, MemoryServiceError, StorageError, ValidationError):
             self.close()
             raise
@@ -2238,6 +2331,7 @@ class SQLiteStorage:
         self._code_graph_ready = False
         self._schema7_repository_ready = False
         self._schema8_repository_ready = False
+        self._schema9_repository_ready = False
         self._schema7_event_write_gate_active = False
         if connection is not None:
             connection.close()
@@ -10861,7 +10955,7 @@ class SQLiteStorage:
         except ValidationError as exc:
             raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS) from exc
         allowed_read = binding.effect is ToolEffect.READ_ONLY
-        allowed_e4_mutation = (
+        allowed_e4_apply_patch = (
             binding.effect is ToolEffect.MUTATING
             and binding.adapter_id == ToolAdapterId.CODING_TOOLS_VPS.value
             and binding.tool_name == "coding_apply_patch"
@@ -10887,7 +10981,74 @@ class SQLiteStorage:
                 )
             )
         )
-        if allowed_e4_mutation:
+        allowed_e4_exec = (
+            binding.effect is ToolEffect.MUTATING
+            and binding.adapter_id == ToolAdapterId.CODING_TOOLS_VPS.value
+            and binding.tool_name == "coding_exec_command"
+            and request.tool_name == "coding_exec_command"
+            and request.retry_of_invocation_id is None
+            and binding.required_grants
+            == tuple(
+                sorted(
+                    (
+                        TaskCapabilityGrant(
+                            TaskCapability.TASK_READ,
+                            AuthorityResourceKind.OPERATION_TASK,
+                            operation_task_resource_sha256(
+                                request.operation_task_id
+                            ),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.PROCESS_EXEC,
+                            AuthorityResourceKind.EXECUTION_TARGET,
+                            execution_target_resource_sha256(
+                                principal_binding.execution_target_id
+                            ),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.PROCESS_EXEC,
+                            AuthorityResourceKind.WORKSPACE_ROOT,
+                            principal_binding.workspace_root_sha256,
+                        ),
+                    )
+                )
+            )
+        )
+        allowed_e4_session_control = (
+            binding.effect is ToolEffect.SESSION_CONTROL
+            and binding.adapter_id == ToolAdapterId.CODING_TOOLS_VPS.value
+            and binding.tool_name == "coding_kill_session"
+            and request.tool_name == "coding_kill_session"
+            and request.retry_of_invocation_id is None
+            and binding.required_grants
+            == tuple(
+                sorted(
+                    (
+                        TaskCapabilityGrant(
+                            TaskCapability.TASK_READ,
+                            AuthorityResourceKind.OPERATION_TASK,
+                            operation_task_resource_sha256(
+                                request.operation_task_id
+                            ),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.PROCESS_SESSION,
+                            AuthorityResourceKind.EXECUTION_TARGET,
+                            execution_target_resource_sha256(
+                                principal_binding.execution_target_id
+                            ),
+                        ),
+                        TaskCapabilityGrant(
+                            TaskCapability.PROCESS_SESSION,
+                            AuthorityResourceKind.WORKSPACE_ROOT,
+                            principal_binding.workspace_root_sha256,
+                        ),
+                    )
+                )
+            )
+        )
+        allowed_e4_mutation = allowed_e4_apply_patch or allowed_e4_exec
+        if allowed_e4_mutation or allowed_e4_session_control:
             self._require_schema8_ready()
         if (
             (checked_sha, checked_bytes, checked_items)
@@ -10901,7 +11062,11 @@ class SQLiteStorage:
                 ToolAdapterId.OFFLINE_FAKE.value,
                 ToolAdapterId.CODING_TOOLS_VPS.value,
             }
-            or not (allowed_read or allowed_e4_mutation)
+            or not (
+                allowed_read
+                or allowed_e4_mutation
+                or allowed_e4_session_control
+            )
             or binding.execution_target_id != principal_binding.execution_target_id
             or request.tool_name != binding.tool_name
         ):
@@ -11456,6 +11621,58 @@ class SQLiteStorage:
                         completed_at=effective_at,
                     )
                     return terminal, False
+                session_control_handle: str | None = None
+                if invocation.tool_name in {
+                    "coding_read_output",
+                    "coding_kill_session",
+                }:
+                    try:
+                        session_arguments = json.loads(request.arguments_json)
+                    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                        raise ToolBrokerError(
+                            ToolFailureCode.INVALID_ARGUMENTS
+                        ) from exc
+                    if not isinstance(session_arguments, dict) or not isinstance(
+                        session_arguments.get("session_handle"), str
+                    ):
+                        raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS)
+                    session_control_handle = session_arguments["session_handle"]
+                    session_row = connection.execute(
+                        "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                        (session_control_handle,),
+                    ).fetchone()
+                    if session_row is None:
+                        raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+                    execution_session = self._schema9_session_from_row(session_row)
+                    if (
+                        execution_session.state
+                        is not ToolExecutionSessionState.ACTIVE
+                        or execution_session.current_child_invocation_id is not None
+                        or effective_at >= execution_session.expires_at
+                    ):
+                        raise ToolBrokerError(
+                            ToolFailureCode.SESSION_EXPIRED
+                            if effective_at >= execution_session.expires_at
+                            else ToolFailureCode.CONCURRENCY_CONFLICT
+                        )
+                    if (
+                        execution_session.operation_task_id
+                        != invocation.operation_task_id
+                        or execution_session.project_id != invocation.project_id
+                        or execution_session.stable_principal_binding_id
+                        != invocation.stable_principal_binding_id
+                        or execution_session.principal_binding_hmac_key_id
+                        != invocation.principal_binding_hmac_key_id
+                        or execution_session.principal_binding_hmac_sha256
+                        != invocation.principal_binding_hmac_sha256
+                        or execution_session.execution_target_id
+                        != invocation.execution_target_id
+                        or execution_session.workspace_root_sha256
+                        != invocation.workspace_root_sha256
+                        or execution_session.owner_instance_hmac_sha256
+                        != worker_instance_hmac_sha256
+                    ):
+                        raise ToolBrokerError(ToolFailureCode.INGRESS_FORBIDDEN)
                 global_live = int(
                     connection.execute(
                         "SELECT count(*) FROM tool_invocations WHERE state = 'dispatching'"
@@ -11615,6 +11832,25 @@ class SQLiteStorage:
                 )
                 if cursor.rowcount != 1:
                     raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                if session_control_handle is not None:
+                    session_cursor = connection.execute(
+                        """
+                        UPDATE tool_execution_sessions
+                        SET state_version=state_version+1,
+                            current_child_invocation_id=?,updated_at=?
+                        WHERE session_handle=? AND state='active'
+                          AND current_child_invocation_id IS NULL
+                        """,
+                        (
+                            invocation.invocation_id,
+                            effective_at,
+                            session_control_handle,
+                        ),
+                    )
+                    if session_cursor.rowcount != 1:
+                        raise ToolBrokerError(
+                            ToolFailureCode.CONCURRENCY_CONFLICT
+                        )
                 self._schema7_advance_authority_time(
                     connection,
                     decision.authority_time,
@@ -17988,13 +18224,31 @@ class SQLiteStorage:
                 is not None
                 else frozenset()
             )
+            schema9_owned_names = (
+                _SCHEMA9_REQUIRED_TABLE_NAMES
+                | _SCHEMA9_REQUIRED_INDEX_NAMES
+                | _SCHEMA9_REQUIRED_TRIGGER_NAMES
+                if connection.execute(
+                    """
+                    SELECT 1 FROM sqlite_schema
+                    WHERE type = 'table'
+                      AND name = 'tool_execution_sessions'
+                    """
+                ).fetchone()
+                is not None
+                else frozenset()
+            )
             for row in owned_rows:
                 name = row["name"]
                 if type(name) is not str:
                     raise MigrationError("schema-7 owned object name is invalid")
                 if name.startswith("sqlite_autoindex_"):
                     continue
-                if name not in required_names and name not in schema8_owned_names:
+                if (
+                    name not in required_names
+                    and name not in schema8_owned_names
+                    and name not in schema9_owned_names
+                ):
                     raise MigrationError("schema-7 has an unexpected owned object")
 
             gate_probe = connection.execute(
@@ -18527,6 +18781,10 @@ class SQLiteStorage:
             raise MigrationError("schema-8 definition set is invalid")
         placeholders = ",".join("?" for _ in required_names)
         try:
+            schema9_applied = connection.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = ? AND name = ?",
+                (_SCHEMA9_MIGRATION_VERSION, _SCHEMA9_MIGRATION_NAME),
+            ).fetchone() is not None
             rows = connection.execute(
                 f"""
                 SELECT name, type, tbl_name, sql
@@ -18550,8 +18808,14 @@ class SQLiteStorage:
                 if (
                     row["type"] != expected_type
                     or type(definition) is not str
-                    or _canonical_schema_sql(definition)
-                    != expected_definitions[name]
+                    or (
+                        not (
+                            schema9_applied
+                            and name in _SCHEMA9_SUPERSEDED_TRIGGER_NAMES
+                        )
+                        and _canonical_schema_sql(definition)
+                        != expected_definitions[name]
+                    )
                 ):
                     raise MigrationError("schema-8 schema object differs")
             owned_rows = connection.execute(
@@ -18711,6 +18975,67 @@ class SQLiteStorage:
             raise
         except sqlite3.Error as exc:
             raise MigrationError("schema-8 readiness inspection failed") from exc
+
+    def _verify_schema9_readiness(
+        self,
+        connection: sqlite3.Connection,
+        expected_definitions: dict[str, str],
+    ) -> None:
+        required_names = (
+            _SCHEMA9_REQUIRED_TABLE_NAMES
+            | _SCHEMA9_REQUIRED_INDEX_NAMES
+            | _SCHEMA9_REQUIRED_TRIGGER_NAMES
+        )
+        if frozenset(expected_definitions) != required_names:
+            raise MigrationError("schema-9 definition set is invalid")
+        placeholders = ",".join("?" for _ in required_names)
+        try:
+            rows = connection.execute(
+                f"SELECT name,type,sql FROM sqlite_schema WHERE name IN ({placeholders})",
+                tuple(sorted(required_names)),
+            ).fetchall()
+            objects = {str(row["name"]): row for row in rows}
+            if frozenset(objects) != required_names or len(objects) != len(rows):
+                raise MigrationError("schema-9 object set is incomplete")
+            for name, row in objects.items():
+                expected_type = (
+                    "table"
+                    if name in _SCHEMA9_REQUIRED_TABLE_NAMES
+                    else "index"
+                    if name in _SCHEMA9_REQUIRED_INDEX_NAMES
+                    else "trigger"
+                )
+                definition = row["sql"]
+                if (
+                    row["type"] != expected_type
+                    or type(definition) is not str
+                    or _canonical_schema_sql(definition)
+                    != expected_definitions[name]
+                ):
+                    raise MigrationError("schema-9 schema object differs")
+            owned = connection.execute(
+                """
+                SELECT name FROM sqlite_schema
+                WHERE (name GLOB '*tool_execution_session*'
+                   OR name GLOB 'trg_tool_invocations_schema9_*')
+                  AND name NOT GLOB 'sqlite_autoindex_*'
+                """
+            ).fetchall()
+            if any(
+                type(row["name"]) is not str or row["name"] not in required_names
+                for row in owned
+            ):
+                raise MigrationError("schema-9 has an unexpected owned object")
+            if connection.execute("PRAGMA foreign_key_check").fetchall():
+                raise MigrationError("schema-9 foreign-key check failed")
+            for row in connection.execute(
+                "SELECT * FROM tool_execution_sessions ORDER BY session_handle"
+            ).fetchall():
+                self._schema9_session_from_row(row)
+        except (StorageError, ValidationError) as exc:
+            raise MigrationError("schema-9 session reconstruction failed") from exc
+        except sqlite3.Error as exc:
+            raise MigrationError("schema-9 readiness inspection failed") from exc
 
     def _ensure_schema_migrations_table(self) -> None:
         try:
@@ -19072,6 +19397,13 @@ class SQLiteStorage:
             raise MigrationError(
                 f"migration version {_SCHEMA8_MIGRATION_VERSION:04d} must be "
                 f"named {_SCHEMA8_MIGRATION_NAME}"
+            )
+        if len(ordered) >= _SCHEMA9_MIGRATION_VERSION and (
+            ordered[_SCHEMA9_MIGRATION_VERSION - 1].name != _SCHEMA9_MIGRATION_NAME
+        ):
+            raise MigrationError(
+                f"migration version {_SCHEMA9_MIGRATION_VERSION:04d} must be "
+                f"named {_SCHEMA9_MIGRATION_NAME}"
             )
         return ordered
 
@@ -23803,6 +24135,517 @@ class SQLiteStorage:
         except sqlite3.Error as exc:
             raise StorageError("recovery snapshot query failed") from exc
 
+    @staticmethod
+    def _schema9_session_from_row(row: sqlite3.Row) -> ToolExecutionSession:
+        try:
+            return ToolExecutionSession(
+                session_handle=row["session_handle"],
+                root_invocation_id=row["root_invocation_id"],
+                operation_task_id=row["operation_task_id"],
+                project_id=row["project_id"],
+                stable_principal_binding_id=row["stable_principal_binding_id"],
+                principal_binding_hmac_key_id=row["principal_binding_hmac_key_id"],
+                principal_binding_hmac_sha256=row["principal_binding_hmac_sha256"],
+                execution_target_id=row["execution_target_id"],
+                workspace_root_sha256=row["workspace_root_sha256"],
+                tool_binding_sha256=row["tool_binding_sha256"],
+                upstream_session_id_sha256=row["upstream_session_id_sha256"],
+                owner_instance_hmac_sha256=row["owner_instance_hmac_sha256"],
+                state=ToolExecutionSessionState(row["state"]),
+                state_version=row["state_version"],
+                current_child_invocation_id=row["current_child_invocation_id"],
+                created_at=row["created_at"],
+                expires_at=row["expires_at"],
+                updated_at=row["updated_at"],
+                terminal_child_invocation_id=row["terminal_child_invocation_id"],
+                exit_code=row["exit_code"],
+                terminal_result_sha256=row["terminal_result_sha256"],
+                unknown_reason=(
+                    None
+                    if row["unknown_reason"] is None
+                    else ToolUnknownReason(row["unknown_reason"])
+                ),
+                session_sha256=row["session_sha256"],
+                session_schema_version=row["session_schema_version"],
+            )
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise StorageError("persisted execution session differs") from exc
+
+    @staticmethod
+    def _schema9_insert_session_event(
+        connection: sqlite3.Connection,
+        *,
+        session_handle: str,
+        event_kind: ToolExecutionSessionEventKind,
+        from_state: ToolExecutionSessionState,
+        to_state: ToolExecutionSessionState,
+        child_invocation_id: str | None,
+        request_sha256: str | None,
+        result_sha256: str | None,
+        detail_code: str | None,
+        occurred_at: str,
+    ) -> None:
+        event_id = str(uuid4())
+        event_sha256 = compute_tool_execution_session_event_sha256(
+            event_id=event_id,
+            session_handle=session_handle,
+            event_kind=event_kind,
+            from_state=from_state,
+            to_state=to_state,
+            child_invocation_id=child_invocation_id,
+            request_sha256=request_sha256,
+            result_sha256=result_sha256,
+            detail_code=detail_code,
+            occurred_at=occurred_at,
+        )
+        connection.execute(
+            """
+            INSERT INTO tool_execution_session_events (
+                event_id,event_schema_version,session_handle,event_kind,
+                from_state,to_state,child_invocation_id,request_sha256,
+                result_sha256,detail_code,occurred_at,event_sha256
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                event_id,
+                1,
+                session_handle,
+                event_kind.value,
+                from_state.value,
+                to_state.value,
+                child_invocation_id,
+                request_sha256,
+                result_sha256,
+                detail_code,
+                occurred_at,
+                event_sha256,
+            ),
+        )
+
+    def register_tool_execution_session(
+        self,
+        *,
+        session_handle: str,
+        root_invocation_id: str,
+        upstream_session_id_sha256: str,
+        owner_instance_hmac_sha256: str,
+        trusted_clock: Callable[[], str],
+    ) -> ToolExecutionSession:
+        self._require_schema9_ready()
+        try:
+            now = self._schema7_read_trusted_clock(
+                trusted_clock=trusted_clock, source_now=None
+            )
+            expires_at = self._schema7_tool_add_seconds(
+                now, MAX_ACTIVE_SESSION_SECONDS
+            )
+            with self._transaction() as connection:
+                duplicate = connection.execute(
+                    "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                    (session_handle,),
+                ).fetchone()
+                if duplicate is not None:
+                    session = self._schema9_session_from_row(duplicate)
+                    if (
+                        session.root_invocation_id != root_invocation_id
+                        or session.upstream_session_id_sha256
+                        != upstream_session_id_sha256
+                    ):
+                        raise ToolBrokerError(ToolFailureCode.IDEMPOTENCY_CONFLICT)
+                    return session
+                response = self._schema7_load_tool_response(
+                    connection, root_invocation_id
+                )
+                if (
+                    response is None
+                    or response.invocation.tool_name != "coding_exec_command"
+                    or response.invocation.state is not ToolInvocationState.SUCCEEDED
+                ):
+                    raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+                invocation = response.invocation
+                session_sha256 = compute_tool_execution_session_sha256(
+                    session_handle=session_handle,
+                    root_invocation_id=root_invocation_id,
+                    operation_task_id=invocation.operation_task_id,
+                    project_id=invocation.project_id,
+                    stable_principal_binding_id=invocation.stable_principal_binding_id,
+                    principal_binding_hmac_key_id=invocation.principal_binding_hmac_key_id,
+                    principal_binding_hmac_sha256=invocation.principal_binding_hmac_sha256,
+                    execution_target_id=invocation.execution_target_id,
+                    workspace_root_sha256=invocation.workspace_root_sha256,
+                    tool_binding_sha256=invocation.tool_binding_sha256,
+                    upstream_session_id_sha256=upstream_session_id_sha256,
+                    owner_instance_hmac_sha256=owner_instance_hmac_sha256,
+                    created_at=now,
+                    expires_at=expires_at,
+                )
+                connection.execute(
+                    """
+                    INSERT INTO tool_execution_sessions (
+                        session_handle,session_schema_version,root_invocation_id,
+                        operation_task_id,project_id,stable_principal_binding_id,
+                        principal_binding_hmac_key_id,principal_binding_hmac_sha256,
+                        execution_target_id,workspace_root_sha256,tool_binding_sha256,
+                        upstream_session_id_sha256,owner_instance_hmac_sha256,
+                        state,state_version,current_child_invocation_id,created_at,
+                        expires_at,updated_at,terminal_child_invocation_id,exit_code,
+                        terminal_result_sha256,unknown_reason,session_sha256
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'active',0,NULL,?,?,?,NULL,NULL,NULL,NULL,?)
+                    """,
+                    (
+                        session_handle,
+                        1,
+                        root_invocation_id,
+                        invocation.operation_task_id,
+                        invocation.project_id,
+                        invocation.stable_principal_binding_id,
+                        invocation.principal_binding_hmac_key_id,
+                        invocation.principal_binding_hmac_sha256,
+                        invocation.execution_target_id,
+                        invocation.workspace_root_sha256,
+                        invocation.tool_binding_sha256,
+                        upstream_session_id_sha256,
+                        owner_instance_hmac_sha256,
+                        now,
+                        expires_at,
+                        now,
+                        session_sha256,
+                    ),
+                )
+                self._schema9_insert_session_event(
+                    connection,
+                    session_handle=session_handle,
+                    event_kind=ToolExecutionSessionEventKind.STARTED,
+                    from_state=ToolExecutionSessionState.ACTIVE,
+                    to_state=ToolExecutionSessionState.ACTIVE,
+                    child_invocation_id=None,
+                    request_sha256=invocation.request_sha256,
+                    result_sha256=(
+                        None
+                        if response.outcome is None
+                        else response.outcome.complete_response_sha256
+                    ),
+                    detail_code=None,
+                    occurred_at=now,
+                )
+                row = connection.execute(
+                    "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                    (session_handle,),
+                ).fetchone()
+                assert row is not None
+                return self._schema9_session_from_row(row)
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("execution session registration failed") from exc
+
+    def read_tool_execution_session(
+        self, session_handle: str
+    ) -> ToolExecutionSession | None:
+        connection = self._require_schema9_ready()
+        try:
+            row = connection.execute(
+                "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                (session_handle,),
+            ).fetchone()
+            return None if row is None else self._schema9_session_from_row(row)
+        except (StorageError, ValidationError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("execution session lookup failed") from exc
+
+    def read_tool_execution_session_by_root(
+        self, root_invocation_id: str
+    ) -> ToolExecutionSession | None:
+        connection = self._require_schema9_ready()
+        try:
+            row = connection.execute(
+                "SELECT * FROM tool_execution_sessions WHERE root_invocation_id = ?",
+                (root_invocation_id,),
+            ).fetchone()
+            return None if row is None else self._schema9_session_from_row(row)
+        except (StorageError, ValidationError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("execution session root lookup failed") from exc
+
+    def record_tool_execution_session_access_denial(
+        self,
+        *,
+        session_handle: str,
+        detail_code: str,
+        trusted_clock: Callable[[], str],
+    ) -> None:
+        self._require_schema9_ready()
+        try:
+            now = self._schema7_read_trusted_clock(
+                trusted_clock=trusted_clock, source_now=None
+            )
+            with self._transaction() as connection:
+                row = connection.execute(
+                    "SELECT state FROM tool_execution_sessions WHERE session_handle = ?",
+                    (session_handle,),
+                ).fetchone()
+                if row is None:
+                    return
+                state = ToolExecutionSessionState(row["state"])
+                self._schema9_insert_session_event(
+                    connection,
+                    session_handle=session_handle,
+                    event_kind=ToolExecutionSessionEventKind.ACCESS_DENIED,
+                    from_state=state,
+                    to_state=state,
+                    child_invocation_id=None,
+                    request_sha256=None,
+                    result_sha256=None,
+                    detail_code=detail_code,
+                    occurred_at=now,
+                )
+        except (StorageError, ValidationError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("execution session denial audit failed") from exc
+
+    def validate_tool_execution_session(
+        self,
+        *,
+        session_handle: str,
+        binding: AuthorityBinding,
+        owner_instance_hmac_sha256: str,
+        trusted_clock: Callable[[], str],
+    ) -> ToolExecutionSession:
+        connection = self._require_schema9_ready()
+        try:
+            now = self._schema7_read_trusted_clock(
+                trusted_clock=trusted_clock, source_now=None
+            )
+            row = connection.execute(
+                "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                (session_handle,),
+            ).fetchone()
+            if row is None:
+                raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+            session = self._schema9_session_from_row(row)
+            if (
+                session.operation_task_id != binding.operation_task_id
+                or session.project_id != binding.project_id
+                or session.stable_principal_binding_id
+                != binding.stable_principal_binding_id
+                or session.principal_binding_hmac_key_id
+                != binding.principal_binding_hmac_key_id
+                or session.principal_binding_hmac_sha256
+                != binding.principal_binding_hmac_sha256
+                or session.execution_target_id != binding.execution_target_id
+                or session.workspace_root_sha256 != binding.workspace_root_sha256
+                or session.owner_instance_hmac_sha256
+                != owner_instance_hmac_sha256
+            ):
+                raise ToolBrokerError(ToolFailureCode.INGRESS_FORBIDDEN)
+            if session.state is not ToolExecutionSessionState.ACTIVE:
+                raise ToolBrokerError(
+                    ToolFailureCode.SESSION_KILLED
+                    if session.state is ToolExecutionSessionState.KILLED
+                    else ToolFailureCode.SESSION_INVALID
+                )
+            if now >= session.expires_at:
+                raise ToolBrokerError(ToolFailureCode.SESSION_EXPIRED)
+            return session
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.Error as exc:
+            raise StorageError("execution session validation failed") from exc
+
+    def complete_tool_execution_session_control(
+        self,
+        *,
+        session_handle: str,
+        child_invocation_id: str,
+        target_state: ToolExecutionSessionState,
+        result_sha256: str | None,
+        exit_code: int | None,
+        unknown_reason: ToolUnknownReason | None,
+        detail_code: str | None,
+        trusted_clock: Callable[[], str],
+    ) -> ToolExecutionSession:
+        self._require_schema9_ready()
+        if target_state not in {
+            ToolExecutionSessionState.ACTIVE,
+            ToolExecutionSessionState.EXITED,
+            ToolExecutionSessionState.KILLED,
+            ToolExecutionSessionState.OUTCOME_UNKNOWN,
+        }:
+            raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+        try:
+            now = self._schema7_read_trusted_clock(
+                trusted_clock=trusted_clock, source_now=None
+            )
+            with self._transaction() as connection:
+                row = connection.execute(
+                    "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                    (session_handle,),
+                ).fetchone()
+                if row is None:
+                    raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+                session = self._schema9_session_from_row(row)
+                prior_event = connection.execute(
+                    """
+                    SELECT 1 FROM tool_execution_session_events
+                    WHERE session_handle = ? AND child_invocation_id = ?
+                    LIMIT 1
+                    """,
+                    (session_handle, child_invocation_id),
+                ).fetchone()
+                if prior_event is not None:
+                    return session
+                child = self._schema7_load_tool_response(
+                    connection, child_invocation_id
+                )
+                if (
+                    child is None
+                    or child.invocation.operation_task_id
+                    != session.operation_task_id
+                    or child.invocation.tool_name
+                    not in {"coding_read_output", "coding_kill_session"}
+                    or child.invocation.state
+                    not in {
+                        ToolInvocationState.SUCCEEDED,
+                        ToolInvocationState.TOOL_ERROR,
+                        ToolInvocationState.PROTOCOL_ERROR,
+                        ToolInvocationState.OUTCOME_UNKNOWN,
+                    }
+                ):
+                    raise ToolBrokerError(ToolFailureCode.INVALID_CONTRACT)
+                if session.state is not ToolExecutionSessionState.ACTIVE:
+                    return session
+                if session.current_child_invocation_id != child_invocation_id:
+                    raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                event_kind = (
+                    ToolExecutionSessionEventKind.OUTPUT_READ
+                    if target_state is ToolExecutionSessionState.ACTIVE
+                    else ToolExecutionSessionEventKind.EXIT_OBSERVED
+                    if target_state is ToolExecutionSessionState.EXITED
+                    else ToolExecutionSessionEventKind.KILL_CONFIRMED
+                    if target_state is ToolExecutionSessionState.KILLED
+                    else ToolExecutionSessionEventKind.OUTCOME_UNKNOWN
+                )
+                terminal_child = (
+                    None
+                    if target_state is ToolExecutionSessionState.ACTIVE
+                    else child_invocation_id
+                )
+                cursor = connection.execute(
+                    """
+                    UPDATE tool_execution_sessions
+                    SET state=?,state_version=state_version+1,
+                        current_child_invocation_id=NULL,updated_at=?,
+                        terminal_child_invocation_id=?,exit_code=?,
+                        terminal_result_sha256=?,unknown_reason=?
+                    WHERE session_handle=? AND state='active' AND state_version=?
+                    """,
+                    (
+                        target_state.value,
+                        now,
+                        terminal_child,
+                        exit_code if target_state is ToolExecutionSessionState.EXITED else None,
+                        result_sha256
+                        if target_state
+                        in {ToolExecutionSessionState.EXITED, ToolExecutionSessionState.KILLED}
+                        else None,
+                        None if unknown_reason is None else unknown_reason.value,
+                        session_handle,
+                        session.state_version,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                self._schema9_insert_session_event(
+                    connection,
+                    session_handle=session_handle,
+                    event_kind=event_kind,
+                    from_state=ToolExecutionSessionState.ACTIVE,
+                    to_state=target_state,
+                    child_invocation_id=child_invocation_id,
+                    request_sha256=child.invocation.request_sha256,
+                    result_sha256=result_sha256,
+                    detail_code=detail_code,
+                    occurred_at=now,
+                )
+                updated = connection.execute(
+                    "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                    (session_handle,),
+                ).fetchone()
+                assert updated is not None
+                return self._schema9_session_from_row(updated)
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("execution session completion failed") from exc
+
+    def abandon_tool_execution_session(
+        self,
+        *,
+        session_handle: str,
+        reason: ToolUnknownReason,
+        detail_code: str,
+        trusted_clock: Callable[[], str],
+    ) -> ToolExecutionSession:
+        self._require_schema9_ready()
+        try:
+            now = self._schema7_read_trusted_clock(
+                trusted_clock=trusted_clock, source_now=None
+            )
+            with self._transaction() as connection:
+                row = connection.execute(
+                    "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                    (session_handle,),
+                ).fetchone()
+                if row is None:
+                    raise ToolBrokerError(ToolFailureCode.SESSION_INVALID)
+                session = self._schema9_session_from_row(row)
+                if session.state is not ToolExecutionSessionState.ACTIVE:
+                    return session
+                cursor = connection.execute(
+                    """
+                    UPDATE tool_execution_sessions
+                    SET state='outcome_unknown',state_version=state_version+1,
+                        current_child_invocation_id=NULL,updated_at=?,
+                        terminal_child_invocation_id=NULL,exit_code=NULL,
+                        terminal_result_sha256=NULL,unknown_reason=?
+                    WHERE session_handle=? AND state='active' AND state_version=?
+                    """,
+                    (now, reason.value, session_handle, session.state_version),
+                )
+                if cursor.rowcount != 1:
+                    raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT)
+                self._schema9_insert_session_event(
+                    connection,
+                    session_handle=session_handle,
+                    event_kind=ToolExecutionSessionEventKind.OUTCOME_UNKNOWN,
+                    from_state=ToolExecutionSessionState.ACTIVE,
+                    to_state=ToolExecutionSessionState.OUTCOME_UNKNOWN,
+                    child_invocation_id=None,
+                    request_sha256=None,
+                    result_sha256=None,
+                    detail_code=detail_code,
+                    occurred_at=now,
+                )
+                updated = connection.execute(
+                    "SELECT * FROM tool_execution_sessions WHERE session_handle = ?",
+                    (session_handle,),
+                ).fetchone()
+                assert updated is not None
+                return self._schema9_session_from_row(updated)
+        except (ToolBrokerError, StorageError, ValidationError):
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ToolBrokerError(ToolFailureCode.CONCURRENCY_CONFLICT) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("execution session abandonment failed") from exc
+
     def _require_connection(self) -> sqlite3.Connection:
         if self._connection is None:
             raise StorageClosedError("SQLite storage is not initialized")
@@ -23818,4 +24661,10 @@ class SQLiteStorage:
         connection = self._require_schema7_ready()
         if not self._schema8_repository_ready:
             raise StorageError("schema-8 repository is not initialized")
+        return connection
+
+    def _require_schema9_ready(self) -> sqlite3.Connection:
+        connection = self._require_schema8_ready()
+        if not self._schema9_repository_ready:
+            raise StorageError("schema-9 repository is not initialized")
         return connection

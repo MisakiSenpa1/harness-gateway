@@ -27,7 +27,10 @@ from harness_gateway.ingress.mcp_sdk import (
 )
 from harness_gateway.ingress.projection import GatewayResultProjector
 from harness_gateway.ingress.service import GatewayService
-from harness_gateway.ingress.wrappers import E4_WRAPPER_NAMES
+from harness_gateway.ingress.wrappers import (
+    E4_WRAPPER_NAMES,
+    build_gateway_wrapper_registry,
+)
 from tests import test_gateway_service as service_fixtures
 
 
@@ -324,6 +327,21 @@ class GatewayMCPFacadeTests(unittest.TestCase):
         self.assertTrue(
             tools["coding_apply_patch"]["annotations"]["destructiveHint"]
         )
+        self.assertEqual(
+            [{"scopes": ["coding.mutate"], "type": "oauth2"}],
+            tools["coding_exec_command"]["securitySchemes"],
+        )
+        for name in ("coding_read_output", "coding_kill_session"):
+            self.assertEqual(
+                [{"scopes": ["coding.session"], "type": "oauth2"}],
+                tools[name]["securitySchemes"],
+            )
+        self.assertTrue(
+            tools["coding_read_output"]["annotations"]["readOnlyHint"]
+        )
+        self.assertFalse(
+            tools["coding_kill_session"]["annotations"]["readOnlyHint"]
+        )
         self.assertTrue(challenged.is_error)
         challenge = challenged.meta["mcp/www_authenticate"]
         self.assertEqual(1, len(challenge))
@@ -331,6 +349,50 @@ class GatewayMCPFacadeTests(unittest.TestCase):
         self.assertIn('scope="coding.mutate"', challenge[0])
         self.assertEqual([], self.case.repositories)
         self.assertEqual(0, self.case.factory.build_calls)
+
+    def test_e4_exec_safe_session_handle_reaches_mcp_structured_content(self) -> None:
+        handle = "00000000-0000-4000-8000-000000000711"
+        result = ToolResult(
+            content=(ToolTextContent(f"session {handle}"),),
+            structured_content_json=canonicalize_tool_json(
+                {"data": {"running": True, "session_handle": handle},
+                 "result_schema_version": 1},
+                maximum_bytes=1_048_576,
+            ),
+        )
+
+        class _Service(GatewayService):
+            registry = build_gateway_wrapper_registry(enable_e4=True)
+
+            def __init__(self) -> None:
+                pass
+
+            async def call(self, *_args: object, **_kwargs: object) -> ToolResult:
+                return result
+
+        facade = GatewayMCPFacade(service=_Service(), verifier=self.verifier)  # type: ignore[arg-type]
+
+        async def exercise():
+            authentication = self.case.authentication(scopes=("coding.mutate",))
+            with facade.bind_authentication(authentication):
+                async with Client(
+                    facade.server, mode=MODERN_INBOUND_PROTOCOL_VERSION
+                ) as client:
+                    return await client.call_tool(
+                        "coding_exec_command",
+                        {
+                            "command": "printf bounded",
+                            "expected_operation_task_version": 4,
+                            "invocation_id": "00000000-0000-4000-8000-000000000712",
+                            "operation_task_id": TASK_ID,
+                            "timeout_ms": 1_000,
+                        },
+                    )
+
+        called = asyncio.run(exercise())
+        self.assertFalse(called.is_error)
+        self.assertEqual(handle, called.structured_content["data"]["session_handle"])
+        self.assertNotIn("session_id", json.dumps(called.structured_content))
 
     def test_legacy_handshake_is_rejected(self) -> None:
         async def exercise() -> None:
