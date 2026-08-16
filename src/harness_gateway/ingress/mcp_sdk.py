@@ -60,6 +60,21 @@ from .wrappers import GatewayToolDescriptor
 
 
 MODERN_INBOUND_PROTOCOL_VERSION = "2026-07-28"
+_CORS_ALLOWED_REQUEST_HEADERS = frozenset(
+    {
+        "authorization",
+        "content-type",
+        "last-event-id",
+        "mcp-method",
+        "mcp-name",
+        "mcp-protocol-version",
+        "mcp-session-id",
+    }
+)
+_CORS_ALLOW_HEADERS = (
+    b"Authorization, Content-Type, Last-Event-ID, MCP-Method, MCP-Name, "
+    b"MCP-Protocol-Version, MCP-Session-Id"
+)
 _AUTHENTICATION = contextvars.ContextVar[IngressAuthentication | None](
     "harness_gateway_ingress_authentication", default=None
 )
@@ -328,6 +343,7 @@ class GatewayMCPFacade:
             app,
             verifier=self.verifier,
             mcp_path=resource.path,
+            allowed_origins=http.allowed_origins,
         )
 
 
@@ -424,10 +440,14 @@ class BoundedAuthenticatedASGI:
         *,
         verifier: RFC7662TokenVerifier,
         mcp_path: str,
+        allowed_origins: tuple[str, ...] = (),
     ) -> None:
         self._app = app
         self._verifier = verifier
         self._mcp_path = mcp_path
+        self._allowed_origins = frozenset(
+            origin.encode("utf-8") for origin in allowed_origins
+        )
         self._limiter = _IngressLimiter()
 
     async def __call__(self, scope: Mapping[str, object], receive, send) -> None:
@@ -440,6 +460,32 @@ class BoundedAuthenticatedASGI:
             await self._reject(send, 431, IngressFailureCode.BOUND_EXCEEDED.value)
             return
         lowered = [(name.lower(), value) for name, value in headers]
+        path = scope.get("path")
+        method = cast(str, scope.get("method", ""))
+        preflight_origin = (
+            self._preflight_origin(lowered)
+            if method == "OPTIONS" and path == self._mcp_path
+            else None
+        )
+        cors_origin = (
+            preflight_origin
+            if method == "OPTIONS" and path == self._mcp_path
+            else self._cors_origin(path, lowered)
+        )
+        if cors_origin is not None:
+            response_send = send
+
+            async def send(message: dict[str, object]) -> None:
+                if message.get("type") == "http.response.start":
+                    response_headers = cast(
+                        list[tuple[bytes, bytes]], message.get("headers", [])
+                    )
+                    message = dict(message)
+                    message["headers"] = self._with_cors_headers(
+                        response_headers, cors_origin
+                    )
+                await response_send(message)
+
         if any(name == b"content-encoding" for name, _value in lowered):
             await self._reject(send, 415, IngressFailureCode.INVALID_REQUEST.value)
             return
@@ -454,6 +500,14 @@ class BoundedAuthenticatedASGI:
             return
         authenticated = False
         try:
+            if method == "OPTIONS" and path == self._mcp_path:
+                if preflight_origin is None:
+                    await self._reject(
+                        send, 403, IngressFailureCode.INVALID_REQUEST.value
+                    )
+                else:
+                    await self._preflight(send, preflight_origin)
+                return
             try:
                 body = await asyncio.wait_for(
                     self._read_body(receive), timeout=MAX_INGRESS_BODY_SECONDS
@@ -468,7 +522,6 @@ class BoundedAuthenticatedASGI:
                     send, 400, IngressFailureCode.INVALID_REQUEST.value
                 )
                 return
-            method = cast(str, scope.get("method", ""))
             if method == "POST":
                 try:
                     _validate_json_body(body)
@@ -483,7 +536,7 @@ class BoundedAuthenticatedASGI:
                     )
                     return
             authentication: IngressAuthentication | None = None
-            if scope.get("path") == self._mcp_path:
+            if path == self._mcp_path:
                 authorization = [
                     value for name, value in lowered if name == b"authorization"
                 ]
@@ -555,7 +608,7 @@ class BoundedAuthenticatedASGI:
             async def replay_receive() -> dict[str, object]:
                 nonlocal replayed
                 if replayed:
-                    return {"type": "http.disconnect"}
+                    return await receive()
                 replayed = True
                 return {
                     "type": "http.request",
@@ -574,6 +627,90 @@ class BoundedAuthenticatedASGI:
                     _AUTHENTICATION.reset(token)
         finally:
             await self._limiter.leave(authenticated=authenticated)
+
+    def _cors_origin(
+        self, path: object, headers: list[tuple[bytes, bytes]]
+    ) -> bytes | None:
+        if path != self._mcp_path:
+            return None
+        origins = [value for name, value in headers if name == b"origin"]
+        if len(origins) != 1 or origins[0] not in self._allowed_origins:
+            return None
+        return origins[0]
+
+    def _preflight_origin(self, headers: list[tuple[bytes, bytes]]) -> bytes | None:
+        origins = [value for name, value in headers if name == b"origin"]
+        methods = [
+            value
+            for name, value in headers
+            if name == b"access-control-request-method"
+        ]
+        requested_headers = [
+            value
+            for name, value in headers
+            if name == b"access-control-request-headers"
+        ]
+        if (
+            len(origins) != 1
+            or origins[0] not in self._allowed_origins
+            or methods != [b"POST"]
+            or len(requested_headers) > 1
+        ):
+            return None
+        if not requested_headers:
+            return origins[0]
+        try:
+            values = [
+                value.strip().lower()
+                for value in requested_headers[0].decode("ascii").split(",")
+            ]
+        except UnicodeDecodeError:
+            return None
+        if not values or any(
+            not value or value not in _CORS_ALLOWED_REQUEST_HEADERS
+            for value in values
+        ):
+            return None
+        return origins[0]
+
+    @staticmethod
+    def _with_cors_headers(
+        headers: list[tuple[bytes, bytes]], origin: bytes
+    ) -> list[tuple[bytes, bytes]]:
+        result = [
+            (name, value)
+            for name, value in headers
+            if name.lower() != b"access-control-allow-origin"
+        ]
+        result.extend(
+            [
+                (b"access-control-allow-origin", origin),
+                (b"vary", b"Origin"),
+            ]
+        )
+        return result
+
+    @staticmethod
+    async def _preflight(send, origin: bytes) -> None:
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 204,
+                "headers": [
+                    (b"access-control-allow-origin", origin),
+                    (b"access-control-allow-methods", b"POST"),
+                    (b"access-control-allow-headers", _CORS_ALLOW_HEADERS),
+                    (b"access-control-max-age", b"600"),
+                    (
+                        b"vary",
+                        b"Origin, Access-Control-Request-Method, "
+                        b"Access-Control-Request-Headers",
+                    ),
+                    (b"content-length", b"0"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
 
     @staticmethod
     async def _read_body(receive) -> bytes:
