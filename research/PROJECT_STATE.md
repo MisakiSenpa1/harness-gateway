@@ -2053,3 +2053,40 @@ deployment_status: pending-rollout-and-Gateway-restart
 experiment_eligible: false
 next_action: review, commit, and push this scoped bugfix on the existing task branch
 ~~~
+
+## E3 fixed-origin browser recovery (2026-08-17)
+
+The E3 fixed-domain recovery is isolated on `task/e3-public-origin-cors` from
+exact commit `7aaea14fae40cd5e3287f07dc89e768896a3c91c`. It does not advance the
+E4 candidate, schema 9, V4, delegation, Agent loops, permanent refs, or Coding
+Tools MCP. The only source change is exact-origin MCP CORS preflight/response
+handling in the ingress wrapper, with regression tests. The existing E3 stream
+replay behavior from the VPS runtime is retained in the candidate so deployment
+matches the verified live E3 path.
+
+The isolated public runtime uses schema 8 with `enable_e4=false`; its prior
+schema-9 database remains preserved for rollback. The fixed endpoint completed
+OAuth registration/token issuance and modern MCP discovery, tool listing, and
+real projected Git status verification. Cloudflare 1010 was reproduced only for
+the default `Python-urllib` signature and identified as Browser Integrity Check;
+browser/verifier signatures reached the Gateway. A narrow Cloudflare BIC
+exception remains outside the repository if non-browser client signatures must
+also be admitted.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/e3-public-origin-cors
+base_commit: 7aaea14fae40cd5e3287f07dc89e768896a3c91c
+candidate_commit: de749755d06f67cee14333462eed37e6d862632e
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+implementation_scope: e3-public-origin-browser-cors-recovery
+database_schema_version: 8
+enable_e4: false
+catalog_lock_sha256: 219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd
+coding_tools_mcp_modified: false
+permanent_refs_moved: false
+focused_tests: 43 passed
+complete_tests: 673 passed; 1 existing Windows privilege skip
+experiment_eligible: false
+~~~

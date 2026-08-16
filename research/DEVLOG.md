@@ -2957,3 +2957,49 @@ compileall: passed
 deployment_status: source-fix-not-yet-rolled-out; Gateway restart required after rollout
 experiment_eligible: false
 ~~~
+
+## 2026-08-17 E3 fixed-origin browser recovery
+
+- Created `task/e3-public-origin-cors` from exact E3 result-projection commit
+  `7aaea14fae40cd5e3287f07dc89e768896a3c91c`; no permanent ref moved.
+- Fixed the public-browser boundary only: `BoundedAuthenticatedASGI` now admits
+  an exact configured-origin `OPTIONS /mcp` preflight for the closed MCP header
+  vocabulary, preserves bearer authentication for every actual MCP request, and
+  adds exact-origin CORS response headers to Gateway-generated 401 responses.
+  Unconfigured origins and unreviewed request headers remain rejected before
+  introspection. The deployed stream replay behavior is retained rather than
+  synthesizing a post-body disconnect.
+- Added regression coverage for accepted ChatGPT-origin preflight, exact CORS
+  headers, unauthenticated 401 CORS visibility, and rejection of other origins
+  or headers without introspection.
+- Local verification: focused ingress/Gateway matrix `43/43`; full deterministic
+  suite `673` passed with the one existing Windows directory-link privilege
+  skip; `compileall` and `git diff --check` passed.
+- Isolated VPS recovery uses the E3 source/runtime and a fresh schema-8 database
+  while preserving the prior schema-9 database for rollback. Public verification
+  passed protected-resource and authorization-server metadata, correct 401
+  challenge, dynamic registration, authorization-code token issuance, modern
+  `server/discover`, `tools/list` (15 E3 tools), and `coding_git_status` with
+  non-null structured data. Health is `oauth_upstream_ready=true` and
+  `enable_e4=false`; only Gateway and the named tunnel were restarted.
+- Diagnosis: Cloudflare Error 1010 is Browser Integrity Check on the default
+  `Python-urllib` signature; the same fixed hostname returns 200 for browser and
+  verifier signatures. The configuration is not a tunnel, DNS, or Gateway
+  failure. A host/path-scoped Cloudflare BIC exception remains an external
+  operations choice for non-browser machine clients.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/e3-public-origin-cors
+base_commit: 7aaea14fae40cd5e3287f07dc89e768896a3c91c
+candidate_commit: de749755d06f67cee14333462eed37e6d862632e
+implementation_scope: e3-public-origin-browser-cors-recovery
+storage_impact: fresh isolated schema-8 runtime database; prior schema-9 database preserved
+coding_tools_mcp_modified: false
+e4_enabled: false
+v4_enabled: false
+focused_tests: 43 passed
+complete_tests: 673 passed; 1 existing Windows privilege skip
+deployment_status: fixed-origin public verification passed; Cloudflare BIC remains scoped externally for non-browser signatures
+experiment_eligible: false
+~~~
