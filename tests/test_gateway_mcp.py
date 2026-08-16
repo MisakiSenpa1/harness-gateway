@@ -82,6 +82,7 @@ async def _asgi_call(
     app: object,
     *,
     path: str = "/mcp",
+    method: str = "POST",
     body: bytes = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
     headers: list[tuple[bytes, bytes]] | None = None,
 ) -> list[dict[str, object]]:
@@ -102,7 +103,7 @@ async def _asgi_call(
         {
             "client": ("203.0.113.7", 50000),
             "headers": headers or [],
-            "method": "POST",
+            "method": method,
             "path": path,
             "scheme": "https",
             "server": ("gateway.example", 443),
@@ -348,6 +349,7 @@ class GatewayMCPFacadeTests(unittest.TestCase):
 
         self.assertIsInstance(app, BoundedAuthenticatedASGI)
         self.assertEqual("/mcp", app._mcp_path)
+        self.assertEqual(frozenset({b"https://chatgpt.com"}), app._allowed_origins)
 
 
 class BoundedAuthenticatedASGITests(unittest.TestCase):
@@ -471,6 +473,86 @@ class BoundedAuthenticatedASGITests(unittest.TestCase):
 
         self.assertEqual(200, result[0]["status"])
         self.assertEqual([None], observed)
+        self.assertEqual([], introspector.calls)
+
+    def test_exact_browser_preflight_and_unauthenticated_mcp_response_are_cors_enabled(
+        self,
+    ) -> None:
+        introspector = _Introspector(_introspection())
+        app = BoundedAuthenticatedASGI(
+            self._inner([]),
+            verifier=_verifier(introspector),
+            mcp_path="/mcp",
+            allowed_origins=("https://chatgpt.com",),
+        )
+
+        preflight = asyncio.run(
+            _asgi_call(
+                app,
+                method="OPTIONS",
+                body=b"",
+                headers=[
+                    (b"origin", b"https://chatgpt.com"),
+                    (b"access-control-request-method", b"POST"),
+                    (
+                        b"access-control-request-headers",
+                        b"authorization, content-type, mcp-protocol-version, "
+                        b"mcp-method, mcp-name, mcp-session-id, last-event-id",
+                    ),
+                ],
+            )
+        )
+        preflight_headers = dict(preflight[0]["headers"])
+        self.assertEqual(204, preflight[0]["status"])
+        self.assertEqual(b"https://chatgpt.com", preflight_headers[b"access-control-allow-origin"])
+        self.assertEqual(b"POST", preflight_headers[b"access-control-allow-methods"])
+        self.assertIn(b"mcp-session-id", preflight_headers[b"access-control-allow-headers"].lower())
+
+        unauthenticated = asyncio.run(
+            _asgi_call(
+                app,
+                headers=[(b"origin", b"https://chatgpt.com")],
+            )
+        )
+        unauthenticated_headers = dict(unauthenticated[0]["headers"])
+        self.assertEqual(401, unauthenticated[0]["status"])
+        self.assertEqual(
+            b"https://chatgpt.com",
+            unauthenticated_headers[b"access-control-allow-origin"],
+        )
+        self.assertIn(b"www-authenticate", unauthenticated_headers)
+        self.assertEqual([], introspector.calls)
+
+    def test_preflight_rejects_unconfigured_origin_and_headers_without_introspection(
+        self,
+    ) -> None:
+        introspector = _Introspector(_introspection())
+        app = BoundedAuthenticatedASGI(
+            self._inner([]),
+            verifier=_verifier(introspector),
+            mcp_path="/mcp",
+            allowed_origins=("https://chatgpt.com",),
+        )
+
+        for headers in (
+            [
+                (b"origin", b"https://other.example"),
+                (b"access-control-request-method", b"POST"),
+            ],
+            [
+                (b"origin", b"https://chatgpt.com"),
+                (b"access-control-request-method", b"POST"),
+                (b"access-control-request-headers", b"x-unreviewed-header"),
+            ],
+        ):
+            with self.subTest(headers=headers):
+                result = asyncio.run(
+                    _asgi_call(app, method="OPTIONS", body=b"", headers=headers)
+                )
+                self.assertEqual(403, result[0]["status"])
+                self.assertNotIn(
+                    b"access-control-allow-origin", dict(result[0]["headers"])
+                )
         self.assertEqual([], introspector.calls)
 
 
