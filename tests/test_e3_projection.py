@@ -161,10 +161,7 @@ class GatewayResultProjectorTests(unittest.TestCase):
 
         projected = self.projector.project("coding_list_files", original)
 
-        self.assertIsNone(
-            json.loads(projected.structured_content_json or "null")["data"]
-        )
-        data = json.loads(projected.content[-1].text)
+        data = json.loads(projected.structured_content_json or "null")["data"]
         self.assertEqual("src/module.py", data["items"][0]["path"])
         self.assertEqual("[redacted-path]", data["items"][1]["path"])
         self.assertEqual("src/relative.py", data["items"][2]["path"])
@@ -206,6 +203,12 @@ class GatewayResultProjectorTests(unittest.TestCase):
         self.assertEqual(
             "safe.txt",
             json.loads(result.result.content[-1].text)["path"],
+        )
+        self.assertEqual(
+            "safe.txt",
+            json.loads(result.result.structured_content_json or "null")["data"][
+                "path"
+            ],
         )
 
 

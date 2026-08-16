@@ -471,10 +471,27 @@ def _descriptor(
         "required": required,
         "type": "object",
     }
+    resolved_data_schema = data_schema
+    if resolved_data_schema is None:
+        resolved_data_schema = (
+            {
+                "type": [
+                    "array",
+                    "boolean",
+                    "integer",
+                    "null",
+                    "number",
+                    "object",
+                    "string",
+                ]
+            }
+            if coding and read_only
+            else {"type": "null"}
+        )
     output_schema = {
         "additionalProperties": False,
         "properties": {
-            "data": dict(data_schema or {"type": "null"}),
+            "data": dict(resolved_data_schema),
             "result_schema_version": {"const": 1, "type": "integer"},
         },
         "required": ["data", "result_schema_version"],

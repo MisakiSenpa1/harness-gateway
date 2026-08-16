@@ -2013,3 +2013,43 @@ production_impact: none
 remaining_work: create one final scoped commit and push only the task branch; prepare the VPS delivery handoff without deployment activation
 next_action: review the complete diff, commit the E3/E4 candidate, and push only task/post-v3-tool-broker-authority
 ~~~
+
+## Current E3 result-projection bugfix (2026-08-17, authoritative)
+
+The real ChatGPT Web -> Gateway E3 -> Tool Broker -> Coding Tools MCP
+`coding_git_status` vertical reached durable `succeeded` with a complete
+normalized result, but the final MCP `structuredContent` contained
+`{"data":null,"result_schema_version":1}`. The loss was confined to the
+common `GatewayResultProjector`: it safely sanitized the structured result and
+added a canonical copy to text content, then hard-coded the schema-1 structured
+payload to `data:null`.
+
+The minimal source fix places that already-reviewed sanitized value in `data`
+and updates only read-only Coding Tools wrapper output schemas to admit legal
+projected JSON. Closed server/environment summary schemas remain exact; the E4
+mutation wrapper remains null-shaped and inactive. Authority, Broker terminal
+facts, catalog lock, upstream output-schema validation, normalization, audit,
+bounds, OAuth, storage, migrations, Coding Tools MCP, E4, and V4 are unchanged.
+
+The real bug-shaped MCP regression and all focused tests pass. The complete
+suite executes 671 tests successfully with the one existing privilege skip.
+The current live Gateway still runs the pre-fix source and requires a normal
+Gateway process restart after this task-branch commit is deployed; ChatGPT
+requires only connector refresh/reconnect afterward.
+
+~~~text
+branch: task/post-v3-tool-broker-authority
+implementation_scope: e3-read-only-result-projection-bugfix
+implementation_present: true
+candidate_commit: pending-scoped-commit
+affected_path: common GatewayResultProjector for all E3 Coding Tools read-only wrappers
+gateway_native_wrapper_impact: none
+e4_v4_impact: none
+storage_impact: none
+dependency_impact: none
+focused_tests: 39 passed
+complete_tests: 671 passed; 1 existing Windows privilege skip
+deployment_status: pending-rollout-and-Gateway-restart
+experiment_eligible: false
+next_action: review, commit, and push this scoped bugfix on the existing task branch
+~~~

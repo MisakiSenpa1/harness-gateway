@@ -121,7 +121,7 @@ class GatewayResultProjector:
         content = [self._project_content(item) for item in result.content]
         if projected_structured is not None:
             content.append(ToolTextContent(_canonical(projected_structured)))
-        projected_payload = _gateway_payload(None)
+        projected_payload = _gateway_payload(projected_structured)
         return ToolResult(
             content=tuple(content),
             is_error=result.is_error,

@@ -2917,3 +2917,43 @@ deployed: false
 remaining_work: final diff review, one scoped commit, and task-branch-only push
 next_action: commit and push only task/post-v3-tool-broker-authority
 ~~~
+
+## 2026-08-17 E3 read-only result projection bugfix
+
+- Traced the successful Coding Tools return path through
+  `CodingToolsAdapter`, `ProjectingToolAdapter`, `ToolBroker`,
+  `GatewayService`, and `GatewayMCPFacade`. Durable terminal success and the
+  ephemeral normalized `ToolResult` were intact.
+- Fixed the single loss point in `GatewayResultProjector`: the already
+  sanitized structured value is now placed in the Gateway schema-1 `data`
+  field instead of being discarded as `null`. Raw upstream payloads still do
+  not cross the reviewed projector.
+- Updated only E3 read-only Coding Tools wrapper output schemas to admit the
+  projected JSON value. The two closed summary wrappers retain their exact
+  object schemas, and the E4 `coding_apply_patch` schema remains `data:null`.
+- Added an MCP-facade regression for the real `coding_git_status` shape. It
+  proves `branch`, `head`, `clean`, `ahead`, `behind`, and empty `entries`
+  survive through final `structuredContent`, while auth, session, cwd, and
+  upstream metadata fields remain absent.
+- Verification passed: the new regression 1/1; focused Gateway/projection/
+  wrapper/service/E3 integration matrix 39/39; complete suite 671/671 with the
+  one existing Windows directory-link privilege skip; compileall and
+  `git diff --check` passed.
+- No authority, Broker, catalog lock, normalization, audit, bounded-result,
+  migration, OAuth, Coding Tools MCP, E4/V4, deployment, or session behavior
+  changed. The running Gateway must be restarted after this commit is rolled
+  out; ChatGPT then needs only a connector refresh or reconnect.
+
+~~~text
+branch: task/post-v3-tool-broker-authority
+implementation_scope: e3-read-only-result-projection-bugfix
+candidate_commit: pending-scoped-commit
+root_cause: sanitized structured result was appended to content but Gateway schema-1 data was hard-coded null
+affected_wrappers: all E3 Coding Tools read-only wrappers sharing GatewayResultProjector
+e4_v4_impact: none
+focused_tests: 39 passed
+complete_tests: 671 passed; 1 existing Windows privilege skip
+compileall: passed
+deployment_status: source-fix-not-yet-rolled-out; Gateway restart required after rollout
+experiment_eligible: false
+~~~

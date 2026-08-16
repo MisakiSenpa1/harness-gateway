@@ -7,6 +7,11 @@ from collections.abc import Callable
 
 from mcp.client import Client
 
+from harness_gateway.core.contracts import (
+    ToolResult,
+    ToolTextContent,
+    canonicalize_tool_json,
+)
 from harness_gateway.ingress.auth import RFC7662TokenVerifier
 from harness_gateway.ingress.contracts import (
     MAX_INGRESS_BODY_BYTES,
@@ -20,6 +25,7 @@ from harness_gateway.ingress.mcp_sdk import (
     MODERN_INBOUND_PROTOCOL_VERSION,
     _AUTHENTICATION,
 )
+from harness_gateway.ingress.projection import GatewayResultProjector
 from harness_gateway.ingress.service import GatewayService
 from harness_gateway.ingress.wrappers import E4_WRAPPER_NAMES
 from tests import test_gateway_service as service_fixtures
@@ -143,6 +149,78 @@ class GatewayMCPFacadeTests(unittest.TestCase):
         self.assertEqual(
             7, called.structured_content["data"]["database_schema_version"]
         )
+
+    def test_git_status_success_projects_structured_data_to_mcp_result(self) -> None:
+        head = "26ae3b8e4166a3b5367d138275808c196dc4c104"
+        upstream = ToolResult(
+            content=(ToolTextContent("## main\nWorking tree clean."),),
+            structured_content_json=canonicalize_tool_json(
+                {
+                    "_meta": {"session_id": "hidden-upstream-session"},
+                    "ahead": 0,
+                    "authorization": "hidden-upstream-credential",
+                    "behind": 0,
+                    "branch": "main",
+                    "clean": True,
+                    "cwd": self.case.root,
+                    "entries": [],
+                    "head": head,
+                    "session_id": "hidden-upstream-session",
+                },
+                maximum_bytes=1_048_576,
+            ),
+        )
+        self.case.factory.facade.result = GatewayResultProjector(
+            workspace_root=self.case.root,
+            operation_task_id=TASK_ID,
+        ).project("coding_git_status", upstream)
+
+        async def exercise():
+            with self.facade.bind_authentication(self.case.authentication()):
+                async with Client(
+                    self.facade.server,
+                    mode=MODERN_INBOUND_PROTOCOL_VERSION,
+                ) as client:
+                    return await client.call_tool(
+                        "coding_git_status",
+                        {
+                            "invocation_id": INVOCATION_ID,
+                            "operation_task_id": TASK_ID,
+                        },
+                    )
+
+        called = asyncio.run(exercise())
+
+        self.assertFalse(called.is_error)
+        self.assertEqual(1, called.structured_content["result_schema_version"])
+        data = called.structured_content["data"]
+        self.assertIsNotNone(data)
+        self.assertEqual("main", data["branch"])
+        self.assertEqual(head, data["head"])
+        self.assertIs(True, data["clean"])
+        self.assertEqual(0, data["ahead"])
+        self.assertEqual(0, data["behind"])
+        self.assertEqual([], data["entries"])
+        serialized = json.dumps(
+            {
+                "content": [
+                    item.model_dump(by_alias=True, exclude_none=True)
+                    for item in called.content
+                ],
+                "data": data,
+            },
+            sort_keys=True,
+        )
+        for forbidden in (
+            "_meta",
+            "authorization",
+            "cwd",
+            "hidden-upstream-credential",
+            "hidden-upstream-session",
+            "session_id",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, serialized)
 
     def test_raw_tool_descriptors_have_both_security_scheme_locations(self) -> None:
         async def listed():

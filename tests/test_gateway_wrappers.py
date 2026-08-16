@@ -157,6 +157,45 @@ class GatewayWrapperRegistryTests(unittest.TestCase):
                 self.assertFalse(value["outputSchema"]["additionalProperties"])
                 self.assertNotIn("icons", value)
 
+    def test_read_only_coding_results_allow_projected_json_but_mutation_stays_null(
+        self,
+    ) -> None:
+        json_types = {
+            "array",
+            "boolean",
+            "integer",
+            "null",
+            "number",
+            "object",
+            "string",
+        }
+        for descriptor in self.registry.descriptors:
+            if descriptor.upstream_tool_name is None:
+                continue
+            with self.subTest(name=descriptor.name):
+                data_type = descriptor.output_schema["properties"]["data"][
+                    "type"
+                ]
+                if descriptor.name in {
+                    "coding_server_info",
+                    "coding_check_exec_environment",
+                }:
+                    self.assertEqual("object", data_type)
+                    continue
+                self.assertIsInstance(data_type, list)
+                self.assertEqual(
+                    json_types,
+                    set(data_type),
+                )
+
+        apply_patch = build_gateway_wrapper_registry(
+            enable_e4=True
+        ).descriptor("coding_apply_patch")
+        self.assertEqual(
+            "null",
+            apply_patch.output_schema["properties"]["data"]["type"],
+        )
+
     def test_coding_descriptors_match_policy_without_importing_sdk_modules(self) -> None:
         policy = json.loads(
             (
