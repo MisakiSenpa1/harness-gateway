@@ -3001,3 +3001,57 @@ review_status: pending-chatgpt-review
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## 2026-08-21 final bootstrap candidate integration
+
+- Created `task/final-bootstrap-completion` from exact E4 commit
+  `5f14ebc590efaf64189c25de2b4238902be5be48`.  The branch includes the
+  exact-origin CORS source correction from `de749755d06f67cee14333462eed37e6d862632e`
+  (integrated as `7b23a7d`) while retaining the documented fixed-domain
+  browser behavior from `6fa5198aebda75ec07027a376b0946db4e7d0369`.
+- Rebound the closed Harness-facing wrapper projections to the observed Coding
+  Tools MCP 0.2.2 contract: path/glob file and search inputs, staged/unstaged
+  Git diff inputs, ref/max_count and rev Git fields, bounded image input, and
+  the opaque session-output reference translation.  The reviewed policy digest
+  is `e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717`;
+  the retained observed runtime catalog lock remains
+  `219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd`.
+- Added durable downstream OAuth client registration facts in an additive
+  SQLite registry table.  Core gateway storage remains schema 9 and migration
+  `0009_execution_sessions.sql` remains immutable.  Registration persists only
+  fixed public client metadata; bearer material, authorization codes, refresh
+  values, PKCE material, and secrets remain process-local.
+- Enabled public metadata/challenges only for the E4 runtime scopes
+  `coding.mutate`, `coding.read`, `coding.session`, and `harness.read`; the
+  E4 registry still contains its closed 21-wrapper surface.
+- Built an independent Coding Tools source candidate
+  `task/harness-backend-mode` at `4fa87ec39a39363d6c638ce0e25978ed55eeffb6`.
+  It adds opt-in Harness Backend Mode without changing its default standalone
+  behavior or the deployed Coding Tools MCP process.  Its local branch is
+  retained separately while final publication is verified.
+- Final local verification at this integration point: focused Gateway/OAuth/
+  wrapper/catalog matrices passed; complete deterministic suite passed
+  `686` tests with one existing Windows directory-link privilege skip;
+  `compileall`, `git diff --check`, and repository fsck passed.
+- The thin VPS Candidate B remains isolated from stable A: it uses a copied
+  candidate SQLite database, the preserved observed catalog lock, and a
+  source overlay rooted in the exact E4 materialized source.  Canary health,
+  fixed-origin CORS/discovery, invalid-bearer MCP, durable DCR restart, and
+  failure isolation against stable A were exercised before fixed-domain
+  promotion.  Public authenticated MCP verification is recorded only after
+  the separate candidate promotion step.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+base_commit: 5f14ebc590efaf64189c25de2b4238902be5be48
+implementation_scope: final-bootstrap-e4-cors-contract-oauth-candidate
+database_schema_version: 9
+catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
+catalog_lock_sha256: 219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+permanent_refs_moved: false
+experiment_eligible: false
+v4_enabled: false
+~~~

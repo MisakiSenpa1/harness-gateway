@@ -2109,3 +2109,55 @@ security_impact: opaque task/principal/root/owner-bound session handles, fresh c
 known_environment_skip: one existing Windows directory-link privilege fixture
 remaining_work: final verification, scoped task-branch commit and push, then isolated Gateway rollout and fixed-origin public verification
 ~~~
+
+## Final bootstrap candidate (2026-08-21)
+
+`task/final-bootstrap-completion` is the isolated final bootstrap branch from
+exact E4 base `5f14ebc590efaf64189c25de2b4238902be5be48`.  It integrates the
+fixed public-origin browser CORS source correction, exact Coding Tools MCP
+0.2.2 projection repair, restart-safe downstream OAuth registration storage,
+and the narrow E4 public scope metadata/challenge correction.  The branch does
+not add V4, delegation, agent/model loops, a filesystem/shell runtime, or a
+second authority model.
+
+E4 remains schema 9 through the immutable `0009_execution_sessions.sql`.
+Downstream OAuth registration uses a separate additive bounded SQLite table and
+does not change the core schema marker or retain tokens, codes, PKCE values, or
+secrets.  The current reviewed policy digest is
+`e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717`; the
+owner-observed Coding Tools lock remains exactly
+`219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd`.
+
+Stable A remains untouched on its original source and schema-8 database.
+Candidate B is an isolated overlay/source+database process with independent
+ports and a rollback route that preserves the original A database rather than
+downgrading a schema-9 database.  Canary gates verify schema 9/E4, authority
+readiness, the real lock, fixed-origin CORS/OAuth metadata, unauthenticated
+challenge behavior, durable dynamic registration after restart, and failure
+isolation.  Fixed-domain authenticated MCP/tool lifecycle verification is a
+separate promotion gate and must be reported from observed results.
+
+An independent Coding Tools MCP candidate is retained at
+`task/harness-backend-mode` commit
+`4fa87ec39a39363d6c638ce0e25978ed55eeffb6`.  It is opt-in and leaves the live
+Coding Tools MCP process/configuration untouched; it bypasses only designated
+secondary business permission gates while retaining confinement.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+base_commit: 5f14ebc590efaf64189c25de2b4238902be5be48
+implementation_present: true
+implementation_scope: final-bootstrap-e4-cors-contract-oauth-candidate
+database_schema_version: 9
+gateway_wrapper_count_when_e4_enabled: 21
+catalog_lock_sha256: 219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd
+coding_tools_backend_mode_commit: 4fa87ec39a39363d6c638ce0e25978ed55eeffb6
+coding_tools_mcp_modified: false
+permanent_refs_moved: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+remaining_work: final source publication, fixed-domain candidate promotion, authenticated MCP verification, and rollback evidence
+~~~
