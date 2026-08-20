@@ -275,6 +275,15 @@ class GatewayMCPFacadeTests(unittest.TestCase):
             enable_e4=True,
         )
         facade = GatewayMCPFacade(service=service, verifier=self.verifier)
+        self.assertEqual(
+            (
+                "coding.mutate",
+                "coding.read",
+                "coding.session",
+                "harness.read",
+            ),
+            facade._required_scopes,
+        )
 
         async def exercise() -> tuple[object, object, object]:
             authentication = self.case.authentication()

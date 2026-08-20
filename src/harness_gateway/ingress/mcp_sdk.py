@@ -78,6 +78,9 @@ _CORS_ALLOW_HEADERS = (
 _AUTHENTICATION = contextvars.ContextVar[IngressAuthentication | None](
     "harness_gateway_ingress_authentication", default=None
 )
+_PUBLIC_INGRESS_SCOPES = frozenset(
+    {"coding.mutate", "coding.read", "coding.session", "harness.read"}
+)
 
 
 class _IngressBoundExceeded(ValueError):
@@ -241,6 +244,18 @@ class GatewayMCPFacade:
             raise ValidationError("verifier", "must be RFC7662TokenVerifier")
         self.service = service
         self.verifier = verifier
+        self._required_scopes = tuple(
+            sorted(
+                {
+                    scope
+                    for descriptor in service.registry.descriptors
+                    for scope in descriptor.required_scopes
+                    if scope in _PUBLIC_INGRESS_SCOPES
+                }
+            )
+        )
+        if not self._required_scopes:
+            raise ValidationError("service", "must expose at least one required scope")
         self.server = Server(
             "harness-gateway",
             version="0.1.0",
@@ -283,7 +298,7 @@ class GatewayMCPFacade:
         authentication = _AUTHENTICATION.get()
         if authentication is None:
             challenge = build_bearer_challenge(
-                self.verifier.config, ("coding.read", "harness.read")
+                self.verifier.config, self._required_scopes
             )
             return _error_result(
                 IngressFailureCode.UNAUTHENTICATED.value,
@@ -305,7 +320,7 @@ class GatewayMCPFacade:
                         params.name
                     ).required_scopes
                 except IngressError:
-                    required = ("coding.read", "harness.read")
+                    required = self._required_scopes
                 challenge = build_bearer_challenge(
                     self.verifier.config,
                     required,
@@ -328,7 +343,7 @@ class GatewayMCPFacade:
         auth = AuthSettings(
             issuer_url=self.verifier.config.issuer,
             resource_server_url=self.verifier.config.audience,
-            required_scopes=["coding.read", "harness.read"],
+            required_scopes=list(self._required_scopes),
         )
         app = self.server.streamable_http_app(
             streamable_http_path=resource.path,
