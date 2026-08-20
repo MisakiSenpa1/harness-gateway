@@ -284,6 +284,10 @@ class GatewayMCPFacadeTests(unittest.TestCase):
             ),
             facade._required_scopes,
         )
+        protected = facade.asgi_app(
+            IngressHTTPConfig(allowed_origins=("https://chatgpt.com",))
+        )
+        self.assertEqual(facade._required_scopes, protected._required_scopes)
 
         async def exercise() -> tuple[object, object, object]:
             authentication = self.case.authentication()

@@ -359,6 +359,7 @@ class GatewayMCPFacade:
             verifier=self.verifier,
             mcp_path=resource.path,
             allowed_origins=http.allowed_origins,
+            required_scopes=self._required_scopes,
         )
 
 
@@ -456,6 +457,7 @@ class BoundedAuthenticatedASGI:
         verifier: RFC7662TokenVerifier,
         mcp_path: str,
         allowed_origins: tuple[str, ...] = (),
+        required_scopes: tuple[str, ...] = ("coding.read", "harness.read"),
     ) -> None:
         self._app = app
         self._verifier = verifier
@@ -463,6 +465,9 @@ class BoundedAuthenticatedASGI:
         self._allowed_origins = frozenset(
             origin.encode("utf-8") for origin in allowed_origins
         )
+        if not required_scopes or tuple(sorted(set(required_scopes))) != required_scopes:
+            raise ValidationError("required_scopes", "must be sorted and unique")
+        self._required_scopes = required_scopes
         self._limiter = _IngressLimiter()
 
     async def __call__(self, scope: Mapping[str, object], receive, send) -> None:
@@ -564,7 +569,7 @@ class BoundedAuthenticatedASGI:
                         IngressFailureCode.UNAUTHENTICATED.value,
                         challenge=build_bearer_challenge(
                             self._verifier.config,
-                            ("coding.read", "harness.read"),
+                            self._required_scopes,
                         ),
                     )
                     return
@@ -590,7 +595,7 @@ class BoundedAuthenticatedASGI:
                             IngressFailureCode.UNAUTHENTICATED.value,
                             challenge=build_bearer_challenge(
                                 self._verifier.config,
-                                ("coding.read", "harness.read"),
+                                self._required_scopes,
                             ),
                         )
                     return
