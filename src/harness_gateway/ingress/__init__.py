@@ -1,6 +1,21 @@
 """Transport-independent inbound Gateway contracts and wrapper policy."""
 
 from .auth import RFC7662TokenVerifier, TokenIntrospector
+from .downstream_oauth_registry import (
+    DOWNSTREAM_OAUTH_REGISTRY_BUSY_TIMEOUT_MS,
+    DOWNSTREAM_OAUTH_REGISTRY_SCHEMA_VERSION,
+    MAX_DOWNSTREAM_OAUTH_CLIENTS,
+    MAX_DOWNSTREAM_OAUTH_CLIENT_ID_BYTES,
+    MAX_DOWNSTREAM_OAUTH_CLIENT_NAME_BYTES,
+    MAX_DOWNSTREAM_OAUTH_REDIRECT_URIS_PER_CLIENT,
+    MAX_DOWNSTREAM_OAUTH_REDIRECT_URIS_PER_REGISTRATION,
+    MAX_DOWNSTREAM_OAUTH_REDIRECT_URI_BYTES,
+    DownstreamOAuthClientRegistration,
+    DownstreamOAuthRegistry,
+    DownstreamOAuthRegistryError,
+    DownstreamOAuthRegistryStorageError,
+    DownstreamOAuthRegistryValidationError,
+)
 from .introspection import (
     HTTPXIntrospectionPostBackend,
     InMemoryMTLSClientIdentityProvider,
@@ -95,7 +110,20 @@ __all__ = [
     "INGRESS_ENVELOPE_VALUE_ALLOWANCE",
     "INGRESS_IDENTITY_SCHEMA_VERSION",
     "INGRESS_TOKEN_OBSERVATION_SCHEMA_VERSION",
+    "DOWNSTREAM_OAUTH_REGISTRY_SCHEMA_VERSION",
+    "DOWNSTREAM_OAUTH_REGISTRY_BUSY_TIMEOUT_MS",
+    "DownstreamOAuthClientRegistration",
+    "DownstreamOAuthRegistry",
+    "DownstreamOAuthRegistryError",
+    "DownstreamOAuthRegistryStorageError",
+    "DownstreamOAuthRegistryValidationError",
     "MAX_BEARER_TOKEN_BYTES",
+    "MAX_DOWNSTREAM_OAUTH_CLIENTS",
+    "MAX_DOWNSTREAM_OAUTH_CLIENT_ID_BYTES",
+    "MAX_DOWNSTREAM_OAUTH_CLIENT_NAME_BYTES",
+    "MAX_DOWNSTREAM_OAUTH_REDIRECT_URIS_PER_CLIENT",
+    "MAX_DOWNSTREAM_OAUTH_REDIRECT_URIS_PER_REGISTRATION",
+    "MAX_DOWNSTREAM_OAUTH_REDIRECT_URI_BYTES",
     "MAX_INGRESS_AUTH_SECONDS",
     "MAX_INGRESS_BODY_SECONDS",
     "MAX_INGRESS_BODY_BYTES",
