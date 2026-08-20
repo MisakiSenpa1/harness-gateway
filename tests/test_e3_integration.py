@@ -130,9 +130,23 @@ class _SessionCatalogBackend(_ObservedCatalogBackend):
             }
             text = f"started {raw_session_id}"
         elif name == "read_output":
-            if not isinstance(arguments, dict) or arguments.get("session_id") not in self._session_state["ids"]:
-                raise AssertionError("read_output did not receive the raw owned session")
-            structured = {"output": "bounded-output", "running": True}
+            raw_output_refs = {
+                f"session:{session_id}:stdout"
+                for session_id in self._session_state["ids"]
+            }
+            if (
+                not isinstance(arguments, dict)
+                or arguments.get("output_ref") not in raw_output_refs
+                or arguments.get("limit") != 128
+            ):
+                raise AssertionError("read_output did not receive the owned output reference")
+            structured = {
+                "content": "bounded-output",
+                "output_ref": arguments["output_ref"],
+                "running": True,
+                "stream": "stdout",
+                "stream_output_ref": arguments["output_ref"],
+            }
             text = "bounded-output"
         elif name == "kill_session":
             if not isinstance(arguments, dict) or arguments.get("session_id") not in self._session_state["ids"]:
@@ -753,6 +767,17 @@ class GatewayE3IntegrationTests(unittest.TestCase):
             )
             self.assertFalse(read.is_error)
             self.assertEqual("bounded-output", read.content[0].text)
+            read_data = json.loads(read.structured_content_json or "null")["data"]
+            self.assertEqual(
+                {
+                    "content": "bounded-output",
+                    "running": True,
+                    "stream": "stdout",
+                    "stream_output_ref": f"session:{handle}:stdout",
+                },
+                read_data,
+            )
+            self.assertNotIn(raw_ids[0], json.dumps(read_data, sort_keys=True))
             killed = asyncio.run(
                 service.call(
                     authentication,
@@ -880,7 +905,11 @@ class GatewayE3IntegrationTests(unittest.TestCase):
                 ["exec_command", "read_output", "kill_session", "exec_command"],
                 [call["name"] for call in calls],
             )
-            self.assertEqual(raw_ids[0], calls[1]["arguments"]["session_id"])
+            self.assertEqual(
+                f"session:{raw_ids[0]}:stdout",
+                calls[1]["arguments"]["output_ref"],
+            )
+            self.assertEqual(128, calls[1]["arguments"]["limit"])
             self.assertEqual(raw_ids[0], calls[2]["arguments"]["session_id"])
 
 

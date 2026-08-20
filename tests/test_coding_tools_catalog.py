@@ -71,6 +71,11 @@ def _tool(name: str, **overrides: object) -> dict[str, object]:
         properties = {
             field: {} for field in wrapper.upstream_argument_fields
         }
+        if any(
+            item.transform is ArgumentTransform.GIT_DIFF_MODE_TO_FLAGS
+            for item in wrapper.argument_projection
+        ):
+            properties["unstaged"] = {}
     value: dict[str, object] = {
         "name": name,
         "inputSchema": {"type": "object", "properties": properties},
@@ -254,9 +259,56 @@ class PackagedPolicyTests(unittest.TestCase):
         self.assertEqual("cmd", command.argument_projection[0].upstream_name)
         session = policy.wrapper("coding_read_output")
         self.assertEqual(
-            ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID,
+            ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_OUTPUT_REF,
             session.argument_projection[1].transform,
         )
+        self.assertEqual("output_ref", session.argument_projection[1].upstream_name)
+
+    def test_ctm_022_descriptor_field_sets_cover_every_closed_projection(self) -> None:
+        # Captured from the live coding-tools-mcp 0.2.2 registry.  These are
+        # descriptor field names only: Harness remains intentionally narrower.
+        actual = {
+            "apply_patch": {"dry_run", "patch"},
+            "check_exec_environment": set(),
+            "exec_command": {
+                "cmd", "cwd", "env", "max_output_bytes", "preview_bytes",
+                "stdin", "timeout_ms", "tty", "verbosity", "workdir",
+                "yield_time_ms",
+            },
+            "git_blame": {"end_line", "max_lines", "path", "rev", "start_line"},
+            "git_diff": {
+                "context_lines", "max_bytes", "path", "paths", "staged", "unstaged",
+            },
+            "git_log": {"max_count", "path", "ref", "skip"},
+            "git_show": {"context_lines", "include_diff", "max_bytes", "path", "paths", "rev"},
+            "git_status": {"include_untracked", "max_entries", "path"},
+            "kill_session": {
+                "max_output_bytes", "preview_bytes", "session_id", "signal", "verbosity", "wait_ms",
+            },
+            "list_dir": {
+                "include_hidden", "include_ignored", "max_depth", "max_entries", "path", "recursive", "sort",
+            },
+            "list_files": {
+                "exclude_patterns", "glob", "include_hidden", "include_ignored", "max_results", "path", "patterns", "sort",
+            },
+            "read_file": {"encoding", "end_line", "max_bytes", "max_lines", "path", "start_line"},
+            "read_output": {"limit", "offset", "output_ref", "stream"},
+            "search_text": {
+                "case_sensitive", "context_lines", "exclude_globs", "glob", "include_globs", "max_preview_bytes", "max_results", "path", "query", "regex",
+            },
+            "server_info": set(),
+            "view_image": {"auto_resize", "max_bytes", "max_height", "max_width", "path"},
+        }
+        for wrapper in load_catalog_policy().wrappers:
+            with self.subTest(wrapper=wrapper.wrapper_name):
+                projected = set(wrapper.upstream_argument_fields)
+                if wrapper.wrapper_name == "coding_git_diff":
+                    self.assertIs(
+                        ArgumentTransform.GIT_DIFF_MODE_TO_FLAGS,
+                        wrapper.argument_projection[0].transform,
+                    )
+                    projected.add("unstaged")
+                self.assertTrue(projected.issubset(actual[wrapper.upstream_tool_name]))
 
     def test_complete_nonexecution_policy_is_fail_closed_for_mutation(self) -> None:
         policy = load_catalog_policy()
@@ -915,6 +967,43 @@ class CodingToolsBindingProviderTests(unittest.TestCase):
         )
         self.assertEqual("1E+1000000", str(projected["max_bytes"]))
         self.assertEqual("README.md", projected["path"])
+
+    def test_git_diff_mode_becomes_exact_ctm_022_boolean_flags(self) -> None:
+        provider, _observation, _lock, _observer = self._fixture()
+        wrapper = provider.policy.wrapper("coding_git_diff")
+        self.assertEqual(
+            {"path": "src", "staged": True, "unstaged": False},
+            provider.project_arguments(wrapper, '{"mode":"staged","path":"src"}'),
+        )
+        self.assertEqual(
+            {"path": "src", "staged": False, "unstaged": True},
+            provider.project_arguments(wrapper, '{"mode":"worktree","path":"src"}'),
+        )
+
+    def test_git_diff_catalog_requires_both_generated_boolean_fields(self) -> None:
+        policy = load_catalog_policy()
+        tools = _full_tools()
+        diff = next(item for item in tools if item["name"] == "git_diff")
+        schema = diff["inputSchema"]
+        assert isinstance(schema, dict)
+        properties = schema["properties"]
+        assert isinstance(properties, dict)
+        del properties["unstaged"]
+        accumulator = _accumulator(policy=policy)
+        accumulator.add_page(_page(tools))
+        observation = accumulator.finish()
+        provider = CodingToolsBindingProvider(
+            policy=policy,
+            lock=_observed_lock(observation),
+            catalog_observer=self._Observer(observation),
+            workspace_root_sha256="f" * 64,
+        )
+        with self.assertRaises(ToolBrokerError) as rejected:
+            provider.resolve(
+                "coding_git_diff",
+                operation_task_id="00000000-0000-4000-8000-000000000001",
+            )
+        self.assertIs(ToolFailureCode.CATALOG_DRIFT, rejected.exception.code)
 
     def test_binding_rejects_unprojected_required_upstream_field(self) -> None:
         policy = load_catalog_policy()

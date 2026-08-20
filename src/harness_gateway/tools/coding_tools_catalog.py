@@ -45,7 +45,7 @@ LEGACY_PROTOCOL_VERSION = "2025-11-25"
 MODERN_PROFILE_ID = "modern_2026_07_28"
 MODERN_PROTOCOL_VERSION = "2026-07-28"
 REVIEWED_CODING_TOOLS_POLICY_SHA256 = (
-    "d6eac5a9e54d860ba0cfe0dc5d976df5378262fbea4962a8ebd20dbd1f748d83"
+    "e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717"
 )
 
 MAX_CATALOG_TOOLS = 256
@@ -146,6 +146,10 @@ class ArgumentTransform(str, Enum):
     SESSION_HANDLE_TO_UPSTREAM_SESSION_ID = (
         "session_handle_to_upstream_session_id"
     )
+    SESSION_HANDLE_TO_UPSTREAM_OUTPUT_REF = (
+        "session_handle_to_upstream_output_ref"
+    )
+    GIT_DIFF_MODE_TO_FLAGS = "git_diff_mode_to_flags"
 
 
 def _malformed(detail: str) -> CatalogGateError:
@@ -404,6 +408,16 @@ class WrapperPolicy:
     @property
     def upstream_argument_fields(self) -> tuple[str, ...]:
         return tuple(item.upstream_name for item in self.argument_projection)
+
+
+def _projected_upstream_fields(
+    projection: ArgumentProjection,
+) -> tuple[str, ...]:
+    """Return every upstream field emitted by one closed local projection."""
+
+    if projection.transform is ArgumentTransform.GIT_DIFF_MODE_TO_FLAGS:
+        return ("staged", "unstaged")
+    return (projection.upstream_name,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1763,7 +1777,11 @@ class CodingToolsBindingProvider:
             properties = schema.get("properties", {})
             if not isinstance(properties, dict):
                 raise ValueError("input schema properties must be an object")
-            projected = frozenset(wrapper.upstream_argument_fields)
+            projected = frozenset(
+                field_name
+                for projection in wrapper.argument_projection
+                for field_name in _projected_upstream_fields(projection)
+            )
             if not projected.issubset(properties):
                 raise ValueError("input schema omits a projected field")
             required = schema.get("required", ())
@@ -1806,20 +1824,29 @@ class CodingToolsBindingProvider:
             wrapper.local_argument_fields
         ):
             raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS)
+        supported_transforms = {
+            ArgumentTransform.IDENTITY,
+            ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID,
+            ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_OUTPUT_REF,
+            ArgumentTransform.GIT_DIFF_MODE_TO_FLAGS,
+        }
         if any(
-            projection.transform
-            not in {
-                ArgumentTransform.IDENTITY,
-                ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID,
-            }
+            projection.transform not in supported_transforms
             for projection in wrapper.argument_projection
         ):
             raise ToolBrokerError(ToolFailureCode.INVALID_TOOL)
-        projected = {
-            projection.upstream_name: value[projection.local_name]
-            for projection in wrapper.argument_projection
-            if projection.local_name in value
-        }
+        projected: dict[str, object] = {}
+        for projection in wrapper.argument_projection:
+            if projection.local_name not in value:
+                continue
+            item = value[projection.local_name]
+            if projection.transform is ArgumentTransform.GIT_DIFF_MODE_TO_FLAGS:
+                if not isinstance(item, str) or item not in {"staged", "worktree"}:
+                    raise ToolBrokerError(ToolFailureCode.INVALID_ARGUMENTS)
+                projected["staged"] = item == "staged"
+                projected["unstaged"] = item == "worktree"
+                continue
+            projected[projection.upstream_name] = item
         if catalog_tool is not None:
             _schema, validator = self._input_schema(wrapper, catalog_tool)
             try:

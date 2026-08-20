@@ -304,6 +304,72 @@ class GatewayWrapperRegistryTests(unittest.TestCase):
             dict(call.local_arguments), json.loads(call.arguments_json)
         )
 
+    def test_ctm_022_local_field_names_translate_without_widening_gateway_api(self) -> None:
+        session_handle = "33333333-3333-4333-8333-333333333333"
+        cases = (
+            (
+                self.registry,
+                "coding_list_files",
+                {"max_results": 17, "pattern": "**/*.py", "root": "src"},
+                {"glob": "**/*.py", "max_results": 17, "path": "src"},
+            ),
+            (
+                self.registry,
+                "coding_search_text",
+                {"include_glob": "**/*.py", "max_results": 19, "query": "needle", "root": "src"},
+                {"glob": "**/*.py", "max_results": 19, "path": "src", "query": "needle"},
+            ),
+            (
+                self.registry,
+                "coding_git_diff",
+                {"mode": "staged", "path": "src"},
+                {"path": "src", "staged": "staged"},
+            ),
+            (
+                self.registry,
+                "coding_git_log",
+                {"limit": 7, "path": "src", "revision": "HEAD"},
+                {"max_count": 7, "path": "src", "ref": "HEAD"},
+            ),
+            (
+                self.registry,
+                "coding_git_show",
+                {"path": "src", "revision": "HEAD"},
+                {"path": "src", "rev": "HEAD"},
+            ),
+            (
+                self.registry,
+                "coding_git_blame",
+                {"end_line": 12, "path": "src/harness_gateway/server.py", "revision": "HEAD", "start_line": 1},
+                {"end_line": 12, "path": "src/harness_gateway/server.py", "rev": "HEAD", "start_line": 1},
+            ),
+            (
+                self.registry,
+                "coding_view_image",
+                {"max_decoded_bytes": 4096, "path": "assets/diagram.png"},
+                {"max_bytes": 4096, "path": "assets/diagram.png"},
+            ),
+            (
+                build_gateway_wrapper_registry(enable_e4=True),
+                "coding_read_output",
+                {"max_bytes": 128, "session_handle": session_handle},
+                {"limit": 128, "output_ref": session_handle},
+            ),
+        )
+        for registry, name, local, expected in cases:
+            with self.subTest(name=name):
+                common = (
+                    _common()
+                    if name != "coding_read_output"
+                    else {
+                        key: value
+                        for key, value in _common().items()
+                        if key != "retry_of_invocation_id"
+                    }
+                )
+                call = registry.validate(name, common | local)
+                self.assertEqual(expected, dict(call.upstream_arguments))
+
     def test_local_wrappers_reject_unknown_or_missing_fields(self) -> None:
         for arguments in (
             _common(),
@@ -378,7 +444,7 @@ class GatewayWrapperRegistryTests(unittest.TestCase):
             _common() | {"revision": "HEAD", "limit": 100, "path": "."},
         )
         self.assertEqual(
-            {"limit": 100, "path": ".", "revision": "HEAD"},
+            {"max_count": 100, "path": ".", "ref": "HEAD"},
             dict(valid.upstream_arguments),
         )
         for limit in (0, 101, True):

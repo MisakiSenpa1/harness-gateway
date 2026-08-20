@@ -532,11 +532,11 @@ def _descriptor(
 
 
 def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescriptor, ...]:
-    revision = lambda required=True: _text_field(
+    revision = lambda required=True, upstream_name="rev": _text_field(
         "revision",
         64,
         required=required,
-        upstream_name="revision",
+        upstream_name=upstream_name,
         validator=validate_git_revision,
     )
     e3_descriptors = (
@@ -734,11 +734,11 @@ def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescripto
             "List bounded task-relative files matching one local pattern.",
             "coding.read",
             (
-                _path_field("root", allow_root=True, upstream_name="root"),
+                _path_field("root", allow_root=True, upstream_name="path"),
                 _text_field(
                     "pattern",
                     MAX_WRAPPER_GLOB_BYTES,
-                    upstream_name="pattern",
+                    upstream_name="glob",
                     validator=_canonical_glob,
                 ),
                 _integer_field(
@@ -759,12 +759,12 @@ def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescripto
             "coding.read",
             (
                 _text_field("query", MAX_WRAPPER_QUERY_BYTES, upstream_name="query"),
-                _path_field("root", allow_root=True, upstream_name="root"),
+                _path_field("root", allow_root=True, upstream_name="path"),
                 _text_field(
                     "include_glob",
                     MAX_WRAPPER_GLOB_BYTES,
                     required=False,
-                    upstream_name="include_glob",
+                    upstream_name="glob",
                     validator=_canonical_glob,
                 ),
                 _integer_field(
@@ -798,7 +798,7 @@ def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescripto
                     "mode",
                     {"enum": ["staged", "worktree"], "type": "string"},
                     _enum("staged", "worktree"),
-                    upstream_name="mode",
+                    upstream_name="staged",
                 ),
                 _path_field("path", required=False, allow_root=True, upstream_name="path"),
             ),
@@ -812,9 +812,9 @@ def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescripto
             "Read bounded history from one exact revision and optional path.",
             "coding.read",
             (
-                revision(),
+                revision(upstream_name="ref"),
                 _path_field("path", required=False, allow_root=True, upstream_name="path"),
-                _integer_field("limit", 1, MAX_GIT_LOG_LIMIT, upstream_name="limit"),
+                _integer_field("limit", 1, MAX_GIT_LOG_LIMIT, upstream_name="max_count"),
             ),
             task_bound=True,
             upstream_tool_name="git_log",
@@ -864,7 +864,7 @@ def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescripto
                     "max_decoded_bytes",
                     1,
                     MAX_TOOL_CONTENT_ITEM_BYTES,
-                    upstream_name="max_decoded_bytes",
+                    upstream_name="max_bytes",
                 ),
             ),
             task_bound=True,
@@ -1020,12 +1020,12 @@ def _build_descriptors(*, enable_e4: bool = False) -> tuple[GatewayToolDescripto
             "Read bounded incremental output from one task-bound Gateway session.",
             "coding.session",
             (
-                _uuid_field("session_handle", upstream_name="session_id"),
+                _uuid_field("session_handle", upstream_name="output_ref"),
                 _integer_field(
                     "max_bytes",
                     1,
                     MAX_TOOL_RESULT_BYTES,
-                    upstream_name="max_bytes",
+                    upstream_name="limit",
                 ),
             ),
             task_bound=True,
@@ -1130,6 +1130,8 @@ def _verify_e2_policy(descriptors: tuple[GatewayToolDescriptor, ...]) -> None:
             or item.get("transform") not in {
                 "identity",
                 "session_handle_to_upstream_session_id",
+                "session_handle_to_upstream_output_ref",
+                "git_diff_mode_to_flags",
             }
             or not isinstance(item.get("local_name"), str)
             or not isinstance(item.get("upstream_name"), str)

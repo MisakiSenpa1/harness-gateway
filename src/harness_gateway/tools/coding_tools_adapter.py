@@ -761,7 +761,10 @@ class CodingToolsAdapter:
                         item
                         for item in plan.wrapper.argument_projection
                         if item.transform
-                        is ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID
+                        in {
+                            ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID,
+                            ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_OUTPUT_REF,
+                        }
                     )
                     if transformed:
                         if (
@@ -774,9 +777,17 @@ class CodingToolsAdapter:
                         handle = projected.get(projection.upstream_name)
                         if not isinstance(handle, str):
                             raise ValueError("session handle is unavailable")
-                        projected[projection.upstream_name] = self._session_resolver(
+                        raw_session_id = self._session_resolver(
                             handle,
                             invocation.operation_task_id,
+                        )
+                        if not isinstance(raw_session_id, str) or not raw_session_id:
+                            raise ValueError("session runtime is unavailable")
+                        projected[projection.upstream_name] = (
+                            raw_session_id
+                            if projection.transform
+                            is ArgumentTransform.SESSION_HANDLE_TO_UPSTREAM_SESSION_ID
+                            else f"session:{raw_session_id}:stdout"
                         )
                     called = await client.call_tool(
                         plan.wrapper.upstream_tool_name, projected
