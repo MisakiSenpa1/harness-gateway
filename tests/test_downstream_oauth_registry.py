@@ -108,6 +108,28 @@ class DownstreamOAuthRegistryTests(unittest.TestCase):
             with self.assertRaises(DownstreamOAuthRegistryValidationError):
                 registry.register(_registration(client_name="different client"))
 
+    def test_repeated_valid_registrations_accumulate_beyond_one_dcr_request(
+        self,
+    ) -> None:
+        """The durable per-client limit is independent of an eight-URI DCR request."""
+        with DownstreamOAuthRegistry(self.database_path) as registry:
+            registry.register(
+                _registration(
+                    redirects=tuple(
+                        f"https://chatgpt.com/callback-{index}" for index in range(8)
+                    )
+                )
+            )
+            stored = registry.register(
+                _registration(redirects=("https://chatgpt.com/callback-8",))
+            )
+            self.assertEqual(9, len(stored.redirect_uris))
+            self.assertTrue(
+                registry.is_registered_redirect(
+                    CLIENT_ID, "https://chatgpt.com/callback-8"
+                )
+            )
+
     def test_invalid_registration_fails_before_a_durable_row_is_written(self) -> None:
         with self.assertRaises(DownstreamOAuthRegistryValidationError):
             _registration(redirects=("https://chatgpt.com/callback#fragment",))
