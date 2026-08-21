@@ -2196,3 +2196,35 @@ permanent_refs_moved: false
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Current Candidate B real-DCR compatibility result (2026-08-21)
+
+The first real DCR capture identified one narrow persistence defect: Candidate
+B's durable fixed-client registry rejected a legal later `client_name` because
+it treated display metadata as an immutable authorization profile field.  The
+captured safe shape retained no display label; it established only a nonempty
+seven-byte string together with the existing closed grant, response,
+token-auth, and exact redirect profile.
+
+The correction removes `client_name` from the durable authorization-profile
+equality check and persists the current already-validated bounded display name
+when the same fixed client registers again.  Grant types, response types,
+token-endpoint authentication, redirect validation, exact redirect admission,
+per-client redirect capacity, client identifier, creation time, storage schema
+9, and token semantics remain unchanged.  The temporary rejection diagnostic
+is removed after this root-cause capture; the deterministic regression uses a
+non-secret seven-byte placeholder to preserve the captured shape without
+retaining the real display label.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-b-real-dcr-client-name-compatibility-only
+database_schema_version: 9
+temporary_diagnostic: removed-after-real-capture
+real_dcr_root_cause: durable client_name profile conflict
+coding_tools_mcp_modified: false
+permanent_refs_moved: false
+experiment_eligible: false
+v4_enabled: false
+~~~

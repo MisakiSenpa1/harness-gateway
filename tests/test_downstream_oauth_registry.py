@@ -27,6 +27,10 @@ CHATGPT_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
 LOOPBACK_REDIRECT = "http://127.0.0.1:47123/callback"
 UNREGISTERED_REDIRECT = "https://chatgpt.com/not-registered"
 CREATED_AT = 1_785_000_000
+# The real DCR diagnostic intentionally retained only the client-name UTF-8
+# length.  This non-secret placeholder preserves that observed seven-byte
+# metadata shape without retaining the real client display label.
+CAPTURED_DCR_CLIENT_NAME = "Display"
 
 
 def _registration(
@@ -88,16 +92,29 @@ class DownstreamOAuthRegistryTests(unittest.TestCase):
                 restarted.is_registered_redirect("other-client", CHATGPT_REDIRECT)
             )
 
-    def test_repeat_registration_unions_redirects_without_replacing_profile(
+    def test_captured_dcr_shape_refreshes_display_name_and_persists_restart(
         self,
     ) -> None:
+        self.assertEqual(7, len(CAPTURED_DCR_CLIENT_NAME.encode("utf-8")))
         with DownstreamOAuthRegistry(self.database_path) as registry:
             registry.register(_registration())
-            stored = registry.register(_registration(redirects=(LOOPBACK_REDIRECT,)))
+            stored = registry.register(
+                _registration(
+                    redirects=(LOOPBACK_REDIRECT,),
+                    client_name=CAPTURED_DCR_CLIENT_NAME,
+                )
+            )
             self.assertEqual(
                 tuple(sorted((CHATGPT_REDIRECT, LOOPBACK_REDIRECT))),
                 stored.redirect_uris,
             )
+            self.assertEqual(CAPTURED_DCR_CLIENT_NAME, stored.client_name)
+            self.assertEqual(CREATED_AT, stored.created_at)
+            self.assertEqual(
+                ("authorization_code", "refresh_token"), stored.grant_types
+            )
+            self.assertEqual(("code",), stored.response_types)
+            self.assertEqual("none", stored.token_endpoint_auth_method)
             self.assertTrue(
                 registry.is_registered_redirect(CLIENT_ID, CHATGPT_REDIRECT)
             )
@@ -105,8 +122,22 @@ class DownstreamOAuthRegistryTests(unittest.TestCase):
                 registry.is_registered_redirect(CLIENT_ID, LOOPBACK_REDIRECT)
             )
 
-            with self.assertRaises(DownstreamOAuthRegistryValidationError):
-                registry.register(_registration(client_name="different client"))
+        with DownstreamOAuthRegistry(self.database_path) as restarted:
+            restored = restarted.get(CLIENT_ID)
+            self.assertIsNotNone(restored)
+            assert restored is not None
+            self.assertEqual(CAPTURED_DCR_CLIENT_NAME, restored.client_name)
+            self.assertEqual(CREATED_AT, restored.created_at)
+            self.assertEqual(
+                tuple(sorted((CHATGPT_REDIRECT, LOOPBACK_REDIRECT))),
+                restored.redirect_uris,
+            )
+            self.assertTrue(
+                restarted.is_registered_redirect(CLIENT_ID, CHATGPT_REDIRECT)
+            )
+            self.assertFalse(
+                restarted.is_registered_redirect(CLIENT_ID, UNREGISTERED_REDIRECT)
+            )
 
     def test_repeated_valid_registrations_accumulate_beyond_one_dcr_request(
         self,

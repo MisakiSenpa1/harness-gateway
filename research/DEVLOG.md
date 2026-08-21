@@ -3093,3 +3093,38 @@ coding_tools_mcp_modified: false
 permanent_refs_moved: false
 experiment_eligible: false
 ~~~
+
+## 2026-08-21 Candidate B real-DCR compatibility fix
+
+- One real ChatGPT DCR rejection reached the temporary bounded diagnostic.  Its
+  safe shape had the closed authorization-code/refresh-token, code-response,
+  `none` token-auth profile, one HTTPS `chatgpt.com` redirect, and a nonempty
+  seven-byte client-name value.  The executed reason was
+  `durable_registration_profile_rejected`.
+- Root cause: the durable fixed-client registry incorrectly treated
+  `client_name` display metadata as immutable profile metadata.  The retained
+  public parser already accepts a bounded nonempty client name, and that value
+  has no effect on redirect admission, grants, response type, or token client
+  authentication.
+- The narrow correction preserves all authorization-profile comparisons and
+  exact redirect-union bounds, while allowing a legal later registration to
+  refresh and persist only the fixed client's bounded display name.  The
+  stored creation timestamp and all security-relevant profile fields remain
+  unchanged.
+- Replaced the temporary diagnostic source/test with a deterministic
+  seven-byte non-secret placeholder fixture.  It exercises the captured safe
+  shape, returned metadata, restart persistence, exact registered redirect
+  admission, unregistered redirect rejection, and malformed redirect
+  rejection without retaining the real display label.
+
+~~~text
+branch: task/final-bootstrap-completion
+scope: candidate-b-real-dcr-client-name-compatibility-only
+root_cause: durable registry treated legal client_name display metadata as immutable
+temporary_diagnostic: removed-from-final-source-and-runtime
+validation_semantics_changed: client_name is refreshable display metadata only
+real_dcr_capture: complete-safe-shape-only
+coding_tools_mcp_modified: false
+permanent_refs_moved: false
+experiment_eligible: false
+~~~

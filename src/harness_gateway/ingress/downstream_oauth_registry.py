@@ -387,15 +387,21 @@ class DownstreamOAuthRegistry:
         return None if row is None else cls._from_row(row)
 
     @staticmethod
-    def _same_profile(
+    def _same_authorization_profile(
         first: DownstreamOAuthClientRegistration,
         second: DownstreamOAuthClientRegistration,
     ) -> bool:
+        """Compare only metadata that constrains the fixed client profile.
+
+        ``client_name`` is bounded display metadata accepted by the retained
+        DCR parser.  It has no effect on redirect admission, grants, response
+        types, or token authentication, so a later legal registration may
+        refresh it for the fixed client identifier.
+        """
         return (
             first.grant_types == second.grant_types
             and first.response_types == second.response_types
             and first.token_endpoint_auth_method == second.token_endpoint_auth_method
-            and first.client_name == second.client_name
         )
 
     @staticmethod
@@ -411,6 +417,7 @@ class DownstreamOAuthRegistry:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(client_id) DO UPDATE SET
                 redirect_uris_json = excluded.redirect_uris_json,
+                client_name = excluded.client_name,
                 registration_sha256 = excluded.registration_sha256
             """,
             (
@@ -446,7 +453,7 @@ class DownstreamOAuthRegistry:
                         )
                     stored = registration
                 else:
-                    if not self._same_profile(current, registration):
+                    if not self._same_authorization_profile(current, registration):
                         raise DownstreamOAuthRegistryValidationError(
                             "client registration metadata conflicts"
                         )
@@ -461,7 +468,11 @@ class DownstreamOAuthRegistry:
                         raise DownstreamOAuthRegistryStorageError(
                             "downstream OAuth redirect capacity is exhausted"
                         )
-                    stored = replace(current, redirect_uris=redirects)
+                    stored = replace(
+                        current,
+                        redirect_uris=redirects,
+                        client_name=registration.client_name,
+                    )
                 self._write(connection, stored)
                 return stored
 
