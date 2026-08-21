@@ -2161,3 +2161,38 @@ experiment_eligible: false
 v4_enabled: false
 remaining_work: final source publication, fixed-domain candidate promotion, authenticated MCP verification, and rollback evidence
 ~~~
+
+## Current Candidate B real-DCR capture checkpoint (2026-08-21)
+
+The only active bootstrap blocker is a real ChatGPT dynamic-client
+registration rejection at Candidate B's `POST /oauth/register`.  The exact
+rejected metadata condition is not inferred from a synthetic request.  A
+temporary Candidate-B-only diagnostic now records, on rejected DCR requests
+only, a bounded allowlisted metadata shape and the retained parser's actual
+throw-site reason identifier.  It cannot log raw bodies, URI paths or queries,
+client identifiers, client-name content, headers, credentials, tokens, codes,
+PKCE values, secrets, or unknown metadata values.
+
+The source candidate adds only the pure formatter and its deterministic
+redaction tests.  The runtime hook is deployment-only because the retained
+OAuth parser lives in the preserved Candidate B glue rather than the source
+registry module.  It uses executed exception traceback sites and never changes
+parser conditions, redirect validation, durable registry behavior, OAuth token
+semantics, authority, E4, the catalog lock, Coding Tools MCP, or release
+architecture.  Candidate B has been restarted against the same schema-9
+database and is loopback healthy; it is waiting for one actual ChatGPT DCR
+request before any compatibility change or regression fixture is made.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-b-real-dcr-capture-diagnostic-only
+validation_semantics_changed: false
+diagnostic_lifetime: remove-after-first-real-rejection-root-cause
+candidate_b_loopback_health: ok
+real_dcr_capture: pending
+coding_tools_mcp_modified: false
+permanent_refs_moved: false
+experiment_eligible: false
+v4_enabled: false
+~~~

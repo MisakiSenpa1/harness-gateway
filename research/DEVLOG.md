@@ -3055,3 +3055,41 @@ permanent_refs_moved: false
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## 2026-08-21 Candidate B temporary real-DCR capture checkpoint
+
+- Kept the compatibility investigation strictly at the rejected downstream
+  `POST /oauth/register` boundary.  No OAuth validation rule, redirect-host
+  policy, durable-registration behavior, token flow, authority model, E4
+  surface, catalog, Coding Tools MCP, or release architecture changed.
+- Added a pure, bounded source formatter for an allowlisted rejection shape:
+  top-level field names; relevant JSON types; redirect count plus
+  scheme/hostname only; grant/response/auth-method literals; client-name UTF-8
+  byte length; and a fixed executed-branch reason ID.  It never formats a raw
+  body, URI path/query, client identifier, client-name content, headers,
+  tokens, codes, PKCE material, secrets, or unknown-field values.
+- Candidate B needs a deployment-only hook because the retained
+  `OAuthBroker.register()` parser and its actual throw sites are in the
+  preserved runtime glue, not in the source registry module.  The hook maps
+  only the retained exception traceback's reviewed parser site to a fixed
+  reason identifier; it does not reimplement or alter parser admission.
+- The isolated public Candidate B was restarted against its existing
+  schema-9 SQLite database.  Observed loopback health is `status=ok`,
+  `authority_ready=true`, `enable_e4=true`, and the retained real catalog-lock
+  digest.  Overlay import, fixed-origin CORS/discovery, and SQLite integrity
+  checks passed without issuing a DCR request.
+- No real ChatGPT DCR metadata has been captured and no compatibility rule has
+  been changed.  The temporary hook is to be removed immediately after the
+  first real rejection identifies the narrow regression fixture and fix.
+
+~~~text
+branch: task/final-bootstrap-completion
+base_commit: 5f14ebc590efaf64189c25de2b4238902be5be48
+scope: candidate-b-real-dcr-capture-diagnostic-only
+validation_semantics_changed: false
+real_dcr_capture: pending
+candidate_b_status: loopback-healthy-awaiting-real-dcr
+coding_tools_mcp_modified: false
+permanent_refs_moved: false
+experiment_eligible: false
+~~~
