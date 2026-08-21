@@ -3128,3 +3128,41 @@ coding_tools_mcp_modified: false
 permanent_refs_moved: false
 experiment_eligible: false
 ~~~
+
+## 2026-08-21 Catalog-lock regeneration support
+
+- Added a pure owner-operated conversion from a canonical `initialize` result
+  plus ordered canonical `tools/list` result pages to a complete observed
+  catalog lock.  The utility performs no network calls and accepts no bearer,
+  header, cookie, request-ID, or session input.
+- Moved the adapter's exact bounded connection-identity parser into the shared
+  catalog boundary so the runtime and offline regeneration path parse the same
+  legacy/modern server identity shape.
+- Observed lock serialization now uses the exact complete catalog identity,
+  including the current reviewed policy digest.  It reparses and verifies its
+  own bytes before returning them; the packaged lock remains unobserved and
+  fail-closed until an owner installs a separately verified observation.
+- Added a no-overwrite command surface:
+  `python -m harness_gateway.tools.catalog_lock_regeneration --capture CAPTURE.json --output LOCK.json`.
+  It writes only a canonical lock file and reports digests/counts, never raw
+  captured values.
+- Baseline catalog/adapter matrix passed `46/46`; modified catalog/adapter/
+  regeneration matrix passed `51/51`; `compileall` and `git diff --check`
+  passed.  The complete deterministic suite passed `691/691` with one
+  existing Windows directory-link privilege skip.  No policy, wrapper, OAuth,
+  authority, schema, live Gateway, or Coding Tools MCP configuration changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/catalog-lock-regeneration
+base_commit: fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2
+implementation_scope: offline-owner-observed-catalog-lock-regeneration-only
+catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
+runtime_wrapper_surface_changed: false
+database_schema_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

@@ -63,6 +63,7 @@ MAX_OUTBOUND_SCOPE_BYTES = 256
 _POLICY_RESOURCE = "coding-tools-vps.policy.json"
 _LOCK_RESOURCE = "coding-tools-vps.catalog.lock.json"
 _TOOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,128}\Z")
+_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo"
 _PROFILE_PROTOCOLS = MappingProxyType(
     {
         LEGACY_PROFILE_ID: LEGACY_PROTOCOL_VERSION,
@@ -632,6 +633,51 @@ class CatalogObservation:
         return tuple(tool.name for tool in self.tools)
 
 
+def parse_catalog_connection_identity(
+    canonical_json: str, *, profile_id: str
+) -> tuple[str, str, Mapping[str, object]]:
+    """Read the bounded server identity needed for one catalog observation.
+
+    The caller supplies only an already-canonical ``initialize``/discovery
+    result.  No transport, credential, or session state participates in this
+    parser, so an owner can reproduce the same identity offline from a saved
+    raw result value.
+    """
+
+    if not isinstance(canonical_json, str):
+        raise _malformed("connection metadata is invalid")
+    if not isinstance(profile_id, str) or profile_id not in _PROFILE_PROTOCOLS:
+        raise _malformed("connection profile is unknown")
+    value = parse_strict_json(
+        canonical_json.encode("utf-8"),
+        maximum_bytes=MAX_CATALOG_BYTES,
+        maximum_depth=MAX_SCHEMA_DEPTH + 8,
+        maximum_nodes=MAX_SCHEMA_NODES,
+        detail="connection metadata",
+    )
+    if _canonical_json(value) != canonical_json:
+        raise _malformed("connection metadata must be canonical")
+    if not isinstance(value, dict):
+        raise _malformed("connection metadata must be an object")
+    capabilities = value.get("capabilities")
+    if not isinstance(capabilities, dict) or not isinstance(
+        capabilities.get("tools"), dict
+    ):
+        raise _malformed("connection tools capability is missing")
+    if profile_id == LEGACY_PROFILE_ID:
+        server = value.get("serverInfo")
+    else:
+        meta = value.get("_meta")
+        server = meta.get(_SERVER_INFO_META_KEY) if isinstance(meta, dict) else None
+    if not isinstance(server, dict):
+        raise _malformed("connection server identity is missing")
+    name = server.get("name")
+    version = server.get("version")
+    if not isinstance(name, str) or not isinstance(version, str):
+        raise _malformed("connection server identity is invalid")
+    return name, version, cast(Mapping[str, object], capabilities["tools"])
+
+
 @dataclass(frozen=True, slots=True)
 class CatalogSessionBinding:
     """Ephemeral authentication/session identity for one catalog gate."""
@@ -707,6 +753,43 @@ class CatalogLock:
     @property
     def catalog_lock_sha256(self) -> str:
         return self.file_sha256
+
+
+def serialize_observed_catalog_lock(observation: CatalogObservation) -> bytes:
+    """Return one canonical observed-lock file for an exact observation.
+
+    This is deliberately an offline serialization boundary: callers must
+    obtain the initialize and complete ``tools/list`` values independently,
+    then feed those values through :class:`CatalogAccumulator`.  Credentials,
+    headers, and transport/session identifiers are neither accepted nor
+    represented in the resulting lock.
+    """
+
+    if not isinstance(observation, CatalogObservation):
+        raise ValueError("catalog observation is invalid")
+    value = {
+        "adapter_id": observation.adapter_id,
+        "catalog_lock_schema_version": 1,
+        "catalog_sha256": observation.catalog_sha256,
+        "endpoint": observation.endpoint,
+        "execution_target_id": observation.execution_target_id,
+        "observation_state": CatalogLockState.OBSERVED.value,
+        "policy_sha256": observation.policy_sha256,
+        "profile_id": observation.profile_id,
+        "protocol_version": observation.protocol_version,
+        "server": {
+            "name": observation.server_name,
+            "tools_capability": _parse_canonical_json(
+                observation.tools_capability_json
+            ),
+            "version": observation.server_version,
+        },
+        "tools": [tool.canonical_value for tool in observation.tools],
+    }
+    raw = _canonical_json(value).encode("utf-8") + b"\n"
+    lock = parse_catalog_lock(raw)
+    verify_catalog_lock(observation, lock)
+    return raw
 
 
 def _schema_json(value: object, *, detail: str, require_object_type: bool) -> str:
@@ -1397,8 +1480,18 @@ def load_catalog_policy() -> CatalogPolicy:
     )
 
 
-def load_catalog_lock() -> CatalogLock:
-    raw, value = _load_canonical_resource(_LOCK_RESOURCE)
+def parse_catalog_lock(raw: bytes) -> CatalogLock:
+    """Parse one canonical lock file without reading a package resource."""
+
+    value = parse_strict_json(
+        raw,
+        maximum_bytes=MAX_CATALOG_BYTES,
+        maximum_depth=MAX_SCHEMA_DEPTH + 8,
+        maximum_nodes=MAX_CATALOG_BYTES,
+        detail="catalog lock",
+    )
+    if not isinstance(value, dict) or raw != _canonical_json(value).encode("utf-8") + b"\n":
+        raise _malformed("catalog lock must contain canonical JSON plus one LF")
     lock = _exact_object(
         value,
         frozenset(
@@ -1464,6 +1557,10 @@ def load_catalog_lock() -> CatalogLock:
         file_sha256=_sha256(raw),
         canonical_json=raw[:-1].decode("utf-8"),
     )
+
+
+def load_catalog_lock() -> CatalogLock:
+    return parse_catalog_lock(_resource_bytes(_LOCK_RESOURCE))
 
 
 class _ToolListLike(Protocol):
@@ -2044,6 +2141,8 @@ __all__ = [
     "CatalogSessionBinding",
     "CatalogTool",
     "canonicalize_strict_json",
+    "parse_catalog_connection_identity",
+    "parse_catalog_lock",
     "CodingToolsCatalogGate",
     "CodingToolsBindingProvider",
     "CodingToolsDispatchPlan",
@@ -2070,5 +2169,6 @@ __all__ = [
     "load_catalog_policy",
     "parse_catalog_page",
     "parse_strict_json",
+    "serialize_observed_catalog_lock",
     "verify_catalog_lock",
 ]

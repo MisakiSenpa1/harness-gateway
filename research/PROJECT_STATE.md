@@ -2228,3 +2228,49 @@ permanent_refs_moved: false
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Current catalog-lock regeneration support (2026-08-21)
+
+The current final-bootstrap policy file has digest
+`e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717`.
+An older owner-observed runtime lock cannot be rebased by changing only its
+policy field because the policy digest is part of the catalog identity itself.
+
+The local `task/catalog-lock-regeneration` branch from exact base
+`fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2` adds a deterministic offline
+regeneration path.  It consumes only a canonical `initialize` result and the
+complete ordered canonical `tools/list` result pages, recreates the shared
+identity/catalog accumulator path, and emits one canonical observed lock with
+the catalog digest recomputed.  It does not call a network endpoint, read or
+accept credentials/headers/session state, change the closed policy or
+21-wrapper Gateway surface, or replace the separately required comparison of
+the isolated backend observation with the public fixed endpoint.
+
+The operator command is:
+
+```text
+python -m harness_gateway.tools.catalog_lock_regeneration --capture CAPTURE.json --output LOCK.json
+```
+
+The command refuses extra top-level capture metadata and existing output paths,
+prints only lock/catalog/policy digests and tool count, and reparses/verifies
+the produced lock before returning.  The packaged lock remains explicitly
+unobserved and fail-closed; installation is a later deployment-only action.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/catalog-lock-regeneration
+base_commit: fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2
+implementation_scope: offline-owner-observed-catalog-lock-regeneration-only
+catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
+baseline_catalog_adapter_tests: 46 passed
+modified_catalog_adapter_regeneration_tests: 51 passed
+complete_deterministic_tests: 691 passed; 1 existing Windows privilege skip
+database_schema_changed: false
+runtime_wrapper_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

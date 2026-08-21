@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import time
-from collections.abc import Mapping
 from typing import Callable, Protocol, cast
 
 from jsonschema.exceptions import SchemaError as JSONSchemaSchemaError
@@ -56,6 +55,7 @@ from .coding_tools_catalog import (
     canonicalize_strict_json,
     load_catalog_lock,
     load_catalog_policy,
+    parse_catalog_connection_identity,
     parse_strict_json,
 )
 from .coding_tools_client import (
@@ -71,7 +71,6 @@ from .coding_tools_client import (
 )
 
 
-_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo"
 _HEX_DIGITS = frozenset("0123456789abcdef")
 
 
@@ -85,49 +84,6 @@ def _is_sha256(value: object) -> bool:
         and len(value) == 64
         and set(value).issubset(_HEX_DIGITS)
     )
-
-
-def _connection_identity(
-    canonical_json: str, *, profile_id: str
-) -> tuple[str, str, Mapping[str, object]]:
-    value = parse_strict_json(
-        canonical_json.encode("utf-8"),
-        maximum_bytes=MAX_CATALOG_BYTES,
-        maximum_depth=MAX_SCHEMA_DEPTH + 8,
-        maximum_nodes=MAX_SCHEMA_NODES,
-        detail="connection metadata",
-    )
-    if not isinstance(value, dict):
-        raise CatalogGateError(
-            CatalogFailure.CATALOG_MALFORMED,
-            "connection metadata must be an object",
-        )
-    capabilities = value.get("capabilities")
-    if not isinstance(capabilities, dict) or not isinstance(
-        capabilities.get("tools"), dict
-    ):
-        raise CatalogGateError(
-            CatalogFailure.CATALOG_MALFORMED,
-            "connection tools capability is missing",
-        )
-    if profile_id == LEGACY_PROFILE_ID:
-        server = value.get("serverInfo")
-    else:
-        meta = value.get("_meta")
-        server = meta.get(_SERVER_INFO_META_KEY) if isinstance(meta, dict) else None
-    if not isinstance(server, dict):
-        raise CatalogGateError(
-            CatalogFailure.CATALOG_MALFORMED,
-            "connection server identity is missing",
-        )
-    name = server.get("name")
-    version = server.get("version")
-    if not isinstance(name, str) or not isinstance(version, str):
-        raise CatalogGateError(
-            CatalogFailure.CATALOG_MALFORMED,
-            "connection server identity is invalid",
-        )
-    return name, version, cast(Mapping[str, object], capabilities["tools"])
 
 
 def _exact_object(
@@ -425,7 +381,7 @@ class CodingToolsAdapter:
                 CatalogFailure.CATALOG_DRIFT,
                 "connection metadata does not match policy",
             )
-        server_name, server_version, tools_capability = _connection_identity(
+        server_name, server_version, tools_capability = parse_catalog_connection_identity(
             metadata.canonical_json,
             profile_id=self._policy.profile_id,
         )
