@@ -1,1 +1,684 @@
-diff --git a/research/DEVLOG.md b/research/DEVLOG.mdindex f852c55..ec667c6 100644--- a/research/DEVLOG.md+++ b/research/DEVLOG.md@@ -3128,3 +3128,41 @@ coding_tools_mcp_modified: false permanent_refs_moved: false experiment_eligible: false ~~~++## 2026-08-21 Catalog-lock regeneration support++- Added a pure owner-operated conversion from a canonical `initialize` result+  plus ordered canonical `tools/list` result pages to a complete observed+  catalog lock.  The utility performs no network calls and accepts no bearer,+  header, cookie, request-ID, or session input.+- Moved the adapter's exact bounded connection-identity parser into the shared+  catalog boundary so the runtime and offline regeneration path parse the same+  legacy/modern server identity shape.+- Observed lock serialization now uses the exact complete catalog identity,+  including the current reviewed policy digest.  It reparses and verifies its+  own bytes before returning them; the packaged lock remains unobserved and+  fail-closed until an owner installs a separately verified observation.+- Added a no-overwrite command surface:+  `python -m harness_gateway.tools.catalog_lock_regeneration --capture CAPTURE.json --output LOCK.json`.+  It writes only a canonical lock file and reports digests/counts, never raw+  captured values.+- Baseline catalog/adapter matrix passed `46/46`; modified catalog/adapter/+  regeneration matrix passed `51/51`; `compileall` and `git diff --check`+  passed.  The complete deterministic suite passed `691/691` with one+  existing Windows directory-link privilege skip.  No policy, wrapper, OAuth,+  authority, schema, live Gateway, or Coding Tools MCP configuration changed.++~~~text+change_origin: codex-bootstrap+branch: task/catalog-lock-regeneration+base_commit: fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2+implementation_scope: offline-owner-observed-catalog-lock-regeneration-only+catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717+runtime_wrapper_surface_changed: false+database_schema_changed: false+coding_tools_mcp_modified: false+deployment_changed: false+review_status: local-development-continuing-to-e4+implementation_review_status: local-development-continuing-to-e4+experiment_eligible: false+~~~diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.mdindex df9801d..e6963b3 100644--- a/research/PROJECT_STATE.md+++ b/research/PROJECT_STATE.md@@ -2228,3 +2228,49 @@ permanent_refs_moved: false experiment_eligible: false v4_enabled: false ~~~++## Current catalog-lock regeneration support (2026-08-21)++The current final-bootstrap policy file has digest+`e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717`.+An older owner-observed runtime lock cannot be rebased by changing only its+policy field because the policy digest is part of the catalog identity itself.++The local `task/catalog-lock-regeneration` branch from exact base+`fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2` adds a deterministic offline+regeneration path.  It consumes only a canonical `initialize` result and the+complete ordered canonical `tools/list` result pages, recreates the shared+identity/catalog accumulator path, and emits one canonical observed lock with+the catalog digest recomputed.  It does not call a network endpoint, read or+accept credentials/headers/session state, change the closed policy or+21-wrapper Gateway surface, or replace the separately required comparison of+the isolated backend observation with the public fixed endpoint.++The operator command is:++```text+python -m harness_gateway.tools.catalog_lock_regeneration --capture CAPTURE.json --output LOCK.json+```++The command refuses extra top-level capture metadata and existing output paths,+prints only lock/catalog/policy digests and tool count, and reparses/verifies+the produced lock before returning.  The packaged lock remains explicitly+unobserved and fail-closed; installation is a later deployment-only action.++~~~text+change_origin: codex-bootstrap+branch: task/catalog-lock-regeneration+base_commit: fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2+implementation_scope: offline-owner-observed-catalog-lock-regeneration-only+catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717+baseline_catalog_adapter_tests: 46 passed+modified_catalog_adapter_regeneration_tests: 51 passed+complete_deterministic_tests: 691 passed; 1 existing Windows privilege skip+database_schema_changed: false+runtime_wrapper_surface_changed: false+coding_tools_mcp_modified: false+deployment_changed: false+review_status: local-development-continuing-to-e4+implementation_review_status: local-development-continuing-to-e4+experiment_eligible: false+~~~diff --git a/src/harness_gateway/tools/catalog_lock_regeneration.py b/src/harness_gateway/tools/catalog_lock_regeneration.pynew file mode 100644index 0000000..53f3c5e--- /dev/null+++ b/src/harness_gateway/tools/catalog_lock_regeneration.py@@ -0,0 +1,181 @@+"""Offline, owner-operated Coding Tools catalog-lock regeneration.++The utility intentionally performs no network operation and accepts no+credential, header, bearer, or session input.  Its capture is the canonical+JSON value below, assembled by an owner-controlled raw MCP observer from one+``initialize`` result and a complete ordered ``tools/list`` traversal::++    {+      "initialize_result": { ... },+      "tools_list_pages": [+        {"request_cursor": null, "result": {"tools": [ ... ]}},+        {"request_cursor": "next", "result": {"tools": [ ... ]}}+      ]+    }++Only the result values belong in the capture.  HTTP headers, bearer material,+cookies, request IDs, and session identifiers are deliberately outside this+format.  The output remains an observed catalog lock for the fixed public+Coding Tools endpoint; an operator must separately compare an isolated+backend capture with the public target before installing that lock.+"""++from __future__ import annotations++import argparse+import os+import sys+from pathlib import Path+from typing import Sequence++from .coding_tools_catalog import (+    MAX_CATALOG_BYTES,+    MAX_CATALOG_CURSOR_BYTES,+    MAX_CATALOG_PAGES,+    CatalogFailure,+    CatalogGateError,+    CatalogObservation,+    CatalogPolicy,+    canonicalize_strict_json,+    load_catalog_policy,+    parse_catalog_connection_identity,+    parse_catalog_lock,+    parse_strict_json,+    serialize_observed_catalog_lock,+    CatalogAccumulator,+)+++MAX_CATALOG_CAPTURE_BYTES = MAX_CATALOG_BYTES * 2+_CAPTURE_KEYS = frozenset({"initialize_result", "tools_list_pages"})+_PAGE_KEYS = frozenset({"request_cursor", "result"})+++def _malformed_capture() -> CatalogGateError:+    return CatalogGateError(CatalogFailure.CATALOG_MALFORMED, "catalog capture is malformed")+++def _exact_capture_object(value: object, keys: frozenset[str]) -> dict[str, object]:+    if not isinstance(value, dict) or set(value) != keys:+        raise _malformed_capture()+    return value+++def observation_from_catalog_capture(+    capture_raw: bytes, *, policy: CatalogPolicy | None = None+) -> CatalogObservation:+    """Build one complete observation from a credential-free raw-result capture."""++    selected_policy = load_catalog_policy() if policy is None else policy+    capture = parse_strict_json(+        capture_raw,+        maximum_bytes=MAX_CATALOG_CAPTURE_BYTES,+        maximum_depth=40,+        maximum_nodes=MAX_CATALOG_BYTES,+        detail="catalog capture",+    )+    capture_object = _exact_capture_object(capture, _CAPTURE_KEYS)+    initialize_result = capture_object["initialize_result"]+    if not isinstance(initialize_result, dict):+        raise _malformed_capture()+    if initialize_result.get("protocolVersion") != selected_policy.protocol_version:+        raise _malformed_capture()+    initialize_json = canonicalize_strict_json(initialize_result)+    server_name, server_version, tools_capability = parse_catalog_connection_identity(+        initialize_json,+        profile_id=selected_policy.profile_id,+    )+    pages = capture_object["tools_list_pages"]+    if not isinstance(pages, list) or not pages or len(pages) > MAX_CATALOG_PAGES:+        raise _malformed_capture()+    accumulator = CatalogAccumulator(+        profile_id=selected_policy.profile_id,+        protocol_version=selected_policy.protocol_version,+        server_name=server_name,+        server_version=server_version,+        tools_capability=tools_capability,+        policy=selected_policy,+    )+    for page_value in pages:+        page = _exact_capture_object(page_value, _PAGE_KEYS)+        cursor = page["request_cursor"]+        if cursor is not None and (+            not isinstance(cursor, str)+            or not cursor+            or "\x00" in cursor+            or len(cursor.encode("utf-8")) > MAX_CATALOG_CURSOR_BYTES+        ):+            raise _malformed_capture()+        result = page["result"]+        if not isinstance(result, dict):+            raise _malformed_capture()+        accumulator.add_page(+            canonicalize_strict_json(result).encode("utf-8"),+            request_cursor=cursor,+        )+    return accumulator.finish()+++def regenerate_catalog_lock_from_capture(+    capture_raw: bytes, *, policy: CatalogPolicy | None = None+) -> tuple[CatalogObservation, bytes]:+    """Return the exact observation and canonical observed-lock bytes."""++    observation = observation_from_catalog_capture(capture_raw, policy=policy)+    raw = serialize_observed_catalog_lock(observation)+    lock = parse_catalog_lock(raw)+    if lock.catalog_sha256 != observation.catalog_sha256:+        raise RuntimeError("catalog lock serialization is inconsistent")+    return observation, raw+++def _write_new_file(path: Path, raw: bytes) -> None:+    path.parent.mkdir(parents=True, exist_ok=True)+    temporary = path.with_name(f".{path.name}.catalog-lock.tmp")+    try:+        with temporary.open("xb") as handle:+            handle.write(raw)+            handle.flush()+            os.fsync(handle.fileno())+        if path.exists():+            raise FileExistsError(path)+        os.replace(temporary, path)+    except BaseException:+        try:+            temporary.unlink(missing_ok=True)+        except OSError:+            pass+        raise+++def _parser() -> argparse.ArgumentParser:+    parser = argparse.ArgumentParser(+        description="Regenerate an observed Coding Tools catalog lock offline."+    )+    parser.add_argument("--capture", required=True, type=Path)+    parser.add_argument("--output", required=True, type=Path)+    return parser+++def main(argv: Sequence[str] | None = None) -> int:+    args = _parser().parse_args(argv)+    try:+        capture_raw = args.capture.read_bytes()+        observation, raw = regenerate_catalog_lock_from_capture(capture_raw)+        _write_new_file(args.output, raw)+        lock = parse_catalog_lock(raw)+    except CatalogGateError as exc:+        print(f"catalog_lock_regeneration={exc.code.value}", file=sys.stderr)+        return 2+    except (OSError, RuntimeError, ValueError):+        print("catalog_lock_regeneration=failed", file=sys.stderr)+        return 2+    print(f"catalog_lock_sha256={lock.catalog_lock_sha256}")+    print(f"catalog_sha256={lock.catalog_sha256}")+    print(f"policy_sha256={lock.policy_sha256}")+    print(f"tool_count={len(observation.tools)}")+    return 0+++if __name__ == "__main__":  # pragma: no cover - exercised by deployment use.+    raise SystemExit(main())diff --git a/src/harness_gateway/tools/coding_tools_adapter.py b/src/harness_gateway/tools/coding_tools_adapter.pyindex 69476b7..90c360e 100644--- a/src/harness_gateway/tools/coding_tools_adapter.py+++ b/src/harness_gateway/tools/coding_tools_adapter.py@@ -7,7 +7,6 @@ import hashlib import json import math import time-from collections.abc import Mapping from typing import Callable, Protocol, cast  from jsonschema.exceptions import SchemaError as JSONSchemaSchemaError@@ -56,6 +55,7 @@ from .coding_tools_catalog import (     canonicalize_strict_json,     load_catalog_lock,     load_catalog_policy,+    parse_catalog_connection_identity,     parse_strict_json, ) from .coding_tools_client import (@@ -71,7 +71,6 @@ from .coding_tools_client import ( )  -_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo" _HEX_DIGITS = frozenset("0123456789abcdef")  @@ -87,49 +86,6 @@ def _is_sha256(value: object) -> bool:     )  -def _connection_identity(-    canonical_json: str, *, profile_id: str-) -> tuple[str, str, Mapping[str, object]]:-    value = parse_strict_json(-        canonical_json.encode("utf-8"),-        maximum_bytes=MAX_CATALOG_BYTES,-        maximum_depth=MAX_SCHEMA_DEPTH + 8,-        maximum_nodes=MAX_SCHEMA_NODES,-        detail="connection metadata",-    )-    if not isinstance(value, dict):-        raise CatalogGateError(-            CatalogFailure.CATALOG_MALFORMED,-            "connection metadata must be an object",-        )-    capabilities = value.get("capabilities")-    if not isinstance(capabilities, dict) or not isinstance(-        capabilities.get("tools"), dict-    ):-        raise CatalogGateError(-            CatalogFailure.CATALOG_MALFORMED,-            "connection tools capability is missing",-        )-    if profile_id == LEGACY_PROFILE_ID:-        server = value.get("serverInfo")-    else:-        meta = value.get("_meta")-        server = meta.get(_SERVER_INFO_META_KEY) if isinstance(meta, dict) else None-    if not isinstance(server, dict):-        raise CatalogGateError(-            CatalogFailure.CATALOG_MALFORMED,-            "connection server identity is missing",-        )-    name = server.get("name")-    version = server.get("version")-    if not isinstance(name, str) or not isinstance(version, str):-        raise CatalogGateError(-            CatalogFailure.CATALOG_MALFORMED,-            "connection server identity is invalid",-        )-    return name, version, cast(Mapping[str, object], capabilities["tools"])-- def _exact_object(     value: object,     *,@@ -425,7 +381,7 @@ class CodingToolsAdapter:                 CatalogFailure.CATALOG_DRIFT,                 "connection metadata does not match policy",             )-        server_name, server_version, tools_capability = _connection_identity(+        server_name, server_version, tools_capability = parse_catalog_connection_identity(             metadata.canonical_json,             profile_id=self._policy.profile_id,         )diff --git a/src/harness_gateway/tools/coding_tools_catalog.py b/src/harness_gateway/tools/coding_tools_catalog.pyindex cdad857..4f07165 100644--- a/src/harness_gateway/tools/coding_tools_catalog.py+++ b/src/harness_gateway/tools/coding_tools_catalog.py@@ -63,6 +63,7 @@ MAX_OUTBOUND_SCOPE_BYTES = 256 _POLICY_RESOURCE = "coding-tools-vps.policy.json" _LOCK_RESOURCE = "coding-tools-vps.catalog.lock.json" _TOOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,128}\Z")+_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo" _PROFILE_PROTOCOLS = MappingProxyType(     {         LEGACY_PROFILE_ID: LEGACY_PROTOCOL_VERSION,@@ -632,6 +633,51 @@ class CatalogObservation:         return tuple(tool.name for tool in self.tools)  +def parse_catalog_connection_identity(+    canonical_json: str, *, profile_id: str+) -> tuple[str, str, Mapping[str, object]]:+    """Read the bounded server identity needed for one catalog observation.++    The caller supplies only an already-canonical ``initialize``/discovery+    result.  No transport, credential, or session state participates in this+    parser, so an owner can reproduce the same identity offline from a saved+    raw result value.+    """++    if not isinstance(canonical_json, str):+        raise _malformed("connection metadata is invalid")+    if not isinstance(profile_id, str) or profile_id not in _PROFILE_PROTOCOLS:+        raise _malformed("connection profile is unknown")+    value = parse_strict_json(+        canonical_json.encode("utf-8"),+        maximum_bytes=MAX_CATALOG_BYTES,+        maximum_depth=MAX_SCHEMA_DEPTH + 8,+        maximum_nodes=MAX_SCHEMA_NODES,+        detail="connection metadata",+    )+    if _canonical_json(value) != canonical_json:+        raise _malformed("connection metadata must be canonical")+    if not isinstance(value, dict):+        raise _malformed("connection metadata must be an object")+    capabilities = value.get("capabilities")+    if not isinstance(capabilities, dict) or not isinstance(+        capabilities.get("tools"), dict+    ):+        raise _malformed("connection tools capability is missing")+    if profile_id == LEGACY_PROFILE_ID:+        server = value.get("serverInfo")+    else:+        meta = value.get("_meta")+        server = meta.get(_SERVER_INFO_META_KEY) if isinstance(meta, dict) else None+    if not isinstance(server, dict):+        raise _malformed("connection server identity is missing")+    name = server.get("name")+    version = server.get("version")+    if not isinstance(name, str) or not isinstance(version, str):+        raise _malformed("connection server identity is invalid")+    return name, version, cast(Mapping[str, object], capabilities["tools"])++ @dataclass(frozen=True, slots=True) class CatalogSessionBinding:     """Ephemeral authentication/session identity for one catalog gate."""@@ -709,6 +755,43 @@ class CatalogLock:         return self.file_sha256  +def serialize_observed_catalog_lock(observation: CatalogObservation) -> bytes:+    """Return one canonical observed-lock file for an exact observation.++    This is deliberately an offline serialization boundary: callers must+    obtain the initialize and complete ``tools/list`` values independently,+    then feed those values through :class:`CatalogAccumulator`.  Credentials,+    headers, and transport/session identifiers are neither accepted nor+    represented in the resulting lock.+    """++    if not isinstance(observation, CatalogObservation):+        raise ValueError("catalog observation is invalid")+    value = {+        "adapter_id": observation.adapter_id,+        "catalog_lock_schema_version": 1,+        "catalog_sha256": observation.catalog_sha256,+        "endpoint": observation.endpoint,+        "execution_target_id": observation.execution_target_id,+        "observation_state": CatalogLockState.OBSERVED.value,+        "policy_sha256": observation.policy_sha256,+        "profile_id": observation.profile_id,+        "protocol_version": observation.protocol_version,+        "server": {+            "name": observation.server_name,+            "tools_capability": _parse_canonical_json(+                observation.tools_capability_json+            ),+            "version": observation.server_version,+        },+        "tools": [tool.canonical_value for tool in observation.tools],+    }+    raw = _canonical_json(value).encode("utf-8") + b"\n"+    lock = parse_catalog_lock(raw)+    verify_catalog_lock(observation, lock)+    return raw++ def _schema_json(value: object, *, detail: str, require_object_type: bool) -> str:     if not isinstance(value, dict):         raise _malformed(f"{detail} root must be an object")@@ -1397,8 +1480,18 @@ def load_catalog_policy() -> CatalogPolicy:     )  -def load_catalog_lock() -> CatalogLock:-    raw, value = _load_canonical_resource(_LOCK_RESOURCE)+def parse_catalog_lock(raw: bytes) -> CatalogLock:+    """Parse one canonical lock file without reading a package resource."""++    value = parse_strict_json(+        raw,+        maximum_bytes=MAX_CATALOG_BYTES,+        maximum_depth=MAX_SCHEMA_DEPTH + 8,+        maximum_nodes=MAX_CATALOG_BYTES,+        detail="catalog lock",+    )+    if not isinstance(value, dict) or raw != _canonical_json(value).encode("utf-8") + b"\n":+        raise _malformed("catalog lock must contain canonical JSON plus one LF")     lock = _exact_object(         value,         frozenset(@@ -1466,6 +1559,10 @@ def load_catalog_lock() -> CatalogLock:     )  +def load_catalog_lock() -> CatalogLock:+    return parse_catalog_lock(_resource_bytes(_LOCK_RESOURCE))++ class _ToolListLike(Protocol):     canonical_json: str     tools: Sequence[object]@@ -2044,6 +2141,8 @@ __all__ = [     "CatalogSessionBinding",     "CatalogTool",     "canonicalize_strict_json",+    "parse_catalog_connection_identity",+    "parse_catalog_lock",     "CodingToolsCatalogGate",     "CodingToolsBindingProvider",     "CodingToolsDispatchPlan",@@ -2070,5 +2169,6 @@ __all__ = [     "load_catalog_policy",     "parse_catalog_page",     "parse_strict_json",+    "serialize_observed_catalog_lock",     "verify_catalog_lock", ]diff --git a/tests/test_catalog_lock_regeneration.py b/tests/test_catalog_lock_regeneration.pynew file mode 100644index 0000000..b92865d--- /dev/null+++ b/tests/test_catalog_lock_regeneration.py@@ -0,0 +1,148 @@+import contextlib+import hashlib+import io+import json+import tempfile+import unittest+from pathlib import Path++from harness_gateway.tools.catalog_lock_regeneration import (+    main,+    observation_from_catalog_capture,+    regenerate_catalog_lock_from_capture,+)+from harness_gateway.tools.coding_tools_catalog import (+    ArgumentTransform,+    CatalogFailure,+    CatalogGateError,+    LEGACY_PROTOCOL_VERSION,+    load_catalog_policy,+    parse_catalog_connection_identity,+    parse_catalog_lock,+    serialize_observed_catalog_lock,+    verify_catalog_lock,+)+++def _canonical_bytes(value: object) -> bytes:+    return json.dumps(+        value,+        allow_nan=False,+        ensure_ascii=False,+        separators=(",", ":"),+        sort_keys=True,+    ).encode("utf-8")+++def _tool(name: str) -> dict[str, object]:+    policy = load_catalog_policy()+    wrapper = policy.wrapper_for_upstream_tool(name)+    properties = {item.upstream_name: {} for item in wrapper.argument_projection}+    if any(+        item.transform is ArgumentTransform.GIT_DIFF_MODE_TO_FLAGS+        for item in wrapper.argument_projection+    ):+        properties["unstaged"] = {}+    return {+        "inputSchema": {"properties": properties, "type": "object"},+        "name": name,+    }+++def _capture(*, protocol_version: str = LEGACY_PROTOCOL_VERSION) -> bytes:+    policy = load_catalog_policy()+    return _canonical_bytes(+        {+            "initialize_result": {+                "capabilities": {"tools": {"listChanged": False}},+                "protocolVersion": protocol_version,+                "serverInfo": {"name": "coding-tools-mcp", "version": "0.2.2"},+            },+            "tools_list_pages": [+                {+                    "request_cursor": None,+                    "result": {+                        "tools": [+                            _tool(wrapper.upstream_tool_name)+                            for wrapper in policy.active_wrappers+                        ]+                    },+                }+            ],+        }+    )+++class CatalogLockRegenerationTests(unittest.TestCase):+    def test_capture_regenerates_and_verifies_the_complete_observed_lock(self) -> None:+        observation, raw = regenerate_catalog_lock_from_capture(_capture())+        lock = parse_catalog_lock(raw)++        self.assertEqual(raw, serialize_observed_catalog_lock(observation))+        self.assertEqual(hashlib.sha256(raw).hexdigest(), lock.catalog_lock_sha256)+        self.assertEqual(observation.catalog_sha256, lock.catalog_sha256)+        self.assertEqual(load_catalog_policy().file_sha256, lock.policy_sha256)+        self.assertEqual(+            tuple(sorted(wrapper.upstream_tool_name for wrapper in load_catalog_policy().active_wrappers)),+            observation.tool_names,+        )+        verify_catalog_lock(observation, lock)++    def test_capture_requires_only_result_values_and_rejects_extra_metadata(self) -> None:+        value = json.loads(_capture())+        value["headers"] = {}+        with self.assertRaises(CatalogGateError) as caught:+            observation_from_catalog_capture(_canonical_bytes(value))+        self.assertIs(CatalogFailure.CATALOG_MALFORMED, caught.exception.code)++    def test_capture_rejects_a_protocol_mismatch_before_lock_creation(self) -> None:+        with self.assertRaises(CatalogGateError) as caught:+            observation_from_catalog_capture(_capture(protocol_version="not-reviewed"))+        self.assertIs(CatalogFailure.CATALOG_MALFORMED, caught.exception.code)++    def test_cli_writes_a_new_canonical_lock_and_never_overwrites_it(self) -> None:+        observation, expected = regenerate_catalog_lock_from_capture(_capture())+        with tempfile.TemporaryDirectory() as directory:+            root = Path(directory)+            capture_path = root / "catalog-capture.json"+            output_path = root / "catalog.lock.json"+            capture_path.write_bytes(_capture())+            stdout = io.StringIO()+            stderr = io.StringIO()+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):+                exit_status = main(+                    ["--capture", str(capture_path), "--output", str(output_path)]+                )+            self.assertEqual(0, exit_status)+            self.assertEqual("", stderr.getvalue())+            self.assertEqual(expected, output_path.read_bytes())+            self.assertIn("catalog_lock_sha256=", stdout.getvalue())+            self.assertIn(f"tool_count={len(observation.tools)}", stdout.getvalue())++            stderr = io.StringIO()+            with contextlib.redirect_stderr(stderr):+                second_status = main(+                    ["--capture", str(capture_path), "--output", str(output_path)]+                )+            self.assertEqual(2, second_status)+            self.assertEqual("catalog_lock_regeneration=failed\n", stderr.getvalue())++    def test_shared_connection_identity_parser_uses_the_legacy_initialize_shape(self) -> None:+        name, version, capability = parse_catalog_connection_identity(+            json.dumps(+                {+                    "capabilities": {"tools": {"listChanged": False}},+                    "protocolVersion": LEGACY_PROTOCOL_VERSION,+                    "serverInfo": {"name": "coding-tools-mcp", "version": "0.2.2"},+                },+                separators=(",", ":"),+                sort_keys=True,+            ),+            profile_id=load_catalog_policy().profile_id,+        )+        self.assertEqual(("coding-tools-mcp", "0.2.2"), (name, version))+        self.assertEqual({"listChanged": False}, dict(capability))+++if __name__ == "__main__":+    unittest.main()
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index f852c55..ec667c6 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3128,3 +3128,41 @@ coding_tools_mcp_modified: false
+ permanent_refs_moved: false
+ experiment_eligible: false
+ ~~~
++
++## 2026-08-21 Catalog-lock regeneration support
++
++- Added a pure owner-operated conversion from a canonical `initialize` result
++  plus ordered canonical `tools/list` result pages to a complete observed
++  catalog lock.  The utility performs no network calls and accepts no bearer,
++  header, cookie, request-ID, or session input.
++- Moved the adapter's exact bounded connection-identity parser into the shared
++  catalog boundary so the runtime and offline regeneration path parse the same
++  legacy/modern server identity shape.
++- Observed lock serialization now uses the exact complete catalog identity,
++  including the current reviewed policy digest.  It reparses and verifies its
++  own bytes before returning them; the packaged lock remains unobserved and
++  fail-closed until an owner installs a separately verified observation.
++- Added a no-overwrite command surface:
++  `python -m harness_gateway.tools.catalog_lock_regeneration --capture CAPTURE.json --output LOCK.json`.
++  It writes only a canonical lock file and reports digests/counts, never raw
++  captured values.
++- Baseline catalog/adapter matrix passed `46/46`; modified catalog/adapter/
++  regeneration matrix passed `51/51`; `compileall` and `git diff --check`
++  passed.  The complete deterministic suite passed `691/691` with one
++  existing Windows directory-link privilege skip.  No policy, wrapper, OAuth,
++  authority, schema, live Gateway, or Coding Tools MCP configuration changed.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/catalog-lock-regeneration
++base_commit: fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2
++implementation_scope: offline-owner-observed-catalog-lock-regeneration-only
++catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
++runtime_wrapper_surface_changed: false
++database_schema_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index df9801d..e6963b3 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2228,3 +2228,49 @@ permanent_refs_moved: false
+ experiment_eligible: false
+ v4_enabled: false
+ ~~~
++
++## Current catalog-lock regeneration support (2026-08-21)
++
++The current final-bootstrap policy file has digest
++`e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717`.
++An older owner-observed runtime lock cannot be rebased by changing only its
++policy field because the policy digest is part of the catalog identity itself.
++
++The local `task/catalog-lock-regeneration` branch from exact base
++`fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2` adds a deterministic offline
++regeneration path.  It consumes only a canonical `initialize` result and the
++complete ordered canonical `tools/list` result pages, recreates the shared
++identity/catalog accumulator path, and emits one canonical observed lock with
++the catalog digest recomputed.  It does not call a network endpoint, read or
++accept credentials/headers/session state, change the closed policy or
++21-wrapper Gateway surface, or replace the separately required comparison of
++the isolated backend observation with the public fixed endpoint.
++
++The operator command is:
++
++```text
++python -m harness_gateway.tools.catalog_lock_regeneration --capture CAPTURE.json --output LOCK.json
++```
++
++The command refuses extra top-level capture metadata and existing output paths,
++prints only lock/catalog/policy digests and tool count, and reparses/verifies
++the produced lock before returning.  The packaged lock remains explicitly
++unobserved and fail-closed; installation is a later deployment-only action.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/catalog-lock-regeneration
++base_commit: fcb164ef4b90ed1b9c884bed6046c9f5b65eaaf2
++implementation_scope: offline-owner-observed-catalog-lock-regeneration-only
++catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
++baseline_catalog_adapter_tests: 46 passed
++modified_catalog_adapter_regeneration_tests: 51 passed
++complete_deterministic_tests: 691 passed; 1 existing Windows privilege skip
++database_schema_changed: false
++runtime_wrapper_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
+diff --git a/src/harness_gateway/tools/catalog_lock_regeneration.py b/src/harness_gateway/tools/catalog_lock_regeneration.py
+new file mode 100644
+index 0000000..53f3c5e
+--- /dev/null
++++ b/src/harness_gateway/tools/catalog_lock_regeneration.py
+@@ -0,0 +1,181 @@
++"""Offline, owner-operated Coding Tools catalog-lock regeneration.
++
++The utility intentionally performs no network operation and accepts no
++credential, header, bearer, or session input.  Its capture is the canonical
++JSON value below, assembled by an owner-controlled raw MCP observer from one
++``initialize`` result and a complete ordered ``tools/list`` traversal::
++
++    {
++      "initialize_result": { ... },
++      "tools_list_pages": [
++        {"request_cursor": null, "result": {"tools": [ ... ]}},
++        {"request_cursor": "next", "result": {"tools": [ ... ]}}
++      ]
++    }
++
++Only the result values belong in the capture.  HTTP headers, bearer material,
++cookies, request IDs, and session identifiers are deliberately outside this
++format.  The output remains an observed catalog lock for the fixed public
++Coding Tools endpoint; an operator must separately compare an isolated
++backend capture with the public target before installing that lock.
++"""
++
++from __future__ import annotations
++
++import argparse
++import os
++import sys
++from pathlib import Path
++from typing import Sequence
++
++from .coding_tools_catalog import (
++    MAX_CATALOG_BYTES,
++    MAX_CATALOG_CURSOR_BYTES,
++    MAX_CATALOG_PAGES,
++    CatalogFailure,
++    CatalogGateError,
++    CatalogObservation,
++    CatalogPolicy,
++    canonicalize_strict_json,
++    load_catalog_policy,
++    parse_catalog_connection_identity,
++    parse_catalog_lock,
++    parse_strict_json,
++    serialize_observed_catalog_lock,
++    CatalogAccumulator,
++)
++
++
++MAX_CATALOG_CAPTURE_BYTES = MAX_CATALOG_BYTES * 2
++_CAPTURE_KEYS = frozenset({"initialize_result", "tools_list_pages"})
++_PAGE_KEYS = frozenset({"request_cursor", "result"})
++
++
++def _malformed_capture() -> CatalogGateError:
++    return CatalogGateError(CatalogFailure.CATALOG_MALFORMED, "catalog capture is malformed")
++
++
++def _exact_capture_object(value: object, keys: frozenset[str]) -> dict[str, object]:
++    if not isinstance(value, dict) or set(value) != keys:
++        raise _malformed_capture()
++    return value
++
++
++def observation_from_catalog_capture(
++    capture_raw: bytes, *, policy: CatalogPolicy | None = None
++) -> CatalogObservation:
++    """Build one complete observation from a credential-free raw-result capture."""
++
++    selected_policy = load_catalog_policy() if policy is None else policy
++    capture = parse_strict_json(
++        capture_raw,
++        maximum_bytes=MAX_CATALOG_CAPTURE_BYTES,
++        maximum_depth=40,
++        maximum_nodes=MAX_CATALOG_BYTES,
++        detail="catalog capture",
++    )
++    capture_object = _exact_capture_object(capture, _CAPTURE_KEYS)
++    initialize_result = capture_object["initialize_result"]
++    if not isinstance(initialize_result, dict):
++        raise _malformed_capture()
++    if initialize_result.get("protocolVersion") != selected_policy.protocol_version:
++        raise _malformed_capture()
++    initialize_json = canonicalize_strict_json(initialize_result)
++    server_name, server_version, tools_capability = parse_catalog_connection_identity(
++        initialize_json,
++        profile_id=selected_policy.profile_id,
++    )
++    pages = capture_object["tools_list_pages"]
++    if not isinstance(pages, list) or not pages or len(pages) > MAX_CATALOG_PAGES:
++        raise _malformed_capture()
++    accumulator = CatalogAccumulator(
++        profile_id=selected_policy.profile_id,
++        protocol_version=selected_policy.protocol_version,
++        server_name=server_name,
++        server_version=server_version,
++        tools_capability=tools_capability,
++        policy=selected_policy,
++    )
++    for page_value in pages:
++        page = _exact_capture_object(page_value, _PAGE_KEYS)
++        cursor = page["request_cursor"]
++        if cursor is not None and (
++            not isinstance(cursor, str)
++            or not cursor
++            or "\x00" in cursor
++            or len(cursor.encode("utf-8")) > MAX_CATALOG_CURSOR_BYTES
++        ):
++            raise _malformed_capture()
++        result = page["result"]
++        if not isinstance(result, dict):
++            raise _malformed_capture()
++        accumulator.add_page(
++            canonicalize_strict_json(result).encode("utf-8"),
++            request_cursor=cursor,
++        )
++    return accumulator.finish()
++
++
++def regenerate_catalog_lock_from_capture(
++    capture_raw: bytes, *, policy: CatalogPolicy | None = None
++) -> tuple[CatalogObservation, bytes]:
++    """Return the exact observation and canonical observed-lock bytes."""
++
++    observation = observation_from_catalog_capture(capture_raw, policy=policy)
++    raw = serialize_observed_catalog_lock(observation)
++    lock = parse_catalog_lock(raw)
++    if lock.catalog_sha256 != observation.catalog_sha256:
++        raise RuntimeError("catalog lock serialization is inconsistent")
++    return observation, raw
++
++
++def _write_new_file(path: Path, raw: bytes) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    temporary = path.with_name(f".{path.name}.catalog-lock.tmp")
++    try:
++        with temporary.open("xb") as handle:
++            handle.write(raw)
++            handle.flush()
++            os.fsync(handle.fileno())
++        if path.exists():
++            raise FileExistsError(path)
++        os.replace(temporary, path)
++    except BaseException:
++        try:
++            temporary.unlink(missing_ok=True)
++        except OSError:
++            pass
++        raise
++
++
++def _parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(
++        description="Regenerate an observed Coding Tools catalog lock offline."
++    )
++    parser.add_argument("--capture", required=True, type=Path)
++    parser.add_argument("--output", required=True, type=Path)
++    return parser
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    args = _parser().parse_args(argv)
++    try:
++        capture_raw = args.capture.read_bytes()
++        observation, raw = regenerate_catalog_lock_from_capture(capture_raw)
++        _write_new_file(args.output, raw)
++        lock = parse_catalog_lock(raw)
++    except CatalogGateError as exc:
++        print(f"catalog_lock_regeneration={exc.code.value}", file=sys.stderr)
++        return 2
++    except (OSError, RuntimeError, ValueError):
++        print("catalog_lock_regeneration=failed", file=sys.stderr)
++        return 2
++    print(f"catalog_lock_sha256={lock.catalog_lock_sha256}")
++    print(f"catalog_sha256={lock.catalog_sha256}")
++    print(f"policy_sha256={lock.policy_sha256}")
++    print(f"tool_count={len(observation.tools)}")
++    return 0
++
++
++if __name__ == "__main__":  # pragma: no cover - exercised by deployment use.
++    raise SystemExit(main())
+diff --git a/src/harness_gateway/tools/coding_tools_adapter.py b/src/harness_gateway/tools/coding_tools_adapter.py
+index 69476b7..90c360e 100644
+--- a/src/harness_gateway/tools/coding_tools_adapter.py
++++ b/src/harness_gateway/tools/coding_tools_adapter.py
+@@ -7,7 +7,6 @@ import hashlib
+ import json
+ import math
+ import time
+-from collections.abc import Mapping
+ from typing import Callable, Protocol, cast
+
+ from jsonschema.exceptions import SchemaError as JSONSchemaSchemaError
+@@ -56,6 +55,7 @@ from .coding_tools_catalog import (
+     canonicalize_strict_json,
+     load_catalog_lock,
+     load_catalog_policy,
++    parse_catalog_connection_identity,
+     parse_strict_json,
+ )
+ from .coding_tools_client import (
+@@ -71,7 +71,6 @@ from .coding_tools_client import (
+ )
+
+
+-_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo"
+ _HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+@@ -87,49 +86,6 @@ def _is_sha256(value: object) -> bool:
+     )
+
+
+-def _connection_identity(
+-    canonical_json: str, *, profile_id: str
+-) -> tuple[str, str, Mapping[str, object]]:
+-    value = parse_strict_json(
+-        canonical_json.encode("utf-8"),
+-        maximum_bytes=MAX_CATALOG_BYTES,
+-        maximum_depth=MAX_SCHEMA_DEPTH + 8,
+-        maximum_nodes=MAX_SCHEMA_NODES,
+-        detail="connection metadata",
+-    )
+-    if not isinstance(value, dict):
+-        raise CatalogGateError(
+-            CatalogFailure.CATALOG_MALFORMED,
+-            "connection metadata must be an object",
+-        )
+-    capabilities = value.get("capabilities")
+-    if not isinstance(capabilities, dict) or not isinstance(
+-        capabilities.get("tools"), dict
+-    ):
+-        raise CatalogGateError(
+-            CatalogFailure.CATALOG_MALFORMED,
+-            "connection tools capability is missing",
+-        )
+-    if profile_id == LEGACY_PROFILE_ID:
+-        server = value.get("serverInfo")
+-    else:
+-        meta = value.get("_meta")
+-        server = meta.get(_SERVER_INFO_META_KEY) if isinstance(meta, dict) else None
+-    if not isinstance(server, dict):
+-        raise CatalogGateError(
+-            CatalogFailure.CATALOG_MALFORMED,
+-            "connection server identity is missing",
+-        )
+-    name = server.get("name")
+-    version = server.get("version")
+-    if not isinstance(name, str) or not isinstance(version, str):
+-        raise CatalogGateError(
+-            CatalogFailure.CATALOG_MALFORMED,
+-            "connection server identity is invalid",
+-        )
+-    return name, version, cast(Mapping[str, object], capabilities["tools"])
+-
+-
+ def _exact_object(
+     value: object,
+     *,
+@@ -425,7 +381,7 @@ class CodingToolsAdapter:
+                 CatalogFailure.CATALOG_DRIFT,
+                 "connection metadata does not match policy",
+             )
+-        server_name, server_version, tools_capability = _connection_identity(
++        server_name, server_version, tools_capability = parse_catalog_connection_identity(
+             metadata.canonical_json,
+             profile_id=self._policy.profile_id,
+         )
+diff --git a/src/harness_gateway/tools/coding_tools_catalog.py b/src/harness_gateway/tools/coding_tools_catalog.py
+index cdad857..4f07165 100644
+--- a/src/harness_gateway/tools/coding_tools_catalog.py
++++ b/src/harness_gateway/tools/coding_tools_catalog.py
+@@ -63,6 +63,7 @@ MAX_OUTBOUND_SCOPE_BYTES = 256
+ _POLICY_RESOURCE = "coding-tools-vps.policy.json"
+ _LOCK_RESOURCE = "coding-tools-vps.catalog.lock.json"
+ _TOOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,128}\Z")
++_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo"
+ _PROFILE_PROTOCOLS = MappingProxyType(
+     {
+         LEGACY_PROFILE_ID: LEGACY_PROTOCOL_VERSION,
+@@ -632,6 +633,51 @@ class CatalogObservation:
+         return tuple(tool.name for tool in self.tools)
+
+
++def parse_catalog_connection_identity(
++    canonical_json: str, *, profile_id: str
++) -> tuple[str, str, Mapping[str, object]]:
++    """Read the bounded server identity needed for one catalog observation.
++
++    The caller supplies only an already-canonical ``initialize``/discovery
++    result.  No transport, credential, or session state participates in this
++    parser, so an owner can reproduce the same identity offline from a saved
++    raw result value.
++    """
++
++    if not isinstance(canonical_json, str):
++        raise _malformed("connection metadata is invalid")
++    if not isinstance(profile_id, str) or profile_id not in _PROFILE_PROTOCOLS:
++        raise _malformed("connection profile is unknown")
++    value = parse_strict_json(
++        canonical_json.encode("utf-8"),
++        maximum_bytes=MAX_CATALOG_BYTES,
++        maximum_depth=MAX_SCHEMA_DEPTH + 8,
++        maximum_nodes=MAX_SCHEMA_NODES,
++        detail="connection metadata",
++    )
++    if _canonical_json(value) != canonical_json:
++        raise _malformed("connection metadata must be canonical")
++    if not isinstance(value, dict):
++        raise _malformed("connection metadata must be an object")
++    capabilities = value.get("capabilities")
++    if not isinstance(capabilities, dict) or not isinstance(
++        capabilities.get("tools"), dict
++    ):
++        raise _malformed("connection tools capability is missing")
++    if profile_id == LEGACY_PROFILE_ID:
++        server = value.get("serverInfo")
++    else:
++        meta = value.get("_meta")
++        server = meta.get(_SERVER_INFO_META_KEY) if isinstance(meta, dict) else None
++    if not isinstance(server, dict):
++        raise _malformed("connection server identity is missing")
++    name = server.get("name")
++    version = server.get("version")
++    if not isinstance(name, str) or not isinstance(version, str):
++        raise _malformed("connection server identity is invalid")
++    return name, version, cast(Mapping[str, object], capabilities["tools"])
++
++
+ @dataclass(frozen=True, slots=True)
+ class CatalogSessionBinding:
+     """Ephemeral authentication/session identity for one catalog gate."""
+@@ -709,6 +755,43 @@ class CatalogLock:
+         return self.file_sha256
+
+
++def serialize_observed_catalog_lock(observation: CatalogObservation) -> bytes:
++    """Return one canonical observed-lock file for an exact observation.
++
++    This is deliberately an offline serialization boundary: callers must
++    obtain the initialize and complete ``tools/list`` values independently,
++    then feed those values through :class:`CatalogAccumulator`.  Credentials,
++    headers, and transport/session identifiers are neither accepted nor
++    represented in the resulting lock.
++    """
++
++    if not isinstance(observation, CatalogObservation):
++        raise ValueError("catalog observation is invalid")
++    value = {
++        "adapter_id": observation.adapter_id,
++        "catalog_lock_schema_version": 1,
++        "catalog_sha256": observation.catalog_sha256,
++        "endpoint": observation.endpoint,
++        "execution_target_id": observation.execution_target_id,
++        "observation_state": CatalogLockState.OBSERVED.value,
++        "policy_sha256": observation.policy_sha256,
++        "profile_id": observation.profile_id,
++        "protocol_version": observation.protocol_version,
++        "server": {
++            "name": observation.server_name,
++            "tools_capability": _parse_canonical_json(
++                observation.tools_capability_json
++            ),
++            "version": observation.server_version,
++        },
++        "tools": [tool.canonical_value for tool in observation.tools],
++    }
++    raw = _canonical_json(value).encode("utf-8") + b"\n"
++    lock = parse_catalog_lock(raw)
++    verify_catalog_lock(observation, lock)
++    return raw
++
++
+ def _schema_json(value: object, *, detail: str, require_object_type: bool) -> str:
+     if not isinstance(value, dict):
+         raise _malformed(f"{detail} root must be an object")
+@@ -1397,8 +1480,18 @@ def load_catalog_policy() -> CatalogPolicy:
+     )
+
+
+-def load_catalog_lock() -> CatalogLock:
+-    raw, value = _load_canonical_resource(_LOCK_RESOURCE)
++def parse_catalog_lock(raw: bytes) -> CatalogLock:
++    """Parse one canonical lock file without reading a package resource."""
++
++    value = parse_strict_json(
++        raw,
++        maximum_bytes=MAX_CATALOG_BYTES,
++        maximum_depth=MAX_SCHEMA_DEPTH + 8,
++        maximum_nodes=MAX_CATALOG_BYTES,
++        detail="catalog lock",
++    )
++    if not isinstance(value, dict) or raw != _canonical_json(value).encode("utf-8") + b"\n":
++        raise _malformed("catalog lock must contain canonical JSON plus one LF")
+     lock = _exact_object(
+         value,
+         frozenset(
+@@ -1466,6 +1559,10 @@ def load_catalog_lock() -> CatalogLock:
+     )
+
+
++def load_catalog_lock() -> CatalogLock:
++    return parse_catalog_lock(_resource_bytes(_LOCK_RESOURCE))
++
++
+ class _ToolListLike(Protocol):
+     canonical_json: str
+     tools: Sequence[object]
+@@ -2044,6 +2141,8 @@ __all__ = [
+     "CatalogSessionBinding",
+     "CatalogTool",
+     "canonicalize_strict_json",
++    "parse_catalog_connection_identity",
++    "parse_catalog_lock",
+     "CodingToolsCatalogGate",
+     "CodingToolsBindingProvider",
+     "CodingToolsDispatchPlan",
+@@ -2070,5 +2169,6 @@ __all__ = [
+     "load_catalog_policy",
+     "parse_catalog_page",
+     "parse_strict_json",
++    "serialize_observed_catalog_lock",
+     "verify_catalog_lock",
+ ]
+diff --git a/tests/test_catalog_lock_regeneration.py b/tests/test_catalog_lock_regeneration.py
+new file mode 100644
+index 0000000..b92865d
+--- /dev/null
++++ b/tests/test_catalog_lock_regeneration.py
+@@ -0,0 +1,148 @@
++import contextlib
++import hashlib
++import io
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from harness_gateway.tools.catalog_lock_regeneration import (
++    main,
++    observation_from_catalog_capture,
++    regenerate_catalog_lock_from_capture,
++)
++from harness_gateway.tools.coding_tools_catalog import (
++    ArgumentTransform,
++    CatalogFailure,
++    CatalogGateError,
++    LEGACY_PROTOCOL_VERSION,
++    load_catalog_policy,
++    parse_catalog_connection_identity,
++    parse_catalog_lock,
++    serialize_observed_catalog_lock,
++    verify_catalog_lock,
++)
++
++
++def _canonical_bytes(value: object) -> bytes:
++    return json.dumps(
++        value,
++        allow_nan=False,
++        ensure_ascii=False,
++        separators=(",", ":"),
++        sort_keys=True,
++    ).encode("utf-8")
++
++
++def _tool(name: str) -> dict[str, object]:
++    policy = load_catalog_policy()
++    wrapper = policy.wrapper_for_upstream_tool(name)
++    properties = {item.upstream_name: {} for item in wrapper.argument_projection}
++    if any(
++        item.transform is ArgumentTransform.GIT_DIFF_MODE_TO_FLAGS
++        for item in wrapper.argument_projection
++    ):
++        properties["unstaged"] = {}
++    return {
++        "inputSchema": {"properties": properties, "type": "object"},
++        "name": name,
++    }
++
++
++def _capture(*, protocol_version: str = LEGACY_PROTOCOL_VERSION) -> bytes:
++    policy = load_catalog_policy()
++    return _canonical_bytes(
++        {
++            "initialize_result": {
++                "capabilities": {"tools": {"listChanged": False}},
++                "protocolVersion": protocol_version,
++                "serverInfo": {"name": "coding-tools-mcp", "version": "0.2.2"},
++            },
++            "tools_list_pages": [
++                {
++                    "request_cursor": None,
++                    "result": {
++                        "tools": [
++                            _tool(wrapper.upstream_tool_name)
++                            for wrapper in policy.active_wrappers
++                        ]
++                    },
++                }
++            ],
++        }
++    )
++
++
++class CatalogLockRegenerationTests(unittest.TestCase):
++    def test_capture_regenerates_and_verifies_the_complete_observed_lock(self) -> None:
++        observation, raw = regenerate_catalog_lock_from_capture(_capture())
++        lock = parse_catalog_lock(raw)
++
++        self.assertEqual(raw, serialize_observed_catalog_lock(observation))
++        self.assertEqual(hashlib.sha256(raw).hexdigest(), lock.catalog_lock_sha256)
++        self.assertEqual(observation.catalog_sha256, lock.catalog_sha256)
++        self.assertEqual(load_catalog_policy().file_sha256, lock.policy_sha256)
++        self.assertEqual(
++            tuple(sorted(wrapper.upstream_tool_name for wrapper in load_catalog_policy().active_wrappers)),
++            observation.tool_names,
++        )
++        verify_catalog_lock(observation, lock)
++
++    def test_capture_requires_only_result_values_and_rejects_extra_metadata(self) -> None:
++        value = json.loads(_capture())
++        value["headers"] = {}
++        with self.assertRaises(CatalogGateError) as caught:
++            observation_from_catalog_capture(_canonical_bytes(value))
++        self.assertIs(CatalogFailure.CATALOG_MALFORMED, caught.exception.code)
++
++    def test_capture_rejects_a_protocol_mismatch_before_lock_creation(self) -> None:
++        with self.assertRaises(CatalogGateError) as caught:
++            observation_from_catalog_capture(_capture(protocol_version="not-reviewed"))
++        self.assertIs(CatalogFailure.CATALOG_MALFORMED, caught.exception.code)
++
++    def test_cli_writes_a_new_canonical_lock_and_never_overwrites_it(self) -> None:
++        observation, expected = regenerate_catalog_lock_from_capture(_capture())
++        with tempfile.TemporaryDirectory() as directory:
++            root = Path(directory)
++            capture_path = root / "catalog-capture.json"
++            output_path = root / "catalog.lock.json"
++            capture_path.write_bytes(_capture())
++            stdout = io.StringIO()
++            stderr = io.StringIO()
++            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
++                exit_status = main(
++                    ["--capture", str(capture_path), "--output", str(output_path)]
++                )
++            self.assertEqual(0, exit_status)
++            self.assertEqual("", stderr.getvalue())
++            self.assertEqual(expected, output_path.read_bytes())
++            self.assertIn("catalog_lock_sha256=", stdout.getvalue())
++            self.assertIn(f"tool_count={len(observation.tools)}", stdout.getvalue())
++
++            stderr = io.StringIO()
++            with contextlib.redirect_stderr(stderr):
++                second_status = main(
++                    ["--capture", str(capture_path), "--output", str(output_path)]
++                )
++            self.assertEqual(2, second_status)
++            self.assertEqual("catalog_lock_regeneration=failed\n", stderr.getvalue())
++
++    def test_shared_connection_identity_parser_uses_the_legacy_initialize_shape(self) -> None:
++        name, version, capability = parse_catalog_connection_identity(
++            json.dumps(
++                {
++                    "capabilities": {"tools": {"listChanged": False}},
++                    "protocolVersion": LEGACY_PROTOCOL_VERSION,
++                    "serverInfo": {"name": "coding-tools-mcp", "version": "0.2.2"},
++                },
++                separators=(",", ":"),
++                sort_keys=True,
++            ),
++            profile_id=load_catalog_policy().profile_id,
++        )
++        self.assertEqual(("coding-tools-mcp", "0.2.2"), (name, version))
++        self.assertEqual({"listChanged": False}, dict(capability))
++
++
++if __name__ == "__main__":
++    unittest.main()

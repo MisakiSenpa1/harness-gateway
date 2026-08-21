@@ -7,9 +7,9 @@ CHANGED_FIELDS=parse_catalog_connection_identity; parse_catalog_lock; serialize_
 POLICY_SHA256=e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
 
 MODIFIED_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-catalog-lock-regeneration\verification\catalog-lock-regeneration-fcb164e\MODIFIED_FILE
-MODIFIED_FILE_SHA256=3d18dd0e32a420de5276d4b72e82b35d48734cfda2ced8ac5a3f61ead7951da9
+MODIFIED_FILE_SHA256=aaec0bec781e861881e40d6c0ebeaab8705dd9fc0c14ef22a224f9f4070c9811
 DIFF_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-catalog-lock-regeneration\verification\catalog-lock-regeneration-fcb164e\DIFF_FILE
-DIFF_FILE_SHA256=a492c2c7f9a02f5440792114c15dd417ede9b7b7eb4c6ef86d85a55ed2314ebb
+DIFF_FILE_SHA256=5dc03334dd418951df550664e71b2ec87fd1935981036f91d2062eeede8720df
 VERIFICATION_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-catalog-lock-regeneration\verification\catalog-lock-regeneration-fcb164e\VERIFICATION.txt
 ROLLBACK_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-catalog-lock-regeneration\verification\catalog-lock-regeneration-fcb164e\ROLLBACK.sh
 ROLLBACK_FILE_SHA256=7243cfed7e4ac27418458ebbc8bb2f61394c5485749b08e8095d1ee41049e379
