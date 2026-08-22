@@ -1,0 +1,83 @@
+OBJECT: Candidate-Final durable-DCR canonical scope verifier correction
+BRANCH: task/final-bootstrap-completion
+BASE_COMMIT: ccaa23a3159275f3425066903bc605e1efc7676e
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 1b4c0a572820307c8f09232b09606a344305a419
+CHANGED_FIELD: candidate_control._authorization_response OAuth scope `coding.read` -> `coding.read harness.read`
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-scope-ccaa23a\MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-scope-ccaa23a\DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-scope-ccaa23a\VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-scope-ccaa23a\ROLLBACK.sh
+
+BASELINE_VPS_COMMAND:
+../venv/bin/python candidate_control.py oauth-restart
+BASELINE_VPS_INPUT: healthy isolated Candidate-Final ccaa23a canary; disposable loopback DCR registration; no credential, client identifier, token, code, query, or body printed
+BASELINE_VPS_LITERAL_OUTPUT:
+RuntimeError: candidate final registered DCR redirect did not persist
+BASELINE_VPS_FOLLOWUP_COMMAND:
+../venv/bin/python -c "bounded direct registered authorization diagnostic"
+BASELINE_VPS_FOLLOWUP_LITERAL_OUTPUT:
+DCR_AUTH_ERROR status=400 error=invalid_scope response_bytes=25
+BASELINE_VPS_EXIT_STATUS: 1
+BASELINE_VPS_CAUSE: the preserved E3 OAuth shell accepts the closed sorted scope tuple `coding.read harness.read`; the verifier supplied only `coding.read` and was rejected before first-hop DCR continuity could be observed.
+
+BASELINE_COMMAND:
+.venv\Scripts\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-scope-ccaa23a\BASELINE_PROBE.py
+BASELINE_INPUT: isolated artifact rollback target at base ccaa23a with a bounded mocked direct first-hop response
+BASELINE_LITERAL_OUTPUT:
+BASELINE_AUTHORIZATION_STATUS=302
+BASELINE_REQUEST_SCOPE=coding.read
+BASELINE_EXIT_STATUS: 0
+
+MODIFIED_COMMAND:
+.venv\Scripts\python.exe research\final-bootstrap-candidate-final-glue\test_launch_gateway.py
+MODIFIED_INPUT: direct loopback authorization response mock, canonical `/oauth/authorize` route, and parsed canonical two-scope query
+MODIFIED_LITERAL_OUTPUT:
+Ran 7 tests in 0.088s
+OK
+CANDIDATE_FINAL_OAUTH_RESTART_OK dcr=201 registered=persisted unregistered=400
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+.venv\Scripts\python.exe -m unittest discover -s research\final-bootstrap-handoff-provisioner -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_2:
+Ran 11 tests in 2.688s
+OK
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_COMMAND_3:
+.venv\Scripts\python.exe -m unittest discover -s research\final-bootstrap-candidate-route -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_3:
+Ran 6 tests in 0.724s
+OK
+MODIFIED_EXIT_STATUS_3: 0
+MODIFIED_COMMAND_4:
+.venv\Scripts\python.exe -m unittest discover -s tests -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_4:
+Ran 691 tests in 70.607s
+OK (skipped=1)
+MODIFIED_EXIT_STATUS_4: 0
+MODIFIED_COMMAND_5:
+.venv\Scripts\python.exe -m compileall src research\final-bootstrap-candidate-final-glue
+MODIFIED_LITERAL_RESULT_5: no output
+MODIFIED_EXIT_STATUS_5: 0
+MODIFIED_COMMAND_6:
+git diff --check
+MODIFIED_LITERAL_RESULT_6: no output
+MODIFIED_EXIT_STATUS_6: 0
+MODIFIED_FILE_SHA256: 63b3a28c0cef3ce749911dad9bbf0dd31b177571d45fd66886e018ade0fdfaf0
+MODIFIED_SOURCE_SHA256: 63b3a28c0cef3ce749911dad9bbf0dd31b177571d45fd66886e018ade0fdfaf0
+DIFF_FILE_SHA256: aa81631da42446ea84e887702257823fb49dda0e3882c5bbb9fd73c062a554aa
+
+ROLLBACK_COMMAND:
+C:\Program Files\Git\bin\bash.exe -lc verification/candidate-final-dcr-scope-ccaa23a/ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local copy, never the changed source or deployment
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=ccaa23a
+ROLLBACK_VERIFY_COMMAND:
+.venv\Scripts\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-scope-ccaa23a\BASELINE_PROBE.py
+.venv\Scripts\python.exe -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-scope-ccaa23a\ROLLBACK_TARGET.py
+git hash-object verification\candidate-final-dcr-scope-ccaa23a\ROLLBACK_TARGET.py
+ROLLBACK_LITERAL_OUTPUT:
+BASELINE_AUTHORIZATION_STATUS=302
+BASELINE_REQUEST_SCOPE=coding.read
+ROLLBACK_TARGET_GIT_BLOB_SHA1=1b4c0a572820307c8f09232b09606a344305a419
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: the artifact-local rollback target is byte-identical to base ccaa23a and restores the obsolete single-scope verifier request only on that copy. MODIFIED_FILE remains changed.

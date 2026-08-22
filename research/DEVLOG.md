@@ -3461,3 +3461,29 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+## 2026-08-22 Candidate-Final durable-DCR scope verifier correction
+
+- The private restart verifier reached the retained downstream authorization
+  route but requested only `coding.read`.  The retained E3 shell accepts its
+  closed canonical scope tuple only when both `coding.read` and
+  `harness.read` are present, so that bounded verifier request was rejected as
+  `invalid_scope` before it could establish durable-registration continuity.
+- The verifier now sends the canonical sorted scope string
+  `coding.read harness.read`; its focused regression parses the direct
+  first-hop request and pins that exact scope alongside the canonical route.
+- This corrects only Candidate-Final verification input.  It changes no OAuth
+  server semantics, redirect policy, token behavior, schema, catalog, Coding
+  Tools MCP, public route, authority, or V4 behavior.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-dcr-canonical-scope-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

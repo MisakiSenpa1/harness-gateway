@@ -1,0 +1,97 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index a4f98ad..3e40eee 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3461,3 +3461,29 @@ review_status: local-development-continuing-to-e4
+ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
++## 2026-08-22 Candidate-Final durable-DCR scope verifier correction
++
++- The private restart verifier reached the retained downstream authorization
++  route but requested only `coding.read`.  The retained E3 shell accepts its
++  closed canonical scope tuple only when both `coding.read` and
++  `harness.read` are present, so that bounded verifier request was rejected as
++  `invalid_scope` before it could establish durable-registration continuity.
++- The verifier now sends the canonical sorted scope string
++  `coding.read harness.read`; its focused regression parses the direct
++  first-hop request and pins that exact scope alongside the canonical route.
++- This corrects only Candidate-Final verification input.  It changes no OAuth
++  server semantics, redirect policy, token behavior, schema, catalog, Coding
++  Tools MCP, public route, authority, or V4 behavior.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-canonical-scope-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index b0fd734..8a21960 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2535,3 +2535,24 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ v4_enabled: false
+ ~~~
++## Candidate-Final durable-DCR scope verifier correction (2026-08-22)
++
++The Candidate-Final restart verifier must request the retained runtime's
++closed canonical OAuth scope tuple.  It now sends `coding.read harness.read`,
++which is the sorted scope string accepted by the existing E3 shell.  This is
++verification input only; public OAuth semantics and all deployment boundaries
++remain unchanged.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-canonical-scope-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index 1b4c0a5..b58a111 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -662,7 +662,7 @@ def _authorization_response(
+             "code_challenge_method": "S256",
+             "redirect_uri": redirect_uri,
+             "response_type": "code",
+-            "scope": "coding.read",
++            "scope": "coding.read harness.read",
+             "state": "candidate-final-restart-verifier",
+         }
+     )
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index a1be11c..499f90a 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -5,6 +5,7 @@ import os
+ import sys
+ import tempfile
+ import unittest
++import urllib.parse
+ from pathlib import Path
+ from types import SimpleNamespace
+ from unittest import mock
+@@ -246,6 +247,10 @@ class CandidateControlTests(unittest.TestCase):
+         self.assertTrue(
+             connection.request.call_args.args[1].startswith("/oauth/authorize?")
+         )
++        query = urllib.parse.parse_qs(
++            urllib.parse.urlsplit(connection.request.call_args.args[1]).query
++        )
++        self.assertEqual(["coding.read harness.read"], query["scope"])
+         connection.close.assert_called_once_with()

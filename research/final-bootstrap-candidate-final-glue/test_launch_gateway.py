@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -246,6 +247,10 @@ class CandidateControlTests(unittest.TestCase):
         self.assertTrue(
             connection.request.call_args.args[1].startswith("/oauth/authorize?")
         )
+        query = urllib.parse.parse_qs(
+            urllib.parse.urlsplit(connection.request.call_args.args[1]).query
+        )
+        self.assertEqual(["coding.read harness.read"], query["scope"])
         connection.close.assert_called_once_with()
 
 

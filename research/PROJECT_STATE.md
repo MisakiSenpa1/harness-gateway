@@ -2535,3 +2535,24 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+## Candidate-Final durable-DCR scope verifier correction (2026-08-22)
+
+The Candidate-Final restart verifier must request the retained runtime's
+closed canonical OAuth scope tuple.  It now sends `coding.read harness.read`,
+which is the sorted scope string accepted by the existing E3 shell.  This is
+verification input only; public OAuth semantics and all deployment boundaries
+remain unchanged.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-dcr-canonical-scope-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
