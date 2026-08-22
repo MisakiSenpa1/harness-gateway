@@ -2197,6 +2197,61 @@ experiment_eligible: false
 v4_enabled: false
 ~~~
 
+## Sealed Candidate-Final deployment composition (2026-08-22)
+
+`research/final-bootstrap-candidate-final-glue/` is a finite, isolated
+Candidate-Final composition template.  It pins the owner-observed lock
+`3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3`, inner
+catalog digest `82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8`,
+and reviewed policy digest
+`e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717`.
+It rejects the historical policy-rebinding path and requires an exact source
+commit marker plus the sealed physical worktree/task binding before serving.
+
+The candidate replaces, rather than defaults, the Coding Tools client factory
+with the fixed `http://127.0.0.1:28668/mcp` Harness Backend Mode transport.  It
+uses literal IPv4, no DNS/proxy/TLS/redirect, strips an inherited bearer before
+the loopback wire, and permits only stable public `git_status({})` translation
+to backend `git_status({"path":"."})`.  It does not invoke or expose
+`set_default_cwd`.
+
+The candidate starts only after a read-only SQLite backup of Candidate B and a
+one-shot provisioner have created the final handoff task/worktree.  The serving
+runtime verifies an already active version-1 task and exactly eight effective
+runtime grants; it has no task-create, task-transition, or authority-renewal
+path.  Its controller owns only the candidate PID and can roll back solely by
+stopping that verified final PID and restarting the retained Candidate-B route.
+
+The protected key loader has no configurable path.  It opens the two retained
+private files with no-follow descriptor checks, requires 32 raw bytes, and
+places only base64url text in the immediate child environment.  No key value,
+presentation, credential, or configuration file is output, copied, or stored.
+
+Local source preparation passed the complete `691`-test deterministic suite
+with one existing Windows privilege skip, candidate compilation/import checks,
+source catalog preflight, whitespace check, and an independent copied-state
+rollback test.  VPS materialization, sealed handoff provisioning, final canary,
+promotion, and public verification remain deployment steps; no direct Coding
+Tools MCP service was changed here.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: sealed-candidate-final-deployment-glue-only
+catalog_lock_sha256: 3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3
+catalog_sha256: 82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8
+catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
+runtime_grants: 8
+bootstrap_grants: 9
+database_schema_version: 9
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
+
 ## Current Candidate B real-DCR compatibility result (2026-08-21)
 
 The first real DCR capture identified one narrow persistence defect: Candidate

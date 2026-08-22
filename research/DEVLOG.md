@@ -3167,6 +3167,54 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
 
+## 2026-08-22 sealed Candidate-Final deployment glue
+
+- Added a separate Candidate-Final composition root.  It is a deployment
+  template, not an ordinary Gateway module, and it starts no Coding Tools MCP
+  service or permanent reference change.
+- The candidate requires a final source-commit marker, one no-overwrite
+  handoff binding, a regenerated observed catalog lock, and a preprovisioned
+  Candidate-B SQLite backup.  Serving startup only verifies the active task
+  and the exact eight runtime grants; it cannot create/transition a task or
+  renew authority.
+- Its adapter overwrites the inherited factory with the literal loopback
+  Harness Backend Mode route and enables the existing E4 wrapper flags.  It
+  keeps the public wrapper schema stable while allowing only the sealed
+  zero-argument `git_status` to become backend `path="."`; it never changes a
+  backend default CWD.
+- The launcher obtains the two fixed retained deployment key files only by
+  no-follow private-file descriptors, validates raw 32-byte material, and
+  passes base64url values solely in the direct child environment.  It does not
+  accept arbitrary key paths or serialize/log/copy key bytes.
+- The bounded candidate controller stages one read-only SQLite backup from
+  Candidate B, runs the one-shot handoff provisioner, verifies DCR persistence
+  across a private restart, checks schema/FKs, tests a bad sealed configuration
+  without altering Candidate B, and rolls back only to Candidate B.
+- Local static checks passed: complete deterministic suite `691/691` with one
+  existing Windows directory-link privilege skip; candidate `py_compile`;
+  controller help/import; protected-key divergence rejection; handoff import
+  path; source preflight `descriptors=21 wrappers=16`; diff check; and a
+  separate-copy rollback with both copied databases unchanged.  No VPS
+  candidate, task, worktree, public route, or Coding Tools MCP instance was
+  changed by this source preparation.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: sealed-candidate-final-deployment-glue-only
+catalog_lock_sha256: 3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3
+catalog_sha256: 82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8
+catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
+runtime_grants: 8
+bootstrap_grants: 9
+database_schema_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
+
 ## 2026-08-22 sealed final handoff provisioner
 
 - Added a deployment-only staged helper for one final ChatGPT Web handoff
