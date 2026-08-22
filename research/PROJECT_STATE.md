@@ -2389,3 +2389,21 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Sealed handoff task-binding domain correction (2026-08-22)
+
+The final handoff's one-use project create grant uses a `ProjectAuthorityBinding`, while post-create authority changes use the exact task-scoped `AuthorityBinding` returned by `IngressPrincipalBindingProvider`. Their HMAC digests are deliberately domain-separated because the task digest also includes the operation task identifier. The provisioner now verifies the shared project, stable principal, HMAC key ID, target, root, and exact task fields without conflating the two digest domains; the existing trusted authority/provider path continues to validate the task binding and its presentations.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: sealed-handoff-task-binding-domain-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

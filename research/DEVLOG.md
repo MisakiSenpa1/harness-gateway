@@ -3291,3 +3291,22 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-22 sealed handoff task-binding domain correction
+
+- The final deployment runtime supplies `ProjectAuthorityBinding` for the one-use create grant and an `AuthorityBinding` from `IngressPrincipalBindingProvider` for the created task. Those two ingress HMAC values are intentionally domain-separated; the task digest also binds the exact task identifier.
+- The provisioner now checks the shared project/stable-principal/key-id/target/root fields and exact task identity without falsely requiring the two domain-separated digest values to be equal. Its authority provider remains responsible for verifying the returned task binding and presentation.
+- Focused regression coverage constructs the real ingress binding provider and confirms a legitimate domain-separated task binding is accepted. No task, database, candidate, public route, or Coding Tools MCP service changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: sealed-handoff-task-binding-domain-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

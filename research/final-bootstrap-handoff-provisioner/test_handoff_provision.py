@@ -28,6 +28,12 @@ from harness_gateway.core.contracts import (
     task_capability_grant_facts,
     workspace_root_resource_sha256,
 )
+from harness_gateway.ingress.contracts import IngressIdentity
+from harness_gateway.ingress.service import (
+    GatewayProjectBinding,
+    IngressPrincipalBindingHasher,
+    IngressPrincipalBindingProvider,
+)
 from harness_gateway.storage import SQLiteStorage
 
 
@@ -422,6 +428,49 @@ class HandoffProvisionTests(unittest.TestCase):
         self.plan_path.write_bytes(provision._canonical_json(value))
         with self.assertRaises(provision.ProvisionError):
             provision.HandoffPlan.load(self.plan_path)
+
+    def test_task_context_accepts_domain_separated_ingress_hmac(self) -> None:
+        """Project-create and task authority bindings intentionally differ."""
+
+        identity = IngressIdentity(
+            issuer="https://issuer.example",
+            audience="https://gateway.example/mcp",
+            client_id="chatgpt-client",
+            project_id=self.plan.gateway_project_id,
+            subject="subject-a",
+        )
+        project = GatewayProjectBinding(
+            project_id=self.plan.gateway_project_id,
+            workspace_root_id=self.plan.workspace_root_id,
+            workspace_root=self.plan.workspace_root,
+            execution_target_id=self.plan.execution_target_id,
+        )
+        bindings = IngressPrincipalBindingProvider(
+            identity,
+            project,
+            IngressPrincipalBindingHasher(
+                identity,
+                active_key_id="ingress-key-1",
+                keys={"ingress-key-1": b"i" * 32},
+            ),
+        )
+        context = provision.ProvisioningContext(
+            authority_provider=self.context.authority_provider,
+            trusted_clock=self.clock,
+            project_binding=bindings.project_binding(),
+            binding_for_task=bindings.binding_for,
+        )
+        task_id = str(uuid4())
+        task_binding = bindings.binding_for(task_id)
+
+        self.assertNotEqual(
+            context.project_binding.principal_binding_hmac_sha256,
+            task_binding.principal_binding_hmac_sha256,
+        )
+        self.assertEqual(
+            task_binding,
+            provision._task_context_matches(self.plan, context, task_id),
+        )
 
 
 if __name__ == "__main__":

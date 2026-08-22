@@ -34,6 +34,12 @@ factory returns the already configured trusted provider, trusted clock,
 project binding, and task-binding resolver; opaque signed presentations are
 read only for the one verification call and are never copied to state/output.
 
+The task resolver's ingress HMAC is intentionally task-scoped and therefore
+domain-separated from the project binding used by the create grant.  The
+provisioner requires the same project, stable principal identity, HMAC key
+identifier, target, root, and exact task identifier; it does not equate the
+two different HMAC digest values.
+
 ## Sealed plan and invocation
 
 `handoff-plan.json` must be canonical JSON and bind the final candidate source,

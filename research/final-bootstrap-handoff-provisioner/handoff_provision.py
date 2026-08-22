@@ -735,12 +735,14 @@ def _task_context_matches(
         != project.stable_principal_binding_id
         or binding.principal_binding_hmac_key_id
         != project.principal_binding_hmac_key_id
-        or binding.principal_binding_hmac_sha256
-        != project.principal_binding_hmac_sha256
         or binding.execution_target_id != plan.execution_target_id
         or binding.workspace_root_sha256 != project.workspace_root_sha256
     ):
         raise ProvisionError("runtime task binding differs from sealed handoff")
+    # The trusted resolver returns a task-scoped ingress binding.  Its HMAC is
+    # intentionally in a different domain from the project-scoped create-grant
+    # binding and includes ``operation_task_id``, so equality is neither
+    # expected nor a valid project-continuity check.
     return binding
 
 
