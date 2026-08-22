@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+
+_MODULE_PATH = Path(__file__).with_name("launch_gateway.py")
+
+
+def _load_launcher() -> object:
+    spec = importlib.util.spec_from_file_location("test_launch_gateway_module", _MODULE_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("launcher test module is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class LaunchGatewayTests(unittest.TestCase):
+    def test_private_sqlite_tmpdir_is_the_direct_candidate_run_directory(self) -> None:
+        launcher = _load_launcher()
+        original_root = launcher.ROOT
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "candidate-final-test"
+                runtime_dir = root / "run"
+                runtime_dir.mkdir(parents=True)
+                launcher.ROOT = root
+                self.assertEqual(runtime_dir.resolve(), launcher._private_sqlite_tmpdir())
+        finally:
+            launcher.ROOT = original_root
+
+    def test_private_sqlite_tmpdir_fails_closed_when_the_run_directory_is_missing(self) -> None:
+        launcher = _load_launcher()
+        original_root = launcher.ROOT
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                launcher.ROOT = Path(temporary) / "candidate-final-test"
+                with self.assertRaisesRegex(RuntimeError, "private runtime directory"):
+                    launcher._private_sqlite_tmpdir()
+        finally:
+            launcher.ROOT = original_root
+
+    def test_launch_environment_seals_sqlite_tmpdir_and_rejects_a_conflict(self) -> None:
+        launcher = _load_launcher()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "candidate-final-test"
+            e5_root = Path(temporary) / "e5"
+            runtime_dir = root / "run"
+            runtime_dir.mkdir(parents=True)
+            database = root / "data" / "gateway.sqlite3"
+            database.parent.mkdir()
+            database.touch()
+            preserved_runtime = e5_root / "gateway_runtime.py"
+            interpreter = e5_root / "venv" / "bin" / "python"
+            preserved_runtime.parent.mkdir(parents=True)
+            interpreter.parent.mkdir(parents=True)
+            preserved_runtime.touch()
+            interpreter.touch()
+            catalog_lock = root / "catalog" / "lock.json"
+            catalog_lock.parent.mkdir()
+            catalog_lock.touch()
+            for name in ("ca.pem", "client.pem", "client.key", "server.pem", "server.key"):
+                certificate = e5_root / "data" / "mtls" / name
+                certificate.parent.mkdir(parents=True, exist_ok=True)
+                certificate.touch()
+            source_paths = (root / "source-a", root / "source-b", root / "source-c")
+            binding = SimpleNamespace(
+                gateway_project_id="project",
+                task_id="11111111-1111-4111-8111-111111111111",
+                workspace_root_id="workspace",
+                workspace_root="/srv/chatgpt-mcp-workspace/handoff",
+            )
+            with (
+                mock.patch.object(launcher, "ROOT", root),
+                mock.patch.object(launcher, "E5_ROOT", e5_root),
+                mock.patch.object(launcher, "DATABASE_PATH", database),
+                mock.patch.object(launcher, "CATALOG_LOCK_PATH", catalog_lock),
+                mock.patch.object(launcher, "PRESERVED_RUNTIME_PATH", preserved_runtime),
+                mock.patch.object(launcher, "PYTHON", interpreter),
+                mock.patch.object(launcher, "_load_binding", return_value=binding),
+                mock.patch.object(
+                    launcher,
+                    "protected_secret_environment",
+                    return_value={"AUTHORITY_HMAC_KEY_B64": "test", "GATEWAY_PRINCIPAL_HMAC_KEY_B64": "test"},
+                ),
+                mock.patch.object(launcher, "_source_paths", return_value=source_paths),
+                mock.patch.dict(
+                    os.environ,
+                    {"LANG": "C", "TMPDIR": "/caller/tmp"},
+                    clear=True,
+                ),
+            ):
+                environment = launcher.launch_environment()
+                with mock.patch.dict(os.environ, {"SQLITE_TMPDIR": "/caller/sqlite"}):
+                    with self.assertRaisesRegex(RuntimeError, "SQLITE_TMPDIR conflicts"):
+                        launcher.launch_environment()
+        self.assertEqual(str(runtime_dir.resolve()), environment["SQLITE_TMPDIR"])
+        self.assertNotIn("TMPDIR", environment)
+
+
+if __name__ == "__main__":
+    unittest.main()

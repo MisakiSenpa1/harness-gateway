@@ -3310,3 +3310,31 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-22 Candidate-Final restricted temporary-directory correction
+
+- The sealed launcher intentionally removes executor temporary-directory
+  variables before the serving `exec`.  In the isolated Landlock runtime,
+  SQLite schema readiness creates temporary virtual tables and cannot use the
+  host fallback directory after that reduction.
+- The launcher now unconditionally sets `SQLITE_TMPDIR` to the existing direct
+  `candidate-final-<sha>/run` directory.  The path is resolved, must be a
+  direct non-redirected child of the candidate root, and fails closed when the
+  control plane did not create it.  A caller-provided `SQLITE_TMPDIR` conflicts
+  with the sealed value; generic inherited temporary paths are not retained.
+- This changes only Candidate-Final process startup.  It adds no Gateway API,
+  schema, authority, catalog, OAuth, Coding Tools MCP, public route, or
+  deployment change.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: sealed-candidate-final-private-tempdir-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

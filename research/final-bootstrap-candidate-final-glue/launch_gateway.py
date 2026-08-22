@@ -176,6 +176,28 @@ def _required_file(path: Path, label: str) -> Path:
     return path
 
 
+def _private_sqlite_tmpdir() -> Path:
+    """Return the candidate-owned writable directory for SQLite temp files.
+
+    The restricted serving child deliberately drops the executor's inherited
+    temporary-directory variables.  Under Landlock, SQLite must therefore use
+    a directory inside the already-private candidate runtime tree for bounded
+    temporary tables used during schema readiness.  ``candidate_control``
+    creates ``run`` before invoking this launcher; a missing or redirected
+    directory fails closed instead of falling back to a host-global location.
+    """
+
+    candidate_root = ROOT.resolve()
+    runtime_dir = ROOT / "run"
+    try:
+        resolved = runtime_dir.resolve(strict=True)
+    except OSError as exc:
+        raise RuntimeError("candidate private runtime directory is unavailable") from exc
+    if not resolved.is_dir() or resolved.parent != candidate_root:
+        raise RuntimeError("candidate private runtime directory is unavailable")
+    return resolved
+
+
 def launch_environment() -> dict[str, str]:
     binding = _load_binding()
     if not DATABASE_PATH.is_file():
@@ -220,6 +242,7 @@ def launch_environment() -> dict[str, str]:
         "OAUTH_ALLOWED_REDIRECT_HOSTS": "127.0.0.1,chat.openai.com,chatgpt.com,localhost",
         "PUBLIC_ORIGIN": PUBLIC_ORIGIN,
         "PYTHONDONTWRITEBYTECODE": "1",
+        "SQLITE_TMPDIR": str(_private_sqlite_tmpdir()),
         "WORKSPACE_ROOT": binding.workspace_root,
     }
     sealed.update({name: str(path) for name, path in certificate_paths.items()})

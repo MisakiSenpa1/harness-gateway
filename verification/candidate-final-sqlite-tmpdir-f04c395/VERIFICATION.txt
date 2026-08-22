@@ -1,0 +1,45 @@
+OBJECT: Candidate-Final launcher restricted SQLite temporary-directory correction
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 1027d3f77fa9acaeadafa1b65a1b71712deece53
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-sqlite-tmpdir-f04c395/MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-sqlite-tmpdir-f04c395/DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-sqlite-tmpdir-f04c395/VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-sqlite-tmpdir-f04c395/ROLLBACK.sh
+
+BASELINE_COMMAND (VPS isolated Candidate-Final, before source correction):
+/venv/bin/python -c "launch_environment(); child SQLiteStorage.initialize()"
+BASELINE_INPUT: stripped sealed launch environment; Candidate-Final database
+BASELINE_LITERAL_RESULT:
+EXACT_ENV_INIT_TYPE=MigrationError
+EXACT_ENV_INIT_MESSAGE=schema-7 readiness inspection failed
+BASELINE_EXIT_STATUS: child initialization failed
+BASELINE_CAUSE: immutable authority_receipts ORDER BY requires a SQLite temporary B-tree; the inherited Landlock-restricted system temporary directory was unavailable.
+
+MODIFIED_COMMAND:
+python research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+MODIFIED_INPUT: direct candidate/run directory, absent run-directory negative case, generic caller TMPDIR discard, and conflicting caller SQLITE_TMPDIR rejection
+MODIFIED_LITERAL_OUTPUT:
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.038s
+
+OK
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+python -m compileall -q research/final-bootstrap-candidate-final-glue
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_FILE_SHA256: 5b1f3dcf09bd39bb754b8b22e3b5b4befba4313493842a7130c950806d9c0568
+DIFF_FILE_SHA256: abf39dd6b4707b77c90d152381cbea8338f275211f2118e8c8bc6c15479f29ca
+CHANGED_FIELD: sealed child environment SQLITE_TMPDIR -> direct verified candidate run directory
+
+ROLLBACK_COMMAND:
+C:/Program Files/Git/bin/bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-sqlite-tmpdir-f04c395/ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local rollback target copy
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=06c6bc5
+ROLLBACK_VERIFY_COMMAND:
+python -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-sqlite-tmpdir-f04c395/ROLLBACK_TARGET.py
+python -c "import runpy; m=runpy.run_path(r'C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-sqlite-tmpdir-f04c395\ROLLBACK_TARGET.py'); print('ROLLBACK_PRIVATE_SQLITE_HELPER='+str(hasattr(m, '_private_sqlite_tmpdir')))"
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_PRIVATE_SQLITE_HELPER=False
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: artifact rollback target equals original git blob 1027d3f77fa9acaeadafa1b65a1b71712deece53; new helper absent.

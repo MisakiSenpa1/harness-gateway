@@ -2407,3 +2407,29 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final restricted temporary-directory correction (2026-08-22)
+
+The sealed Candidate-Final launcher now sets `SQLITE_TMPDIR` only to the verified
+direct `run` child of its candidate root.  This preserves restricted child
+environment reduction while giving SQLite's bounded temporary schema-readiness
+work a location reachable under the isolated Landlock process.  The launcher
+does not retain a generic caller temporary directory, rejects a conflicting
+`SQLITE_TMPDIR`, and rejects a missing or redirected runtime directory.  This
+is deployment glue only: no database
+migration, Gateway API, authority, catalog, OAuth, Coding Tools MCP, public
+route, permanent reference, or V4 change is included.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: sealed-candidate-final-private-tempdir-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
