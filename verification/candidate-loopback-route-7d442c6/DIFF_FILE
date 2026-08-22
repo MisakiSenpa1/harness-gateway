@@ -1,0 +1,403 @@
+diff --git a/research/final-bootstrap-candidate-route/CANDIDATE_RUNTIME_WIRING.md b/research/final-bootstrap-candidate-route/CANDIDATE_RUNTIME_WIRING.md
+new file mode 100644
+index 0000000..5aa019a
+--- /dev/null
++++ b/research/final-bootstrap-candidate-route/CANDIDATE_RUNTIME_WIRING.md
+@@ -0,0 +1,51 @@
++# Candidate B sealed loopback wiring
++
++This reference is for the **new isolated Candidate B process only**.  It does
++not modify the ordinary Gateway composition or the Coding Tools MCP service.
++Place `candidate_loopback_backend.py` on that candidate process's import path
++beside the materialized Gateway source, then compose the adapter exactly once:
++
++```python
++from candidate_loopback_backend import (
++    candidate_manifest_client_factory,
++    install_candidate_loopback_route,
++)
++from harness_gateway.server import create_gateway_app
++from harness_gateway.tools.coding_tools_adapter import CodingToolsAdapter
++
++# Candidate-process lifetime only.  Do not call the returned restorer while
++# that isolated Candidate B process is serving requests.
++_candidate_loopback_restore = install_candidate_loopback_route()
++
++def candidate_adapter_factory(_task):
++    # This replaces the base Runtime adapter factory.  Do not delegate to or
++    # retain the default factory, which constructs the public DNS/TLS client.
++    return CodingToolsAdapter(
++        workspace_root_sha256=WORKSPACE_ROOT_SHA256,
++        policy=CATALOG_POLICY,
++        catalog_lock=OBSERVED_CTM_CATALOG_LOCK,
++        client_factory=candidate_manifest_client_factory,
++        enable_e4_apply_patch=True,
++        enable_e4_session_tools=True,
++    )
++
++app = create_gateway_app(
++    ...,
++    adapter_factory=candidate_adapter_factory,
++    enable_e4=True,
++)
++```
++
++Launch the separate CTM Harness Backend Mode listener with its immutable
++`--workspace` equal to the handoff worktree before starting this candidate.
++The listener is fixed at `http://127.0.0.1:28668/mcp`; it is not a DNS, proxy,
++TLS, redirect, or public-Coding-Tools route.  The manifest-bound factory keeps
++the public zero-argument `coding_git_status` projection by sending the only
++backend form `git_status({"path": "."})`.  It rejects all mutable
++`set_default_cwd` calls.
++
++The candidate launcher must not pass a bearer provider, resolver, generic HTTP
++backend, or a base Runtime adapter factory along with
++`candidate_manifest_client_factory`; the sealed factory owns each transport
++seam.  The ordinary Gateway and direct Coding Tools MCP rescue process remain
++unmodified.
+diff --git a/research/final-bootstrap-candidate-route/candidate_loopback_backend.py b/research/final-bootstrap-candidate-route/candidate_loopback_backend.py
+index c1fff96..81bfcd0 100644
+--- a/research/final-bootstrap-candidate-route/candidate_loopback_backend.py
++++ b/research/final-bootstrap-candidate-route/candidate_loopback_backend.py
+@@ -87,6 +87,24 @@ class CandidateLoopbackResolver:
+         )
+
+
++class _LiteralLoopbackHTTPConnection(http.client.HTTPConnection):
++    """HTTP/1.1 connection that opens an AF_INET socket without name lookup."""
++
++    def connect(self) -> None:
++        # ``HTTPConnection.connect`` normally delegates to
++        # ``socket.create_connection``, which may invoke ``getaddrinfo`` even
++        # for a numeric address.  The sealed route must not perform a name
++        # lookup, so open exactly one IPv4 socket to the literal peer instead.
++        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
++        try:
++            sock.settimeout(self.timeout)
++            sock.connect((LOOPBACK_HOST, LOOPBACK_PORT))
++        except BaseException:
++            sock.close()
++            raise
++        self.sock = sock
++
++
+ class CandidateLoopbackPostBackend:
+     """One bounded literal-IPv4 HTTP POST with bearer stripping.
+
+@@ -177,7 +195,9 @@ class CandidateLoopbackPostBackend:
+         )
+         if timeout <= 0:
+             raise _failure(_client.CodingToolsClientFailure.TIMEOUT)
+-        connection = http.client.HTTPConnection(LOOPBACK_HOST, LOOPBACK_PORT, timeout=timeout)
++        connection = _LiteralLoopbackHTTPConnection(
++            LOOPBACK_HOST, LOOPBACK_PORT, timeout=timeout
++        )
+         response: http.client.HTTPResponse | None = None
+         try:
+             # Capture the connected peer before ``HTTPResponse`` may release a
+@@ -289,3 +309,48 @@ def install_candidate_loopback_route() -> Callable[[], None]:
+         _client._validated_addresses = prior_addresses
+
+     return restore
++
++
++class CandidateManifestBoundCodingToolsClient:
++    """Preserve the public fixed git-status schema on a sealed backend root.
++
++    The isolated Coding Tools Backend Mode process is launched with its own
++    immutable workspace root equal to the handoff worktree.  This wrapper never
++    calls ``set_default_cwd`` and therefore cannot change any runtime-wide or
++    cross-task state.  It only translates the stable zero-argument public
++    ``coding_git_status`` wrapper to the backend's explicit ``path='.'``.
++    """
++
++    def __init__(self, client: CandidateLoopbackCodingToolsClient) -> None:
++        if not isinstance(client, CandidateLoopbackCodingToolsClient):
++            raise _failure(_client.CodingToolsClientFailure.INVALID_CONFIGURATION)
++        self._client = client
++
++    def __getattr__(self, name: str) -> object:
++        return getattr(self._client, name)
++
++    async def __aenter__(self) -> "CandidateManifestBoundCodingToolsClient":
++        await self._client.__aenter__()
++        return self
++
++    async def call_tool(self, name: str, arguments: object) -> object:
++        if name == "set_default_cwd":
++            # This candidate route binds CTM at process launch.  Mutable
++            # backend-CWD control is never part of its Gateway transport.
++            raise _failure(_client.CodingToolsClientFailure.INVALID_REQUEST)
++        if name == "git_status":
++            if not isinstance(arguments, dict) or arguments:
++                raise _failure(_client.CodingToolsClientFailure.INVALID_REQUEST)
++            return await self._client.call_tool("git_status", {"path": "."})
++        return await self._client.call_tool(name, arguments)
++
++    async def __aexit__(
++        self, exc_type: object, exc_value: object, traceback: object
++    ) -> object:
++        return await self._client.__aexit__(exc_type, exc_value, traceback)
++
++
++def candidate_manifest_client_factory(mode: str) -> CandidateManifestBoundCodingToolsClient:
++    """Create a client for a CTM listener rooted at the manifest worktree."""
++
++    return CandidateManifestBoundCodingToolsClient(candidate_client_factory(mode))
+diff --git a/research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py b/research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py
+index af91e0f..91046fb 100644
+--- a/research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py
++++ b/research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py
+@@ -6,14 +6,18 @@ import threading
+ import time
+ import unittest
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from unittest import mock
+
+ from harness_gateway.tools import coding_tools_client as client
+
+ import candidate_loopback_backend as candidate
+
+
++
+ class _Handler(BaseHTTPRequestHandler):
+     received_headers: list[dict[str, str]] = []
++    received_requests: list[dict[str, object]] = []
++    redirect_next_tool_call = False
+
+     def log_message(self, _format: str, *_args: object) -> None:
+         return
+@@ -21,7 +25,10 @@ class _Handler(BaseHTTPRequestHandler):
+     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler contract
+         length = int(self.headers["Content-Length"])
+         request = json.loads(self.rfile.read(length).decode("utf-8"))
+-        type(self).received_headers.append({key.lower(): value for key, value in self.headers.items()})
++        type(self).received_headers.append(
++            {key.lower(): value for key, value in self.headers.items()}
++        )
++        type(self).received_requests.append(request)
+         if request["method"] == "initialize":
+             result = {
+                 "capabilities": {"tools": {}},
+@@ -31,13 +38,55 @@ class _Handler(BaseHTTPRequestHandler):
+             self._reply(request["id"], result)
+             return
+         if request["method"] == "tools/list":
+-            self._reply(request["id"], {"tools": []})
++            self._reply(
++                request["id"],
++                {
++                    "tools": [
++                        {
++                            "name": "git_status",
++                            "description": "status",
++                            "inputSchema": {
++                                "type": "object",
++                                "properties": {"path": {"type": "string"}},
++                            },
++                        }
++                    ]
++                },
++            )
++            return
++        if request["method"] == "tools/call":
++            params = request.get("params")
++            if not isinstance(params, dict) or not isinstance(params.get("name"), str):
++                self.send_response(400)
++                self.end_headers()
++                return
++            if type(self).redirect_next_tool_call:
++                type(self).redirect_next_tool_call = False
++                self.send_response(302)
++                self.send_header("Location", candidate.LOOPBACK_ENDPOINT)
++                self.send_header("Content-Length", "0")
++                self.end_headers()
++                return
++            if params["name"] == "git_status":
++                result = {
++                    "content": [{"text": "status", "type": "text"}],
++                    "isError": False,
++                    "structuredContent": {"clean": True},
++                }
++            else:
++                self.send_response(400)
++                self.end_headers()
++                return
++            self._reply(request["id"], result)
+             return
+         self.send_response(204)
+         self.end_headers()
+
+     def _reply(self, request_id: object, result: object) -> None:
+-        body = json.dumps({"jsonrpc": "2.0", "id": request_id, "result": result}, separators=(",", ":")).encode("utf-8")
++        body = json.dumps(
++            {"jsonrpc": "2.0", "id": request_id, "result": result},
++            separators=(",", ":"),
++        ).encode("utf-8")
+         self.send_response(200)
+         self.send_header("Content-Type", "application/json")
+         self.send_header("Content-Length", str(len(body)))
+@@ -45,10 +94,37 @@ class _Handler(BaseHTTPRequestHandler):
+         self.wfile.write(body)
+
+
++class _PermissiveCatalogGate:
++    """Exercise the adapter-facing client gate seam without a real catalog."""
++
++    def __init__(self) -> None:
++        self.list_pages = 0
++        self.tool_calls = 0
++
++    def invalidate_list_changed(self) -> None:
++        return
++
++    def validate_discovery(self, result: object) -> object:
++        return result
++
++    def validate_tool_list(self, result: object) -> object:
++        self.list_pages += 1
++        return result
++
++    def validate_tool_call_preflight(self, _binding: object) -> float:
++        return time.monotonic() + 5.0
++
++    def validate_tool_call(self, result: object, **_kwargs: object) -> object:
++        self.tool_calls += 1
++        return result
++
++
+ class CandidateLoopbackRouteTests(unittest.TestCase):
+     @classmethod
+     def setUpClass(cls) -> None:
+-        cls.server = ThreadingHTTPServer((candidate.LOOPBACK_HOST, candidate.LOOPBACK_PORT), _Handler)
++        cls.server = ThreadingHTTPServer(
++            (candidate.LOOPBACK_HOST, candidate.LOOPBACK_PORT), _Handler
++        )
+         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+         cls.thread.start()
+
+@@ -60,6 +136,8 @@ class CandidateLoopbackRouteTests(unittest.TestCase):
+
+     def setUp(self) -> None:
+         _Handler.received_headers.clear()
++        _Handler.received_requests.clear()
++        _Handler.redirect_next_tool_call = False
+         self.restore = candidate.install_candidate_loopback_route()
+
+     def tearDown(self) -> None:
+@@ -70,7 +148,10 @@ class CandidateLoopbackRouteTests(unittest.TestCase):
+             (candidate.LOOPBACK_HOST, candidate.LOOPBACK_PORT, candidate.LOOPBACK_PATH),
+             candidate.candidate_validated_endpoint(candidate.LOOPBACK_ENDPOINT),
+         )
+-        self.assertEqual((candidate.LOOPBACK_HOST,), candidate.candidate_validated_addresses((candidate.LOOPBACK_HOST,)))
++        self.assertEqual(
++            (candidate.LOOPBACK_HOST,),
++            candidate.candidate_validated_addresses((candidate.LOOPBACK_HOST,)),
++        )
+         with self.assertRaises(client.CodingToolsClientError):
+             candidate.candidate_validated_endpoint("http://127.0.0.1:28669/mcp")
+         with self.assertRaises(client.CodingToolsClientError):
+@@ -84,14 +165,90 @@ class CandidateLoopbackRouteTests(unittest.TestCase):
+                 self.assertIsNotNone(metadata)
+                 self.assertEqual("2025-11-25", metadata.protocol_version)
+                 listed = await transport.list_tools()
+-                self.assertEqual((), listed.tools)
++                self.assertEqual(("git_status",), tuple(tool.name for tool in listed.tools))
+
+-        asyncio.run(exercise())
++        # A numeric-address ``HTTPConnection`` normally still calls
++        # ``getaddrinfo``.  The candidate backend uses a direct AF_INET socket
++        # instead, so a lookup is both unnecessary and forbidden.
++        with mock.patch.object(
++            candidate.socket,
++            "getaddrinfo",
++            side_effect=AssertionError("candidate route attempted name lookup"),
++        ):
++            asyncio.run(exercise())
+         self.assertGreaterEqual(len(_Handler.received_headers), 2)
+         for headers in _Handler.received_headers:
+             self.assertNotIn("authorization", headers)
+             self.assertEqual(candidate.LOOPBACK_HOST, headers.get("host"))
+
++    def test_manifest_client_rejects_mutable_cwd_and_maps_only_zero_arg_status(self) -> None:
++        async def exercise() -> None:
++            transport = candidate.candidate_manifest_client_factory(client.LEGACY_MODE)
++            async with transport:
++                listed = await transport.list_tools()
++                self.assertEqual(("git_status",), tuple(tool.name for tool in listed.tools))
++                for arguments in (None, {"path": "."}):
++                    with self.assertRaises(client.CodingToolsClientError) as caught:
++                        await transport.call_tool("git_status", arguments)
++                    self.assertEqual(client.CodingToolsClientFailure.INVALID_REQUEST, caught.exception.code)
++                with self.assertRaises(client.CodingToolsClientError) as caught:
++                    await transport.call_tool("set_default_cwd", {"path": "."})
++                self.assertEqual(client.CodingToolsClientFailure.INVALID_REQUEST, caught.exception.code)
++                result = await transport.call_tool("git_status", {})
++                self.assertIs(result.is_error, False)
++
++        asyncio.run(exercise())
++        calls = [
++            request
++            for request in _Handler.received_requests
++            if request.get("method") == "tools/call"
++        ]
++        self.assertEqual(1, len(calls))
++        self.assertEqual("git_status", calls[0]["params"]["name"])
++        self.assertEqual({"path": "."}, calls[0]["params"]["arguments"])
++        self.assertNotIn(
++            "set_default_cwd", [request["params"]["name"] for request in calls]
++        )
++
++    def test_manifest_client_preserves_adapter_catalog_gate_seam(self) -> None:
++        async def exercise() -> _PermissiveCatalogGate:
++            transport = candidate.candidate_manifest_client_factory(client.LEGACY_MODE)
++            gate = _PermissiveCatalogGate()
++            async with transport:
++                transport.install_catalog_gate(gate)
++                await transport.list_tools()
++                await transport.call_tool("git_status", {})
++            return gate
++
++        gate = asyncio.run(exercise())
++        self.assertEqual(1, gate.list_pages)
++        self.assertEqual(1, gate.tool_calls)
++        calls = [
++            request
++            for request in _Handler.received_requests
++            if request.get("method") == "tools/call"
++        ]
++        self.assertEqual({"path": "."}, calls[0]["params"]["arguments"])
++
++    def test_redirect_is_observed_once_and_never_followed(self) -> None:
++        async def exercise() -> client.CodingToolsClientError:
++            transport = candidate.candidate_client_factory(client.LEGACY_MODE)
++            async with transport:
++                await transport.list_tools()
++                _Handler.redirect_next_tool_call = True
++                with self.assertRaises(client.CodingToolsClientError) as caught:
++                    await transport.call_tool("git_status", {"path": "."})
++                return caught.exception
++
++        caught = asyncio.run(exercise())
++        self.assertEqual(client.CodingToolsClientFailure.REDIRECT_REJECTED, caught.code)
++        calls = [
++            request
++            for request in _Handler.received_requests
++            if request.get("method") == "tools/call"
++        ]
++        self.assertEqual(1, len(calls))
++
+     def test_backend_rejects_any_nonliteral_request_before_network(self) -> None:
+         request = client.ValidatedPostRequest(
+             method="POST",
+@@ -106,7 +263,9 @@ class CandidateLoopbackRouteTests(unittest.TestCase):
+         )
+         with self.assertRaises(client.CodingToolsClientError) as caught:
+             asyncio.run(candidate.CandidateLoopbackPostBackend().post(request))
+-        self.assertEqual(client.CodingToolsClientFailure.INVALID_CONFIGURATION, caught.exception.code)
++        self.assertEqual(
++            client.CodingToolsClientFailure.INVALID_CONFIGURATION, caught.exception.code
++        )
+
+
+ if __name__ == "__main__":

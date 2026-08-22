@@ -1,0 +1,53 @@
+CANDIDATE LOOPBACK ROUTE VERIFICATION
+
+BRANCH=task/final-bootstrap-candidate-route
+BASE_COMMIT=7d442c621ebfebf96b2a1e798add6da5bc58421d
+MODIFIED_COMMIT=473b2a27234c3774acbe2f76e76f209b8190bded
+CHANGED_FIELDS=literal-AF_INET-127.0.0.1:28668/mcp; no-DNS/no-proxy/no-TLS/no-redirect-follow; connected-peer-pin; Authorization-strip; set_default_cwd-reject; zero-argument-git_status-to-path-dot; adapter-catalog-gate-seam; candidate-only-wiring
+
+ORIGINAL_SOURCE_GIT_BLOB_SHA256=c109e0ab9cb935179bde6e3d8cea5795e0efc029b113537f5e22daa47e2f382e
+MODIFIED_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-route-handoff\verification\candidate-loopback-route-7d442c6\MODIFIED_FILE
+MODIFIED_FILE_SHA256=5cda36c67f8e1f09c543a38754cb2a1f0896d27bc755201d1c38d01b5c48e682
+DIFF_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-route-handoff\verification\candidate-loopback-route-7d442c6\DIFF_FILE
+DIFF_FILE_SHA256=7d4a0a082b3b1542d830393aac89e4e2b384118a52aeaf4aa802fb657bde88fa
+VERIFICATION_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-route-handoff\verification\candidate-loopback-route-7d442c6\VERIFICATION.txt
+ROLLBACK_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-route-handoff\verification\candidate-loopback-route-7d442c6\ROLLBACK.sh
+ROLLBACK_FILE_SHA256=088b9c8f13358aa2486137663cc8320fdb7bb85e9f6dc1ae614d1ef9761788af
+
+BASELINE
+COMMAND=Set-Location C:\Users\28294\.codex\artifacts\candidate-loopback-route\baseline-7d442c6; $env:PYTHONPATH='src;research/final-bootstrap-candidate-route'; & C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\.venv\Scripts\python.exe -m unittest research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py -v
+INPUT=exact 7d442c621ebfebf96b2a1e798add6da5bc58421d source worktree; local loopback fixture only; no credential, network, or VPS input
+LITERAL_OUTPUT=Ran 3 tests in 0.539s; OK; BASELINE_EXIT=0
+EXIT_STATUS=0
+RESULT=original literal route, peer validation, and bearer-stripping behavior passed
+
+MODIFIED
+COMMAND=Set-Location C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-route-handoff; $env:PYTHONPATH='src;research/final-bootstrap-candidate-route'; & C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\.venv\Scripts\python.exe -m unittest research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py -v
+INPUT=473b2a27234c3774acbe2f76e76f209b8190bded source; local literal 127.0.0.1:28668 MCP fixture only; placeholder transport value is stripped before wire
+LITERAL_OUTPUT=Ran 6 tests in 0.683s; OK; MODIFIED_FOCUSED_EXIT=0
+EXIT_STATUS=0
+RESULT=direct AF_INET transport succeeded while socket.getaddrinfo was forced to fail; no Authorization reached the fixture; redirect was rejected after one request; set_default_cwd was rejected before wire; only git_status({"path":"."}) was emitted; adapter catalog-gate seam passed
+
+COMPILEALL
+COMMAND=Set-Location C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-route-handoff; & C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\.venv\Scripts\python.exe -m compileall -q research/final-bootstrap-candidate-route/candidate_loopback_backend.py research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py
+INPUT=473b2a27234c3774acbe2f76e76f209b8190bded route source and tests
+LITERAL_OUTPUT=COMPILEALL_EXIT=0
+EXIT_STATUS=0
+RESULT=bytecode compilation passed
+
+INTEGRATION
+COMMAND=from candidate_loopback_backend import candidate_manifest_client_factory, install_candidate_loopback_route; _candidate_loopback_restore=install_candidate_loopback_route(); candidate_adapter_factory=lambda _task: CodingToolsAdapter(workspace_root_sha256=WORKSPACE_ROOT_SHA256, policy=CATALOG_POLICY, catalog_lock=OBSERVED_CTM_CATALOG_LOCK, client_factory=candidate_manifest_client_factory, enable_e4_apply_patch=True, enable_e4_session_tools=True); app=create_gateway_app(..., adapter_factory=candidate_adapter_factory, enable_e4=True)
+INPUT=new isolated Candidate B process; CTM is launched first with --workspace equal to the handoff worktree
+LITERAL_OUTPUT=the candidate adapter factory replaces the base Runtime factory; client_factory owns the only candidate route; no bearer provider, resolver, generic HTTP backend, or base adapter factory is retained
+EXIT_STATUS=not-run-here
+RESULT=the exact source wiring is recorded in research/final-bootstrap-candidate-route/CANDIDATE_RUNTIME_WIRING.md; the isolated VPS candidate smoke remains for the deployment owner
+
+ROLLBACK
+COMMAND=pending separate-copy execution of ROLLBACK.sh after verification artifact commit
+INPUT=pending
+LITERAL_OUTPUT=pending
+EXIT_STATUS=pending
+RESTORED_BEHAVIOR=pending
+
+DEPLOYMENT_STATUS=not touched
+VPS_STATUS=not touched
