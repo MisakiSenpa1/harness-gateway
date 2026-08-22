@@ -1,0 +1,80 @@
+Final handoff provisioner verification record
+
+BASE_COMMIT=51fbbaa3643a2e3b3fd1f940c114134419a9a270
+MODIFIED_COMMIT=5847c45ea3f209457049d2ce60b8976855b55ea3
+BRANCH=task/final-bootstrap-handoff-provisioner
+MODIFIED_FILE=verification/final-bootstrap-handoff-provisioner-51fbbaa/MODIFIED_FILE
+DIFF_FILE=verification/final-bootstrap-handoff-provisioner-51fbbaa/DIFF_FILE
+VERIFICATION_FILE=verification/final-bootstrap-handoff-provisioner-51fbbaa/VERIFICATION.txt
+ROLLBACK_FILE=verification/final-bootstrap-handoff-provisioner-51fbbaa/ROLLBACK.sh
+
+CHANGED_BRANCH_FIELD=task/final-bootstrap-handoff-provisioner / sealed E4 handoff provisioner; exact actual Git worktree branch+HEAD binding; one-use ProjectTaskCreateGrant; 9 bootstrap grants restricted to 8 runtime grants.
+
+BASELINE
+COMMAND:
+  PYTHONPATH=<BASE_WORKTREE>\\src <PYTHON> -m unittest discover -s tests -p 'test_*.py' -q
+INPUT:
+  C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-handoff-provisioner-baseline-51fbbaa at 51fbbaa3643a2e3b3fd1f940c114134419a9a270
+LITERAL_OUTPUT:
+  ----------------------------------------------------------------------
+  Ran 691 tests in 73.344s
+
+  OK (skipped=1)
+  BASELINE_FULL_EXIT=0
+RESULT=691 passed; 1 existing Windows directory-link privilege skip
+EXIT_STATUS=0
+
+MODIFIED
+COMMAND:
+  PYTHONPATH=<MODIFIED_WORKTREE>\\src;<MODIFIED_WORKTREE>\\research\\final-bootstrap-handoff-provisioner <PYTHON> -m unittest discover -s research/final-bootstrap-handoff-provisioner -p 'test_*.py' -q
+INPUT:
+  C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-handoff-provisioner at 5847c45ea3f209457049d2ce60b8976855b55ea3
+LITERAL_OUTPUT:
+  ----------------------------------------------------------------------
+  Ran 10 tests in 2.115s
+
+  OK
+  FOCUSED_EXIT=0
+RESULT=10 passed: canonical binding; actual worktree verification; synthetic clean Git/schema-9 one-create/bootstrap/active/restrict E4 path; one-shot runner intent/pipe checks
+EXIT_STATUS=0
+
+COMMAND:
+  PYTHONPATH=<MODIFIED_WORKTREE>\\src <PYTHON> -m unittest discover -s tests -p 'test_*.py' -q
+INPUT:
+  C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-handoff-provisioner at 5847c45ea3f209457049d2ce60b8976855b55ea3
+LITERAL_OUTPUT:
+  ----------------------------------------------------------------------
+  Ran 691 tests in 72.043s
+
+  OK (skipped=1)
+  FULL_EXIT=0
+RESULT=691 passed; 1 existing Windows directory-link privilege skip
+EXIT_STATUS=0
+
+COMMAND:
+  <PYTHON> -m py_compile research/final-bootstrap-handoff-provisioner/handoff_binding.py research/final-bootstrap-handoff-provisioner/handoff_provision.py research/final-bootstrap-handoff-provisioner/candidate_handoff_runner.py
+INPUT=modified source files at 5847c45ea3f209457049d2ce60b8976855b55ea3
+LITERAL_OUTPUT:
+  COMPILE_EXIT=0
+RESULT=compiled
+EXIT_STATUS=0
+
+COMMAND:
+  git diff --check 51fbbaa3643a2e3b3fd1f940c114134419a9a270..5847c45ea3f209457049d2ce60b8976855b55ea3
+INPUT=sealed handoff provisioner diff
+LITERAL_OUTPUT:
+  DIFF_CHECK_EXIT=0
+RESULT=no whitespace errors
+EXIT_STATUS=0
+
+ROLLBACK
+COMMAND=pending final artifact-copy rollback execution
+INPUT=pending detached copy of final artifact commit
+LITERAL_OUTPUT=pending
+RESULT=pending
+EXIT_STATUS=pending
+RESTORED_BEHAVIOR_STATUS=pending
+
+UNTESTED_PATHS
+- The final runner deliberately rejects this Windows host; its real anonymous POSIX-fd execution and exact production candidate wiring remain for the isolated VPS deployment step.
+- No live task, worktree, database, Gateway, or Coding Tools MCP service was changed by this source-only preparation.
