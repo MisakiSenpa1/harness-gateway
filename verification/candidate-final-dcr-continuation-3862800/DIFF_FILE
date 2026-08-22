@@ -1,0 +1,144 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 9cb2434..5a986b1 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3167,6 +3167,37 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
+ 
++## 2026-08-22 Candidate-Final durable-DCR continuation correction
++
++- The private Candidate-Final restart probe correctly registered its disposable
++  downstream loopback redirect and correctly retained it in the schema-9
++  durable registry.  The probe then compared the successful authorization
++  response against the downstream callback, although a successful broker
++  authorization must continue with a `302` to the fixed upstream ChatGPT
++  authorization endpoint before any later callback can occur.
++- The probe now accepts only that bounded upstream authorization continuation
++  after restart, while still requiring the non-registered redirect to receive
++  `400`.  It does not print or persist a client identifier, code, token,
++  redirect query, or upstream response body.
++- Added a focused mocked regression that fixes both the downstream registration
++  and expected upstream continuation shape.  This changes Candidate-Final
++  deployment validation only; it changes no OAuth parser, policy, Gateway API,
++  catalog, authority, schema, Coding Tools MCP service, public route, or V4
++  behavior.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-durable-dcr-restart-probe-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
++
+ ## 2026-08-22 handoff checkout confinement correction
+ 
+ - The isolated VPS executor can read the sealed bare repository but cannot
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index 65ef3a2..bfa6bad 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2261,6 +2261,31 @@ experiment_eligible: false
+ v4_enabled: false
+ ~~~
+ 
++## Candidate-Final durable-DCR continuation correction (2026-08-22)
++
++Candidate-Final's isolated `oauth-restart` verifier uses a disposable,
++non-secret loopback redirect to prove durable DCR persistence across a private
++Gateway restart.  A successful authorization does not immediately redirect to
++that callback: the broker must first issue a bounded `302` to the fixed upstream
++ChatGPT authorization endpoint.  The verifier therefore now accepts that
++upstream continuation and continues to require `400` for an unregistered
++redirect.  It neither prints nor persists client identifiers, tokens, codes,
++query values, or response bodies.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-durable-dcr-restart-probe-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
++
+ ## Current Candidate B real-DCR compatibility result (2026-08-21)
+ 
+ The first real DCR capture identified one narrow persistence defect: Candidate
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index c08e5db..928ea83 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -50,6 +50,7 @@ CANARY_INTROSPECTION_PORT = 28544
+ PUBLIC_GATEWAY_PORT = 18765
+ PUBLIC_INTROSPECTION_PORT = 28444
+ PUBLIC_ORIGIN = "https://harness.oceanode.space"
++UPSTREAM_AUTHORIZATION_PREFIX = "https://chatgpt.com/oauth/authorize?"
+ EXPECTED_POLICY_SHA256 = "e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717"
+ EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3"
+ EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
+@@ -708,7 +709,9 @@ def oauth_restart() -> None:
+     )
+     if (
+         registered_status != 302
+-        or not registered_headers.get("location", "").startswith(redirect_uri + "?")
++        or not registered_headers.get("location", "").startswith(
++            UPSTREAM_AUTHORIZATION_PREFIX
++        )
+     ):
+         raise RuntimeError("candidate final registered DCR redirect did not persist")
+     rejected_status, _rejected_headers, _rejected_body = _authorization_response(
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index cbec15e..172474b 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -180,6 +180,38 @@ class CandidateControlTests(unittest.TestCase):
+             ports_closed.call_args.kwargs,
+         )
+ 
++    def test_oauth_restart_accepts_the_upstream_authorization_continuation(self) -> None:
++        control = _load_control()
++        with (
++            mock.patch.object(
++                control, "_gateway_port", return_value=control.CANARY_GATEWAY_PORT
++            ),
++            mock.patch.object(control, "health", return_value={}),
++            mock.patch.object(control, "_assert_final_health"),
++            mock.patch.object(
++                control,
++                "_json_request",
++                return_value=(201, {}, {"client_id": "fixed-downstream-client"}),
++            ),
++            mock.patch.object(control, "stop") as stop,
++            mock.patch.object(control, "start", return_value={}) as start,
++            mock.patch.object(
++                control,
++                "_authorization_response",
++                side_effect=(
++                    (302, {"location": control.UPSTREAM_AUTHORIZATION_PREFIX + "bounded"}, b""),
++                    (400, {}, b""),
++                ),
++            ) as authorization_response,
++        ):
++            control.oauth_restart()
++        stop.assert_called_once_with()
++        start.assert_called_once_with(
++            gateway_port=control.CANARY_GATEWAY_PORT,
++            introspection_port=control.CANARY_INTROSPECTION_PORT,
++        )
++        self.assertEqual(2, authorization_response.call_count)
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

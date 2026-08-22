@@ -1,0 +1,66 @@
+OBJECT: Candidate-Final durable-DCR restart continuation correction
+BRANCH: task/final-bootstrap-completion
+BASE_COMMIT: 38628009decdd1a8e307dc3673613bd1f90ca8a1
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: c08e5dbf72d1d5206e9846befc5faf60fe238368
+CHANGED_FIELD: candidate_control.oauth_restart registered authorization Location validation -> bounded upstream ChatGPT authorization continuation
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\ROLLBACK.sh
+
+BASELINE_VPS_COMMAND:
+../venv/bin/python candidate_control.py oauth-restart
+BASELINE_VPS_INPUT: healthy isolated Candidate-Final canary on loopback Gateway port 28667 and mTLS introspection port 28544 after disposable non-secret DCR registration
+BASELINE_VPS_LITERAL_RESULT:
+RuntimeError: candidate final registered DCR redirect did not persist
+DCR_REGISTRY_STATE entries=1 redirect_present=1
+BASELINE_VPS_EXIT_STATUS: 1
+BASELINE_VPS_CAUSE: durable downstream redirect was present; the old checker incorrectly expected the broker's first upstream authorization 302 to point directly at the downstream callback.
+
+BASELINE_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\\BASELINE_PROBE.py
+BASELINE_INPUT: rollback target at base 3862800; registered request returns 302 Location https://chatgpt.com/oauth/authorize?bounded; no token, code, client identifier, query, or response body is printed
+BASELINE_LITERAL_OUTPUT:
+BASELINE_ASSERTION_RESULT=candidate final registered DCR redirect did not persist
+BASELINE_EXIT_STATUS: 0
+
+MODIFIED_COMMAND:
+.venv\\Scripts\\python.exe research\\final-bootstrap-candidate-final-glue\\test_launch_gateway.py
+MODIFIED_INPUT: mocked post-restart registered DCR request returns the bounded upstream authorization continuation; unregistered redirect returns 400
+MODIFIED_LITERAL_OUTPUT:
+Ran 6 tests in 0.064s
+OK
+CANDIDATE_FINAL_OAUTH_RESTART_OK dcr=201 registered=persisted unregistered=400
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+.venv\\Scripts\\python.exe -m unittest discover -s tests -p 'test_*.py'
+MODIFIED_INPUT_2: complete deterministic suite
+MODIFIED_LITERAL_OUTPUT_2:
+Ran 691 tests in 73.718s
+OK (skipped=1)
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_COMMAND_3:
+.venv\\Scripts\\python.exe -m compileall -q src research\\final-bootstrap-candidate-final-glue
+MODIFIED_LITERAL_RESULT_3: no output
+MODIFIED_EXIT_STATUS_3: 0
+MODIFIED_COMMAND_4:
+git diff --check
+MODIFIED_LITERAL_RESULT_4: no output
+MODIFIED_EXIT_STATUS_4: 0
+MODIFIED_FILE_SHA256: 17c1e675aebb9fc8303554cfebc8175640653870c6fd4b46be41a242a7e6d114
+MODIFIED_SOURCE_SHA256: 17c1e675aebb9fc8303554cfebc8175640653870c6fd4b46be41a242a7e6d114
+DIFF_FILE_SHA256: 4a2a1724261db99a44bf260f387c7002faebe10473e49f63536048607fd25e37
+
+ROLLBACK_COMMAND:
+C:\\Program Files\\Git\\bin\\bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\\ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local rollback target copy
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=3862800
+ROLLBACK_VERIFY_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\\BASELINE_PROBE.py
+.venv\\Scripts\\python.exe -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-continuation-3862800\\ROLLBACK_TARGET.py
+ROLLBACK_LITERAL_OUTPUT:
+BASELINE_ASSERTION_RESULT=candidate final registered DCR redirect did not persist
+ROLLBACK_TARGET_GIT_BLOB_SHA1=c08e5dbf72d1d5206e9846befc5faf60fe238368
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: rollback target is byte-identical to base blob c08e5dbf72d1d5206e9846befc5faf60fe238368; the original direct-callback assertion is restored only on the artifact copy. MODIFIED_FILE remains changed.

@@ -2261,6 +2261,31 @@ experiment_eligible: false
 v4_enabled: false
 ~~~
 
+## Candidate-Final durable-DCR continuation correction (2026-08-22)
+
+Candidate-Final's isolated `oauth-restart` verifier uses a disposable,
+non-secret loopback redirect to prove durable DCR persistence across a private
+Gateway restart.  A successful authorization does not immediately redirect to
+that callback: the broker must first issue a bounded `302` to the fixed upstream
+ChatGPT authorization endpoint.  The verifier therefore now accepts that
+upstream continuation and continues to require `400` for an unregistered
+redirect.  It neither prints nor persists client identifiers, tokens, codes,
+query values, or response bodies.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-durable-dcr-restart-probe-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
+
 ## Current Candidate B real-DCR compatibility result (2026-08-21)
 
 The first real DCR capture identified one narrow persistence defect: Candidate

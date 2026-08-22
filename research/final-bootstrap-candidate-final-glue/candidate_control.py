@@ -50,6 +50,7 @@ CANARY_INTROSPECTION_PORT = 28544
 PUBLIC_GATEWAY_PORT = 18765
 PUBLIC_INTROSPECTION_PORT = 28444
 PUBLIC_ORIGIN = "https://harness.oceanode.space"
+UPSTREAM_AUTHORIZATION_PREFIX = "https://chatgpt.com/oauth/authorize?"
 EXPECTED_POLICY_SHA256 = "e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717"
 EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3"
 EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
@@ -708,7 +709,9 @@ def oauth_restart() -> None:
     )
     if (
         registered_status != 302
-        or not registered_headers.get("location", "").startswith(redirect_uri + "?")
+        or not registered_headers.get("location", "").startswith(
+            UPSTREAM_AUTHORIZATION_PREFIX
+        )
     ):
         raise RuntimeError("candidate final registered DCR redirect did not persist")
     rejected_status, _rejected_headers, _rejected_body = _authorization_response(

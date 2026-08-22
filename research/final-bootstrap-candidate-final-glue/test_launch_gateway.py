@@ -180,6 +180,38 @@ class CandidateControlTests(unittest.TestCase):
             ports_closed.call_args.kwargs,
         )
 
+    def test_oauth_restart_accepts_the_upstream_authorization_continuation(self) -> None:
+        control = _load_control()
+        with (
+            mock.patch.object(
+                control, "_gateway_port", return_value=control.CANARY_GATEWAY_PORT
+            ),
+            mock.patch.object(control, "health", return_value={}),
+            mock.patch.object(control, "_assert_final_health"),
+            mock.patch.object(
+                control,
+                "_json_request",
+                return_value=(201, {}, {"client_id": "fixed-downstream-client"}),
+            ),
+            mock.patch.object(control, "stop") as stop,
+            mock.patch.object(control, "start", return_value={}) as start,
+            mock.patch.object(
+                control,
+                "_authorization_response",
+                side_effect=(
+                    (302, {"location": control.UPSTREAM_AUTHORIZATION_PREFIX + "bounded"}, b""),
+                    (400, {}, b""),
+                ),
+            ) as authorization_response,
+        ):
+            control.oauth_restart()
+        stop.assert_called_once_with()
+        start.assert_called_once_with(
+            gateway_port=control.CANARY_GATEWAY_PORT,
+            introspection_port=control.CANARY_INTROSPECTION_PORT,
+        )
+        self.assertEqual(2, authorization_response.call_count)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3167,6 +3167,37 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
 
+## 2026-08-22 Candidate-Final durable-DCR continuation correction
+
+- The private Candidate-Final restart probe correctly registered its disposable
+  downstream loopback redirect and correctly retained it in the schema-9
+  durable registry.  The probe then compared the successful authorization
+  response against the downstream callback, although a successful broker
+  authorization must continue with a `302` to the fixed upstream ChatGPT
+  authorization endpoint before any later callback can occur.
+- The probe now accepts only that bounded upstream authorization continuation
+  after restart, while still requiring the non-registered redirect to receive
+  `400`.  It does not print or persist a client identifier, code, token,
+  redirect query, or upstream response body.
+- Added a focused mocked regression that fixes both the downstream registration
+  and expected upstream continuation shape.  This changes Candidate-Final
+  deployment validation only; it changes no OAuth parser, policy, Gateway API,
+  catalog, authority, schema, Coding Tools MCP service, public route, or V4
+  behavior.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-durable-dcr-restart-probe-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
+
 ## 2026-08-22 handoff checkout confinement correction
 
 - The isolated VPS executor can read the sealed bare repository but cannot
