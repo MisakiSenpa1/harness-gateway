@@ -1,0 +1,47 @@
+BASELINE
+COMMAND: git rev-parse HEAD
+INPUT: scratch worktree before Candidate-Final deployment template
+LITERAL OUTPUT: 0899d2b6090628a7357769fae4261934040ab41b
+EXIT STATUS: 0
+
+MODIFIED
+COMMAND: python -m py_compile research\\final-bootstrap-candidate-final-glue\\gateway_runtime.py research\\final-bootstrap-candidate-final-glue\\launch_gateway.py research\\final-bootstrap-candidate-final-glue\\candidate_control.py
+INPUT: four local deployment files, without a VPS deployment
+LITERAL OUTPUT: (empty)
+EXIT STATUS: 0
+
+COMMAND: python research\\final-bootstrap-candidate-final-glue\\candidate_control.py --help
+INPUT: bounded Candidate-Final control module
+LITERAL OUTPUT: usage: candidate_control.py [-h] {stage-database,provision-handoff,preflight,start,stop,health,canary,cors-discovery,unauthenticated-mcp,storage-check,oauth-restart,failure-isolation,promote,rollback}
+EXIT STATUS: 0
+
+COMMAND: protected secret loader test with two temporary 32-byte raw files and one divergent inherited value
+INPUT: opaque generated test bytes; no retained key bytes
+LITERAL OUTPUT: PROTECTED_SECRET_LOADER_OK raw_bytes=32 divergent_env=rejected
+EXIT STATUS: 0
+
+COMMAND: handoff runner import-path test with candidate root plus source roots
+INPUT: synthetic protected-loader mapping and source paths
+LITERAL OUTPUT: HANDOFF_IMPORT_PATH_OK candidate_root=first secrets=protected_loader_only
+EXIT STATUS: 0
+
+COMMAND: C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-final-bootstrap\\.venv\\Scripts\\python.exe -c "build E4 registry and policy"
+INPUT: final source at 7d840f4ee2eb57ce366a16ae96caffae9a42fa2a
+LITERAL OUTPUT: SOURCE_PREFLIGHT_OK descriptors=21 wrappers=16
+EXIT STATUS: 0
+
+COMMAND: git diff --check
+INPUT: Candidate-Final template
+LITERAL OUTPUT: (empty)
+EXIT STATUS: 0
+
+ROLLBACK
+COMMAND: C:\\Program Files\\Git\\bin\\bash.exe rollback-deployment-copy-22527e10ffe849309c69b6b5f3ec073d/candidate-final/ROLLBACK.sh --copy-test rollback-state-copy-22527e10ffe849309c69b6b5f3ec073d
+INPUT: separate route-state copy with Candidate-B stopped, Candidate-Final public, and two sentinel database byte strings
+LITERAL OUTPUT: CANDIDATE_FINAL_ROLLBACK_COPY_OK route=candidate-b database=unchanged
+EXIT STATUS: 0
+RESTORED BEHAVIOR/STATUS: Candidate-B route state is candidate-b-public; Candidate-Final route state is candidate-final-stopped; both copied database SHA-256 values are unchanged.
+
+Changed branch/field: sealed Candidate-Final catalog lock 3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3; schema 9; enable_e4 true; runtime grants 8.
+Paths: gateway_runtime.py, launch_gateway.py, candidate_control.py, ROLLBACK.sh under research/final-bootstrap-candidate-final-glue.
+No VPS command ran.  The live provisioner, canary startup, OAuth restart, failure-isolation, promotion, and public route verification remain intentionally untested in this local template.

@@ -1,0 +1,20 @@
+BASELINE: no Candidate-Final deployment directory at 0899d2b6090628a7357769fae4261934040ab41b.
+
+ADDED deployment files:
+* gateway_runtime.py: sealed 3cae Candidate-Final runtime composition; literal
+  Candidate loopback route; preprovisioned task/authority verifier only; no
+  predecessor policy rebind; candidate-only build_candidate_handoff_runtime.
+* launch_gateway.py: validates source marker, handoff binding, catalog lock,
+  copied Candidate-B database, and retained protected 32-byte HMAC files;
+  starts no provisioner and creates/migrates no storage.
+* candidate_control.py: copies Candidate-B SQLite only by read-only backup,
+  invokes the finite provisioner once, health/CORS/DCR/storage checks,
+  failure isolation, public promotion, and rollback only to Candidate B.
+* ROLLBACK.sh: executable route rollback wrapper plus copy-fixture proof that
+  Candidate-B and Candidate-Final database bytes do not change.
+
+SEALEDS:
+catalog_lock_sha256=3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3
+policy_sha256=e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
+runtime_grants_count=8
+public_tool_count=21

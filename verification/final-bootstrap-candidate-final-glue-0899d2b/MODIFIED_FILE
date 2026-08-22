@@ -1,0 +1,9 @@
+BASELINE_HEAD=0899d2b6090628a7357769fae4261934040ab41b
+MODIFIED_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-final-glue\research\final-bootstrap-candidate-final-glue\gateway_runtime.py
+SHA256=af0af94c277ad2fae2f36f0e75b44c323c985e0af4a22fef9b625d385ad90afd
+MODIFIED_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-final-glue\research\final-bootstrap-candidate-final-glue\launch_gateway.py
+SHA256=4609ee6e2ac660ffad3d67d2171cd00e8902fb206a1c0d31f8a36fa6ecc6c808
+MODIFIED_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-final-glue\research\final-bootstrap-candidate-final-glue\candidate_control.py
+SHA256=a4d503bcea2346ae084b3b495d5ec0241aee419dff72fafeb373ef5f70deb282
+MODIFIED_FILE=C:\Users\28294\.codex\worktrees\eee8\harness-gateway-candidate-final-glue\research\final-bootstrap-candidate-final-glue\ROLLBACK.sh
+SHA256=4c629022f3e301346bb7de1a53cbaa9781e38292333f5a593558112dc8281856
