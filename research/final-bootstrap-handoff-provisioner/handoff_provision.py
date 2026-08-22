@@ -688,14 +688,24 @@ def _prepare_worktree(plan: HandoffPlan) -> None:
         raise ProvisionError("sealed handoff branch already exists")
     if exists.returncode != 1:
         raise ProvisionError("Git branch preflight failed")
+    # The isolated executor may read immutable bare objects while confinement
+    # prevents writes to the bare repository's linked-worktree administration.
+    # A standalone checkout preserves the exact clean branch/HEAD/origin
+    # contract while keeping every mutable .git entry below the task root.
     _run_git(
-        "worktree",
-        "add",
+        "clone",
+        "--no-checkout",
+        "--origin",
+        plan.remote_name,
+        str(repository),
+        str(worktree),
+    )
+    _run_git(
+        "checkout",
         "-b",
         plan.worktree_branch,
-        str(worktree),
         plan.worktree_commit,
-        git_dir=repository,
+        cwd=worktree,
     )
     _verify_worktree(plan)
 

@@ -312,6 +312,24 @@ class HandoffProvisionTests(unittest.TestCase):
         prepared = self.provisioner.prepare_worktree()
         self.assertEqual("worktree_prepared", prepared["phase"])
         self.assertEqual(self.commit, self._git("-C", str(self.workspace), "rev-parse", "HEAD"))
+        self.assertTrue((self.workspace / ".git").is_dir())
+        bare_branch = subprocess.run(
+            [
+                "git",
+                "--git-dir",
+                str(self.bare),
+                "show-ref",
+                "--verify",
+                "--quiet",
+                self.plan.expected_push_ref,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(1, bare_branch.returncode)
         request = provision._create_request(self.plan, self.context.project_binding)
         create = self._presentation_file(
             "create.presentation",

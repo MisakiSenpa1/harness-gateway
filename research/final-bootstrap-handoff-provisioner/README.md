@@ -6,7 +6,8 @@ and it has no task-creation or authority API exposed to ChatGPT.
 
 Its only permitted sequence is:
 
-1. create and verify one clean worktree from the sealed bare Harness repository;
+1. create and verify one clean independent Git checkout from the sealed bare
+   Harness repository;
 2. consume one already-signed `ProjectTaskCreateGrant` for the deterministic
    task-create request;
 3. accept one already-signed nine-grant bootstrap lease;

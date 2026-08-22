@@ -3167,6 +3167,35 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
 
+## 2026-08-22 handoff checkout confinement correction
+
+- The isolated VPS executor can read the sealed bare repository but cannot
+  write linked-worktree administrative state under that repository.  Its first
+  linked `git worktree add` attempt left only an empty candidate directory and
+  an exact unpushed branch; both were verified as orphaned and removed without
+  changing a task, database, Candidate B, public route, or Coding Tools rescue
+  service.
+- The finite provisioner now creates the same clean branch/HEAD/`origin` task
+  workspace with `git clone --no-checkout` followed by local branch checkout.
+  This preserves the sealed physical Git-worktree checks while keeping mutable
+  `.git` state under the task workspace and leaving the bare repository
+  read-only during provision.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: handoff-checkout-confinement-correction-only
+linked_worktree_result: blocked-by-bare-admin-write-confinement
+replacement: independent-clean-git-checkout-exact-branch-head-origin
+task_created: false
+database_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
+
 ## 2026-08-22 sealed Candidate-Final deployment glue
 
 - Added a separate Candidate-Final composition root.  It is a deployment

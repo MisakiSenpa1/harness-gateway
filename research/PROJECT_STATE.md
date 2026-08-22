@@ -2222,6 +2222,15 @@ runtime grants; it has no task-create, task-transition, or authority-renewal
 path.  Its controller owns only the candidate PID and can roll back solely by
 stopping that verified final PID and restarting the retained Candidate-B route.
 
+The handoff provisioner materializes its clean task worktree as an independent
+Git checkout from the sealed bare repository, then verifies the exact branch,
+HEAD, clean state, and `origin` push remote.  This replaces a linked-worktree
+attempt that the isolated VPS executor could not complete because writes to
+the bare repository's worktree-administration directory are confined.  No
+task, authority, database, Candidate B, or public route changed during that
+failed pre-provision attempt; its exact unpushed branch and empty directory
+were removed before this correction.
+
 The protected key loader has no configurable path.  It opens the two retained
 private files with no-follow descriptor checks, requires 32 raw bytes, and
 places only base64url text in the immediate child environment.  No key value,
