@@ -666,7 +666,20 @@ def _authorization_response(
             "state": "candidate-final-restart-verifier",
         }
     )
-    return _request(f"http://127.0.0.1:{gateway_port}/authorize?{query}")
+    connection = http.client.HTTPConnection("127.0.0.1", gateway_port, timeout=10)
+    try:
+        connection.request("GET", f"/authorize?{query}")
+        response = connection.getresponse()
+        body = response.read(65_537)
+        if len(body) > 65_536:
+            raise RuntimeError("candidate response exceeds verification bound")
+        return (
+            response.status,
+            {key.lower(): value for key, value in response.headers.items()},
+            body,
+        )
+    finally:
+        connection.close()
 
 
 def oauth_restart() -> None:

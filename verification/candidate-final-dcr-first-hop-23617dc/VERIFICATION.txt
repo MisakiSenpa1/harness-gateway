@@ -1,0 +1,76 @@
+OBJECT: Candidate-Final durable-DCR first-hop response capture correction
+BRANCH: task/final-bootstrap-completion
+BASE_COMMIT: 23617dc336bb1c0dd99bce0dd4bfa564c262d9e5
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 05148be4d570d6ffabf9f55c8a30ecee76602124
+CHANGED_FIELD: candidate_control._authorization_response redirect-following urllib helper -> bounded direct loopback HTTP first-hop capture
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\ROLLBACK.sh
+
+BASELINE_VPS_COMMAND:
+../venv/bin/python candidate_control.py oauth-restart
+BASELINE_VPS_INPUT: healthy isolated Candidate-Final 23617dc canary on loopback Gateway port 28667 and mTLS introspection port 28544 after disposable non-secret DCR registration
+BASELINE_VPS_LITERAL_RESULT:
+RuntimeError: candidate final registered DCR redirect did not persist
+BASELINE_VPS_EXIT_STATUS: 1
+BASELINE_VPS_CAUSE: urllib.request.urlopen followed the valid Gateway 302, so the verifier inspected the later upstream response instead of the Gateway's exact first-hop Location.
+
+BASELINE_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\\BASELINE_PROBE.py
+BASELINE_INPUT: rollback target at base 23617dc; mock generic helper produces the response returned after redirect following
+BASELINE_LITERAL_OUTPUT:
+BASELINE_FOLLOWING_HELPER=restored
+BASELINE_EXIT_STATUS: 0
+
+MODIFIED_COMMAND:
+.venv\\Scripts\\python.exe research\\final-bootstrap-candidate-final-glue\\test_launch_gateway.py
+MODIFIED_INPUT: direct loopback authorization response mock with a first-hop 302 to the fixed mcp.oceanode.space upstream endpoint
+MODIFIED_LITERAL_OUTPUT:
+Ran 7 tests in 0.067s
+OK
+CANDIDATE_FINAL_OAUTH_RESTART_OK dcr=201 registered=persisted unregistered=400
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+.venv\\Scripts\\python.exe -m unittest discover -s research\\final-bootstrap-handoff-provisioner -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_2:
+Ran 11 tests in 2.653s
+OK
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_COMMAND_3:
+.venv\\Scripts\\python.exe -m unittest discover -s research\\final-bootstrap-candidate-route -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_3:
+Ran 6 tests in 0.727s
+OK
+MODIFIED_EXIT_STATUS_3: 0
+MODIFIED_COMMAND_4:
+.venv\\Scripts\\python.exe -m unittest discover -s tests -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_4:
+Ran 691 tests in 74.633s
+OK (skipped=1)
+MODIFIED_EXIT_STATUS_4: 0
+MODIFIED_COMMAND_5:
+.venv\\Scripts\\python.exe -m compileall -q src research\\final-bootstrap-candidate-final-glue
+MODIFIED_LITERAL_RESULT_5: no output
+MODIFIED_EXIT_STATUS_5: 0
+MODIFIED_COMMAND_6:
+git diff --check
+MODIFIED_LITERAL_RESULT_6: no output
+MODIFIED_EXIT_STATUS_6: 0
+MODIFIED_FILE_SHA256: 4dcad361a94639205aef4f04f3bff277405e51cc8ea57fe73469451241f01892
+MODIFIED_SOURCE_SHA256: 4dcad361a94639205aef4f04f3bff277405e51cc8ea57fe73469451241f01892
+DIFF_FILE_SHA256: 89947413ed002383d0196bb0d7b7b2c11a9273fc713a2920d8ad385ca238aaa6
+
+ROLLBACK_COMMAND:
+C:\\Program Files\\Git\\bin\\bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\\ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local rollback target copy
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=23617dc
+ROLLBACK_VERIFY_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\\BASELINE_PROBE.py
+.venv\\Scripts\\python.exe -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-first-hop-23617dc\\ROLLBACK_TARGET.py
+ROLLBACK_LITERAL_OUTPUT:
+BASELINE_FOLLOWING_HELPER=restored
+ROLLBACK_TARGET_GIT_BLOB_SHA1=05148be4d570d6ffabf9f55c8a30ecee76602124
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: rollback target is byte-identical to base blob 05148be4d570d6ffabf9f55c8a30ecee76602124; redirect-following observation is restored only on the artifact copy. MODIFIED_FILE remains changed.

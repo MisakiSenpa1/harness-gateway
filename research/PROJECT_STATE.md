@@ -2261,6 +2261,29 @@ experiment_eligible: false
 v4_enabled: false
 ~~~
 
+## Candidate-Final first-hop DCR response correction (2026-08-22)
+
+The generic verifier request helper follows redirects, so it cannot validate
+the loopback Gateway's own first `302`.  The isolated `oauth-restart` probe now
+uses a bounded direct HTTP connection for that one `/authorize` request,
+inspects the Gateway response before any upstream request, and retains the
+64 KiB body bound.  This corrects verification only and changes no public
+OAuth behavior.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-dcr-first-hop-response-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
+
 ## Candidate-Final upstream-issuer continuation correction (2026-08-22)
 
 The retained broker's upstream issuer is fixed to `mcp.oceanode.space`, so the

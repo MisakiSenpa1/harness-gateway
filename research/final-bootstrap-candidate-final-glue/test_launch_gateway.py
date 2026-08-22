@@ -214,6 +214,38 @@ class CandidateControlTests(unittest.TestCase):
         )
         self.assertEqual(2, authorization_response.call_count)
 
+    def test_authorization_response_captures_the_first_loopback_hop(self) -> None:
+        control = _load_control()
+        response = mock.Mock(
+            status=302,
+            headers={
+                "Location": "https://mcp.oceanode.space/oauth/authorize?bounded"
+            },
+        )
+        response.read.return_value = b""
+        connection = mock.Mock()
+        connection.getresponse.return_value = response
+        with mock.patch.object(
+            control.http.client, "HTTPConnection", return_value=connection
+        ) as factory:
+            status, headers, body = control._authorization_response(
+                gateway_port=control.CANARY_GATEWAY_PORT,
+                client_id="fixed-downstream-client",
+                redirect_uri="http://127.0.0.1:38461/candidate-final-dcr",
+            )
+        self.assertEqual(302, status)
+        self.assertEqual(
+            "https://mcp.oceanode.space/oauth/authorize?bounded",
+            headers["location"],
+        )
+        self.assertEqual(b"", body)
+        factory.assert_called_once_with(
+            "127.0.0.1", control.CANARY_GATEWAY_PORT, timeout=10
+        )
+        self.assertEqual("GET", connection.request.call_args.args[0])
+        self.assertTrue(connection.request.call_args.args[1].startswith("/authorize?"))
+        connection.close.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()

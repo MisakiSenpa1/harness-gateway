@@ -3167,6 +3167,34 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
 
+## 2026-08-22 Candidate-Final first-hop DCR response correction
+
+- The Candidate-Final verifier's generic `urllib` helper follows a `302` by
+  default.  A valid post-restart authorization therefore left the loopback
+  Gateway before the verifier inspected its first-hop `Location`, causing the
+  durable-DCR check to observe a later upstream response instead.
+- The authorization probe now uses a direct bounded loopback HTTP connection
+  for only `/authorize`, captures the first `302` response without following
+  it, and retains the same 64 KiB response bound.  The expected first hop
+  remains the exact fixed `mcp.oceanode.space/oauth/authorize` endpoint.
+- Added focused coverage that asserts the direct loopback GET, first-hop `302`,
+  bounded header projection, and connection closure.  No OAuth protocol,
+  token, redirect-policy, authority, schema, catalog, Coding Tools MCP,
+  public-route, or V4 behavior changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-dcr-first-hop-response-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
+
 ## 2026-08-22 Candidate-Final upstream-issuer continuation correction
 
 - The preserved broker's fixed upstream issuer is

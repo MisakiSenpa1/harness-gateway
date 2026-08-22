@@ -1,0 +1,142 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 34e7c02..8b185d5 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3167,6 +3167,34 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
+ 
++## 2026-08-22 Candidate-Final first-hop DCR response correction
++
++- The Candidate-Final verifier's generic `urllib` helper follows a `302` by
++  default.  A valid post-restart authorization therefore left the loopback
++  Gateway before the verifier inspected its first-hop `Location`, causing the
++  durable-DCR check to observe a later upstream response instead.
++- The authorization probe now uses a direct bounded loopback HTTP connection
++  for only `/authorize`, captures the first `302` response without following
++  it, and retains the same 64 KiB response bound.  The expected first hop
++  remains the exact fixed `mcp.oceanode.space/oauth/authorize` endpoint.
++- Added focused coverage that asserts the direct loopback GET, first-hop `302`,
++  bounded header projection, and connection closure.  No OAuth protocol,
++  token, redirect-policy, authority, schema, catalog, Coding Tools MCP,
++  public-route, or V4 behavior changed.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-first-hop-response-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
++
+ ## 2026-08-22 Candidate-Final upstream-issuer continuation correction
+ 
+ - The preserved broker's fixed upstream issuer is
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index bb2bf16..32fde88 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2261,6 +2261,29 @@ experiment_eligible: false
+ v4_enabled: false
+ ~~~
+ 
++## Candidate-Final first-hop DCR response correction (2026-08-22)
++
++The generic verifier request helper follows redirects, so it cannot validate
++the loopback Gateway's own first `302`.  The isolated `oauth-restart` probe now
++uses a bounded direct HTTP connection for that one `/authorize` request,
++inspects the Gateway response before any upstream request, and retains the
++64 KiB body bound.  This corrects verification only and changes no public
++OAuth behavior.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-first-hop-response-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
++
+ ## Candidate-Final upstream-issuer continuation correction (2026-08-22)
+ 
+ The retained broker's upstream issuer is fixed to `mcp.oceanode.space`, so the
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index 05148be..7ca4c3f 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -666,7 +666,20 @@ def _authorization_response(
+             "state": "candidate-final-restart-verifier",
+         }
+     )
+-    return _request(f"http://127.0.0.1:{gateway_port}/authorize?{query}")
++    connection = http.client.HTTPConnection("127.0.0.1", gateway_port, timeout=10)
++    try:
++        connection.request("GET", f"/authorize?{query}")
++        response = connection.getresponse()
++        body = response.read(65_537)
++        if len(body) > 65_536:
++            raise RuntimeError("candidate response exceeds verification bound")
++        return (
++            response.status,
++            {key.lower(): value for key, value in response.headers.items()},
++            body,
++        )
++    finally:
++        connection.close()
+ 
+ 
+ def oauth_restart() -> None:
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index cafa15d..6e33875 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -214,6 +214,38 @@ class CandidateControlTests(unittest.TestCase):
+         )
+         self.assertEqual(2, authorization_response.call_count)
+ 
++    def test_authorization_response_captures_the_first_loopback_hop(self) -> None:
++        control = _load_control()
++        response = mock.Mock(
++            status=302,
++            headers={
++                "Location": "https://mcp.oceanode.space/oauth/authorize?bounded"
++            },
++        )
++        response.read.return_value = b""
++        connection = mock.Mock()
++        connection.getresponse.return_value = response
++        with mock.patch.object(
++            control.http.client, "HTTPConnection", return_value=connection
++        ) as factory:
++            status, headers, body = control._authorization_response(
++                gateway_port=control.CANARY_GATEWAY_PORT,
++                client_id="fixed-downstream-client",
++                redirect_uri="http://127.0.0.1:38461/candidate-final-dcr",
++            )
++        self.assertEqual(302, status)
++        self.assertEqual(
++            "https://mcp.oceanode.space/oauth/authorize?bounded",
++            headers["location"],
++        )
++        self.assertEqual(b"", body)
++        factory.assert_called_once_with(
++            "127.0.0.1", control.CANARY_GATEWAY_PORT, timeout=10
++        )
++        self.assertEqual("GET", connection.request.call_args.args[0])
++        self.assertTrue(connection.request.call_args.args[1].startswith("/authorize?"))
++        connection.close.assert_called_once_with()
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
