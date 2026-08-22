@@ -1,0 +1,127 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 5a986b1..34e7c02 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3167,6 +3167,35 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
+ 
++## 2026-08-22 Candidate-Final upstream-issuer continuation correction
++
++- The preserved broker's fixed upstream issuer is
++  `https://mcp.oceanode.space`; a successful downstream authorization therefore
++  continues to its `/oauth/authorize` endpoint.  The restart verifier's first
++  correction identified the necessary upstream-hop semantics but used the
++  wrong fixed origin in its bounded prefix check.
++- The verifier now accepts only
++  `https://mcp.oceanode.space/oauth/authorize?` for the successful first hop.
++  Its focused regression pins that exact literal rather than deriving its mock
++  response from the production constant.  An unregistered downstream redirect
++  remains required to return `400`.
++- This changes only the isolated Candidate-Final verifier assertion; it does
++  not alter OAuth parsing, token behavior, redirect policy, authority, schema,
++  catalog, Coding Tools MCP, public routing, or V4 behavior.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-upstream-issuer-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
++
+ ## 2026-08-22 Candidate-Final durable-DCR continuation correction
+ 
+ - The private Candidate-Final restart probe correctly registered its disposable
+@@ -3174,7 +3203,8 @@ experiment_eligible: false
+   durable registry.  The probe then compared the successful authorization
+   response against the downstream callback, although a successful broker
+   authorization must continue with a `302` to the fixed upstream ChatGPT
+-  authorization endpoint before any later callback can occur.
++  authorization endpoint at `mcp.oceanode.space` before any later callback can
++  occur.
+ - The probe now accepts only that bounded upstream authorization continuation
+   after restart, while still requiring the non-registered redirect to receive
+   `400`.  It does not print or persist a client identifier, code, token,
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index bfa6bad..bb2bf16 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2261,13 +2261,36 @@ experiment_eligible: false
+ v4_enabled: false
+ ~~~
+ 
++## Candidate-Final upstream-issuer continuation correction (2026-08-22)
++
++The retained broker's upstream issuer is fixed to `mcp.oceanode.space`, so the
++post-restart durable-DCR verifier must accept only the first-hop prefix
++`https://mcp.oceanode.space/oauth/authorize?`.  The focused regression pins
++that independent expected value and still requires `400` for an unregistered
++downstream redirect.  No OAuth protocol behavior changes; this is a bounded
++verifier correctness correction only.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-upstream-issuer-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
++
+ ## Candidate-Final durable-DCR continuation correction (2026-08-22)
+ 
+ Candidate-Final's isolated `oauth-restart` verifier uses a disposable,
+ non-secret loopback redirect to prove durable DCR persistence across a private
+ Gateway restart.  A successful authorization does not immediately redirect to
+ that callback: the broker must first issue a bounded `302` to the fixed upstream
+-ChatGPT authorization endpoint.  The verifier therefore now accepts that
++authorization endpoint at `mcp.oceanode.space`.  The verifier therefore now accepts that
+ upstream continuation and continues to require `400` for an unregistered
+ redirect.  It neither prints nor persists client identifiers, tokens, codes,
+ query values, or response bodies.
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index 928ea83..05148be 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -50,7 +50,7 @@ CANARY_INTROSPECTION_PORT = 28544
+ PUBLIC_GATEWAY_PORT = 18765
+ PUBLIC_INTROSPECTION_PORT = 28444
+ PUBLIC_ORIGIN = "https://harness.oceanode.space"
+-UPSTREAM_AUTHORIZATION_PREFIX = "https://chatgpt.com/oauth/authorize?"
++UPSTREAM_AUTHORIZATION_PREFIX = "https://mcp.oceanode.space/oauth/authorize?"
+ EXPECTED_POLICY_SHA256 = "e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717"
+ EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3"
+ EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index 172474b..cafa15d 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -182,6 +182,8 @@ class CandidateControlTests(unittest.TestCase):
+ 
+     def test_oauth_restart_accepts_the_upstream_authorization_continuation(self) -> None:
+         control = _load_control()
++        expected_upstream_authorization_prefix = "https://mcp.oceanode.space/oauth/authorize?"
++        self.assertEqual(expected_upstream_authorization_prefix, control.UPSTREAM_AUTHORIZATION_PREFIX)
+         with (
+             mock.patch.object(
+                 control, "_gateway_port", return_value=control.CANARY_GATEWAY_PORT
+@@ -199,7 +201,7 @@ class CandidateControlTests(unittest.TestCase):
+                 control,
+                 "_authorization_response",
+                 side_effect=(
+-                    (302, {"location": control.UPSTREAM_AUTHORIZATION_PREFIX + "bounded"}, b""),
++                    (302, {"location": expected_upstream_authorization_prefix + "bounded"}, b""),
+                     (400, {}, b""),
+                 ),
+             ) as authorization_response,

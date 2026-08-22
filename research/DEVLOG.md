@@ -3167,6 +3167,35 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
 
+## 2026-08-22 Candidate-Final upstream-issuer continuation correction
+
+- The preserved broker's fixed upstream issuer is
+  `https://mcp.oceanode.space`; a successful downstream authorization therefore
+  continues to its `/oauth/authorize` endpoint.  The restart verifier's first
+  correction identified the necessary upstream-hop semantics but used the
+  wrong fixed origin in its bounded prefix check.
+- The verifier now accepts only
+  `https://mcp.oceanode.space/oauth/authorize?` for the successful first hop.
+  Its focused regression pins that exact literal rather than deriving its mock
+  response from the production constant.  An unregistered downstream redirect
+  remains required to return `400`.
+- This changes only the isolated Candidate-Final verifier assertion; it does
+  not alter OAuth parsing, token behavior, redirect policy, authority, schema,
+  catalog, Coding Tools MCP, public routing, or V4 behavior.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-dcr-upstream-issuer-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
+
 ## 2026-08-22 Candidate-Final durable-DCR continuation correction
 
 - The private Candidate-Final restart probe correctly registered its disposable
@@ -3174,7 +3203,8 @@ experiment_eligible: false
   durable registry.  The probe then compared the successful authorization
   response against the downstream callback, although a successful broker
   authorization must continue with a `302` to the fixed upstream ChatGPT
-  authorization endpoint before any later callback can occur.
+  authorization endpoint at `mcp.oceanode.space` before any later callback can
+  occur.
 - The probe now accepts only that bounded upstream authorization continuation
   after restart, while still requiring the non-registered redirect to receive
   `400`.  It does not print or persist a client identifier, code, token,

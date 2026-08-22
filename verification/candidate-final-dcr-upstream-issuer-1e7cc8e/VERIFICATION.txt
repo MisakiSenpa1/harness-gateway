@@ -1,0 +1,76 @@
+OBJECT: Candidate-Final durable-DCR actual-upstream-issuer continuation correction
+BRANCH: task/final-bootstrap-completion
+BASE_COMMIT: 1e7cc8ef0c391c2cb75e312bde6eff14feaf191c
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 928ea83b92738519c5f437121f3e42d7631df6c8
+CHANGED_FIELD: candidate_control.UPSTREAM_AUTHORIZATION_PREFIX -> exact retained upstream issuer https://mcp.oceanode.space/oauth/authorize?
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\ROLLBACK.sh
+
+BASELINE_VPS_COMMAND:
+../venv/bin/python candidate_control.py oauth-restart
+BASELINE_VPS_INPUT: healthy isolated Candidate-Final 1e7cc8e canary on loopback Gateway port 28667 and mTLS introspection port 28544 after disposable non-secret DCR registration
+BASELINE_VPS_LITERAL_RESULT:
+RuntimeError: candidate final registered DCR redirect did not persist
+BASELINE_VPS_EXIT_STATUS: 1
+BASELINE_VPS_CAUSE: the retained broker's upstream issuer is mcp.oceanode.space; the prior verifier incorrectly required the first-hop Location to begin with chatgpt.com.
+
+BASELINE_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\\BASELINE_PROBE.py
+BASELINE_INPUT: rollback target at base 1e7cc8e; registered request returns 302 Location https://mcp.oceanode.space/oauth/authorize?bounded; no token, code, client identifier, query, or response body is printed
+BASELINE_LITERAL_OUTPUT:
+BASELINE_ASSERTION_RESULT=candidate final registered DCR redirect did not persist
+BASELINE_EXIT_STATUS: 0
+
+MODIFIED_COMMAND:
+.venv\\Scripts\\python.exe research\\final-bootstrap-candidate-final-glue\\test_launch_gateway.py
+MODIFIED_INPUT: mocked post-restart registered DCR request returns the exact retained upstream issuer continuation; unregistered redirect returns 400
+MODIFIED_LITERAL_OUTPUT:
+Ran 6 tests in 0.069s
+OK
+CANDIDATE_FINAL_OAUTH_RESTART_OK dcr=201 registered=persisted unregistered=400
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+.venv\\Scripts\\python.exe -m unittest discover -s research\\final-bootstrap-handoff-provisioner -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_2:
+Ran 11 tests in 2.584s
+OK
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_COMMAND_3:
+.venv\\Scripts\\python.exe -m unittest discover -s research\\final-bootstrap-candidate-route -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_3:
+Ran 6 tests in 0.642s
+OK
+MODIFIED_EXIT_STATUS_3: 0
+MODIFIED_COMMAND_4:
+.venv\\Scripts\\python.exe -m unittest discover -s tests -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_4:
+Ran 691 tests in 76.182s
+OK (skipped=1)
+MODIFIED_EXIT_STATUS_4: 0
+MODIFIED_COMMAND_5:
+.venv\\Scripts\\python.exe -m compileall -q src research\\final-bootstrap-candidate-final-glue
+MODIFIED_LITERAL_RESULT_5: no output
+MODIFIED_EXIT_STATUS_5: 0
+MODIFIED_COMMAND_6:
+git diff --check
+MODIFIED_LITERAL_RESULT_6: no output
+MODIFIED_EXIT_STATUS_6: 0
+MODIFIED_FILE_SHA256: f37fae50fa1ddf1f3cf0962cd54a250927687f8cd942e736540be293512c9e44
+MODIFIED_SOURCE_SHA256: f37fae50fa1ddf1f3cf0962cd54a250927687f8cd942e736540be293512c9e44
+DIFF_FILE_SHA256: 6e50317d3f4fe5a2c508100a29bede1df31dcdacf566073d1805e1c64c2df7fd
+
+ROLLBACK_COMMAND:
+C:\\Program Files\\Git\\bin\\bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\\ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local rollback target copy
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=1e7cc8e
+ROLLBACK_VERIFY_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\\BASELINE_PROBE.py
+.venv\\Scripts\\python.exe -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-upstream-issuer-1e7cc8e\\ROLLBACK_TARGET.py
+ROLLBACK_LITERAL_OUTPUT:
+BASELINE_ASSERTION_RESULT=candidate final registered DCR redirect did not persist
+ROLLBACK_TARGET_GIT_BLOB_SHA1=928ea83b92738519c5f437121f3e42d7631df6c8
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: rollback target is byte-identical to base blob 928ea83b92738519c5f437121f3e42d7631df6c8; the incorrect chatgpt.com first-hop assertion is restored only on the artifact copy. MODIFIED_FILE remains changed.

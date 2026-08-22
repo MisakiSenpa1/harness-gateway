@@ -182,6 +182,8 @@ class CandidateControlTests(unittest.TestCase):
 
     def test_oauth_restart_accepts_the_upstream_authorization_continuation(self) -> None:
         control = _load_control()
+        expected_upstream_authorization_prefix = "https://mcp.oceanode.space/oauth/authorize?"
+        self.assertEqual(expected_upstream_authorization_prefix, control.UPSTREAM_AUTHORIZATION_PREFIX)
         with (
             mock.patch.object(
                 control, "_gateway_port", return_value=control.CANARY_GATEWAY_PORT
@@ -199,7 +201,7 @@ class CandidateControlTests(unittest.TestCase):
                 control,
                 "_authorization_response",
                 side_effect=(
-                    (302, {"location": control.UPSTREAM_AUTHORIZATION_PREFIX + "bounded"}, b""),
+                    (302, {"location": expected_upstream_authorization_prefix + "bounded"}, b""),
                     (400, {}, b""),
                 ),
             ) as authorization_response,
