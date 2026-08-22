@@ -1,0 +1,49 @@
+OBJECT: Candidate-Final handoff runner restricted SQLite temporary-directory correction
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 3694351f0d8a8c6ad1d89c517d30bbc28d84570b
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-handoff-sqlite-tmpdir-887e4f3/MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-handoff-sqlite-tmpdir-887e4f3/DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-handoff-sqlite-tmpdir-887e4f3/VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-handoff-sqlite-tmpdir-887e4f3/ROLLBACK.sh
+
+BASELINE_COMMAND (VPS isolated Candidate-Final):
+../venv/bin/python candidate_control.py provision-handoff
+BASELINE_INPUT: staged Candidate-B database and sealed reduced handoff environment
+BASELINE_LITERAL_RESULT:
+RuntimeError: sealed candidate handoff provisioning failed
+BASELINE_EXIT_STATUS: 1
+BASELINE_FOCUSED_COMMAND:
+_handoff_environment(); child SQLiteStorage.initialize()
+BASELINE_LITERAL_RESULT:
+HANDOFF_ENV_SQLITE_INIT_TYPE=MigrationError
+HANDOFF_ENV_SQLITE_INIT_MESSAGE=schema-7 readiness inspection failed
+BASELINE_CAUSE: the handoff child also omitted SQLITE_TMPDIR, so SQLite temporary B-tree work used a Landlock-inaccessible system temporary directory.
+
+MODIFIED_COMMAND:
+python research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+MODIFIED_INPUT: direct candidate/run directory; no caller temp retained; conflicting caller SQLITE_TMPDIR
+MODIFIED_LITERAL_OUTPUT:
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.081s
+
+OK
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+python -m compileall -q research/final-bootstrap-candidate-final-glue
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_FILE_SHA256: 1da99cd28d089e853260bf5175ca327d3414aa70bc1689c5692fcf1ae4811844
+DIFF_FILE_SHA256: 29e4c198bd28cb107a087fa1588ff199f5f03b46fdc0ce29fd2e6660f8ef7688
+CHANGED_FIELD: candidate_control._handoff_environment sealed SQLITE_TMPDIR -> direct verified candidate run directory
+
+ROLLBACK_COMMAND:
+C:/Program Files/Git/bin/bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-handoff-sqlite-tmpdir-887e4f3/ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local rollback target copy
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=887e4f3
+ROLLBACK_VERIFY_COMMAND:
+python -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-handoff-sqlite-tmpdir-887e4f3/ROLLBACK_TARGET.py
+python -c "from pathlib import Path; text=Path(r'C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-handoff-sqlite-tmpdir-887e4f3\ROLLBACK_TARGET.py').read_text(encoding='utf-8'); print('ROLLBACK_HANDOFF_SQLITE_TMPDIR='+str('SQLITE_TMPDIR' in text))"
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_HANDOFF_SQLITE_TMPDIR=False
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: artifact rollback target equals original git blob 3694351f0d8a8c6ad1d89c517d30bbc28d84570b; no handoff SQLITE_TMPDIR override.

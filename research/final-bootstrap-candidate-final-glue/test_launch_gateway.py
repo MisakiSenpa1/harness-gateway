@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,12 +11,25 @@ from unittest import mock
 
 
 _MODULE_PATH = Path(__file__).with_name("launch_gateway.py")
+_CONTROL_PATH = Path(__file__).with_name("candidate_control.py")
 
 
 def _load_launcher() -> object:
     spec = importlib.util.spec_from_file_location("test_launch_gateway_module", _MODULE_PATH)
     if spec is None or spec.loader is None:
         raise RuntimeError("launcher test module is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_control() -> object:
+    source_directory = str(_CONTROL_PATH.parent)
+    if source_directory not in sys.path:
+        sys.path.insert(0, source_directory)
+    spec = importlib.util.spec_from_file_location("test_candidate_control_module", _CONTROL_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("candidate control test module is unavailable")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -100,6 +114,35 @@ class LaunchGatewayTests(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"SQLITE_TMPDIR": "/caller/sqlite"}):
                     with self.assertRaisesRegex(RuntimeError, "SQLITE_TMPDIR conflicts"):
                         launcher.launch_environment()
+        self.assertEqual(str(runtime_dir.resolve()), environment["SQLITE_TMPDIR"])
+        self.assertNotIn("TMPDIR", environment)
+
+
+class CandidateControlTests(unittest.TestCase):
+    def test_handoff_environment_seals_sqlite_tmpdir_and_rejects_a_conflict(self) -> None:
+        control = _load_control()
+        import launch_gateway as launcher
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "candidate-final-test"
+            runtime_dir = root / "run"
+            runtime_dir.mkdir(parents=True)
+            source_paths = (root / "source-a", root / "source-b", root / "source-c")
+            with (
+                mock.patch.object(control, "ROOT", root),
+                mock.patch.object(control, "_source_paths", return_value=source_paths),
+                mock.patch.object(launcher, "ROOT", root),
+                mock.patch.object(
+                    launcher,
+                    "protected_secret_environment",
+                    return_value={"AUTHORITY_HMAC_KEY_B64": "test", "GATEWAY_PRINCIPAL_HMAC_KEY_B64": "test"},
+                ),
+                mock.patch.dict(os.environ, {"LANG": "C", "TMPDIR": "/caller/tmp"}, clear=True),
+            ):
+                environment = control._handoff_environment()
+                with mock.patch.dict(os.environ, {"SQLITE_TMPDIR": "/caller/sqlite"}):
+                    with self.assertRaisesRegex(RuntimeError, "SQLITE_TMPDIR conflicts"):
+                        control._handoff_environment()
         self.assertEqual(str(runtime_dir.resolve()), environment["SQLITE_TMPDIR"])
         self.assertNotIn("TMPDIR", environment)
 

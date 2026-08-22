@@ -2420,6 +2420,11 @@ is deployment glue only: no database
 migration, Gateway API, authority, catalog, OAuth, Coding Tools MCP, public
 route, permanent reference, or V4 change is included.
 
+The no-listener handoff runner uses the same reduced environment and performs
+schema-9 integrity reads.  It therefore receives the same sealed
+`SQLITE_TMPDIR` override before its one-shot handoff transaction; no source of
+authority, catalog, OAuth, Coding Tools, or public-route behavior changes.
+
 ~~~text
 change_origin: codex-bootstrap
 branch: task/final-bootstrap-completion

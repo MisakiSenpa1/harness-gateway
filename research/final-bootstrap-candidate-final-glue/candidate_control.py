@@ -422,7 +422,11 @@ def _handoff_environment() -> dict[str, str]:
     # The runner executes no network listener.  Preserve only authority/
     # principal material from fixed retained protected paths and the source
     # import paths required by its deployment-only factory.
-    from launch_gateway import protected_secret_environment
+    from launch_gateway import (
+        _private_sqlite_tmpdir,
+        _set_fixed,
+        protected_secret_environment,
+    )
     environment = {
         key: value
         for key in ("LANG", "LC_ALL", "PATH", "TZ")
@@ -431,6 +435,12 @@ def _handoff_environment() -> dict[str, str]:
     environment.update(protected_secret_environment())
     environment["CANDIDATE_HANDOFF_MODE"] = "provision"
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    # The handoff runner initializes the same schema-9 SQLite storage under a
+    # similarly reduced child environment.  Its bounded integrity reads can
+    # require a temporary B-tree, so seal the identical candidate-owned
+    # SQLite directory rather than falling back to the Landlock-inaccessible
+    # host temporary location.
+    _set_fixed(environment, "SQLITE_TMPDIR", str(_private_sqlite_tmpdir()))
     # The runner executes from the provisioner source directory, so the
     # candidate root must be an explicit first import root for its one fixed
     # ``gateway_runtime:build_candidate_handoff_runtime`` factory.  No caller

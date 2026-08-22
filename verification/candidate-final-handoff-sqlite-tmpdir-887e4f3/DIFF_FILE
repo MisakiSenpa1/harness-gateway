@@ -1,0 +1,141 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index fa913ff..12670f7 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3322,9 +3322,13 @@ experiment_eligible: false
+   direct non-redirected child of the candidate root, and fails closed when the
+   control plane did not create it.  A caller-provided `SQLITE_TMPDIR` conflicts
+   with the sealed value; generic inherited temporary paths are not retained.
+-- This changes only Candidate-Final process startup.  It adds no Gateway API,
+-  schema, authority, catalog, OAuth, Coding Tools MCP, public route, or
+-  deployment change.
++- This changes only Candidate-Final restricted child environments.  It adds no
++  Gateway API, schema, authority, catalog, OAuth, Coding Tools MCP, public
++  route, or deployment change.
++- The same sealed SQLite override now covers the no-listener handoff runner,
++  whose schema-9 integrity reads can require a temporary B-tree before the
++  serving process is launched.  It uses the same direct candidate `run`
++  directory and conflict rejection as the launcher.
+ 
+ ~~~text
+ change_origin: codex-bootstrap
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index a008228..822ab6b 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2420,6 +2420,11 @@ is deployment glue only: no database
+ migration, Gateway API, authority, catalog, OAuth, Coding Tools MCP, public
+ route, permanent reference, or V4 change is included.
+ 
++The no-listener handoff runner uses the same reduced environment and performs
++schema-9 integrity reads.  It therefore receives the same sealed
++`SQLITE_TMPDIR` override before its one-shot handoff transaction; no source of
++authority, catalog, OAuth, Coding Tools, or public-route behavior changes.
++
+ ~~~text
+ change_origin: codex-bootstrap
+ branch: task/final-bootstrap-completion
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index 3694351..1303e20 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -422,7 +422,11 @@ def _handoff_environment() -> dict[str, str]:
+     # The runner executes no network listener.  Preserve only authority/
+     # principal material from fixed retained protected paths and the source
+     # import paths required by its deployment-only factory.
+-    from launch_gateway import protected_secret_environment
++    from launch_gateway import (
++        _private_sqlite_tmpdir,
++        _set_fixed,
++        protected_secret_environment,
++    )
+     environment = {
+         key: value
+         for key in ("LANG", "LC_ALL", "PATH", "TZ")
+@@ -431,6 +435,12 @@ def _handoff_environment() -> dict[str, str]:
+     environment.update(protected_secret_environment())
+     environment["CANDIDATE_HANDOFF_MODE"] = "provision"
+     environment["PYTHONDONTWRITEBYTECODE"] = "1"
++    # The handoff runner initializes the same schema-9 SQLite storage under a
++    # similarly reduced child environment.  Its bounded integrity reads can
++    # require a temporary B-tree, so seal the identical candidate-owned
++    # SQLite directory rather than falling back to the Landlock-inaccessible
++    # host temporary location.
++    _set_fixed(environment, "SQLITE_TMPDIR", str(_private_sqlite_tmpdir()))
+     # The runner executes from the provisioner source directory, so the
+     # candidate root must be an explicit first import root for its one fixed
+     # ``gateway_runtime:build_candidate_handoff_runtime`` factory.  No caller
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index 3e33163..9ecb2bc 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -2,6 +2,7 @@ from __future__ import annotations
+ 
+ import importlib.util
+ import os
++import sys
+ import tempfile
+ import unittest
+ from pathlib import Path
+@@ -10,6 +11,7 @@ from unittest import mock
+ 
+ 
+ _MODULE_PATH = Path(__file__).with_name("launch_gateway.py")
++_CONTROL_PATH = Path(__file__).with_name("candidate_control.py")
+ 
+ 
+ def _load_launcher() -> object:
+@@ -21,6 +23,18 @@ def _load_launcher() -> object:
+     return module
+ 
+ 
++def _load_control() -> object:
++    source_directory = str(_CONTROL_PATH.parent)
++    if source_directory not in sys.path:
++        sys.path.insert(0, source_directory)
++    spec = importlib.util.spec_from_file_location("test_candidate_control_module", _CONTROL_PATH)
++    if spec is None or spec.loader is None:
++        raise RuntimeError("candidate control test module is unavailable")
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
+ class LaunchGatewayTests(unittest.TestCase):
+     def test_private_sqlite_tmpdir_is_the_direct_candidate_run_directory(self) -> None:
+         launcher = _load_launcher()
+@@ -104,5 +118,34 @@ class LaunchGatewayTests(unittest.TestCase):
+         self.assertNotIn("TMPDIR", environment)
+ 
+ 
++class CandidateControlTests(unittest.TestCase):
++    def test_handoff_environment_seals_sqlite_tmpdir_and_rejects_a_conflict(self) -> None:
++        control = _load_control()
++        import launch_gateway as launcher
++
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary) / "candidate-final-test"
++            runtime_dir = root / "run"
++            runtime_dir.mkdir(parents=True)
++            source_paths = (root / "source-a", root / "source-b", root / "source-c")
++            with (
++                mock.patch.object(control, "ROOT", root),
++                mock.patch.object(control, "_source_paths", return_value=source_paths),
++                mock.patch.object(launcher, "ROOT", root),
++                mock.patch.object(
++                    launcher,
++                    "protected_secret_environment",
++                    return_value={"AUTHORITY_HMAC_KEY_B64": "test", "GATEWAY_PRINCIPAL_HMAC_KEY_B64": "test"},
++                ),
++                mock.patch.dict(os.environ, {"LANG": "C", "TMPDIR": "/caller/tmp"}, clear=True),
++            ):
++                environment = control._handoff_environment()
++                with mock.patch.dict(os.environ, {"SQLITE_TMPDIR": "/caller/sqlite"}):
++                    with self.assertRaisesRegex(RuntimeError, "SQLITE_TMPDIR conflicts"):
++                        control._handoff_environment()
++        self.assertEqual(str(runtime_dir.resolve()), environment["SQLITE_TMPDIR"])
++        self.assertNotIn("TMPDIR", environment)
++
++
+ if __name__ == "__main__":
+     unittest.main()

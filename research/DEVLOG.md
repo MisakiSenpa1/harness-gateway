@@ -3322,9 +3322,13 @@ experiment_eligible: false
   direct non-redirected child of the candidate root, and fails closed when the
   control plane did not create it.  A caller-provided `SQLITE_TMPDIR` conflicts
   with the sealed value; generic inherited temporary paths are not retained.
-- This changes only Candidate-Final process startup.  It adds no Gateway API,
-  schema, authority, catalog, OAuth, Coding Tools MCP, public route, or
-  deployment change.
+- This changes only Candidate-Final restricted child environments.  It adds no
+  Gateway API, schema, authority, catalog, OAuth, Coding Tools MCP, public
+  route, or deployment change.
+- The same sealed SQLite override now covers the no-listener handoff runner,
+  whose schema-9 integrity reads can require a temporary B-tree before the
+  serving process is launched.  It uses the same direct candidate `run`
+  directory and conflict rejection as the launcher.
 
 ~~~text
 change_origin: codex-bootstrap
