@@ -668,7 +668,7 @@ def _authorization_response(
     )
     connection = http.client.HTTPConnection("127.0.0.1", gateway_port, timeout=10)
     try:
-        connection.request("GET", f"/authorize?{query}")
+        connection.request("GET", f"/oauth/authorize?{query}")
         response = connection.getresponse()
         body = response.read(65_537)
         if len(body) > 65_536:

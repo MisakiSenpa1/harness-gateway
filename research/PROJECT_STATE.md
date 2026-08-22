@@ -2261,6 +2261,27 @@ experiment_eligible: false
 v4_enabled: false
 ~~~
 
+## Candidate-Final downstream OAuth route correction (2026-08-22)
+
+The private Gateway's canonical authorization endpoint is
+`/oauth/authorize`, not `/authorize`.  The bounded first-hop verifier now
+uses that exact route and retains its no-follow first-response inspection.
+This is verification routing only; no public OAuth behavior changes.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-dcr-downstream-authorize-route-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
+
 ## Candidate-Final first-hop DCR response correction (2026-08-22)
 
 The generic verifier request helper follows redirects, so it cannot validate

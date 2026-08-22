@@ -1,0 +1,76 @@
+OBJECT: Candidate-Final durable-DCR canonical downstream authorization route correction
+BRANCH: task/final-bootstrap-completion
+BASE_COMMIT: 52da191fd7971d44260d48daa5be1c27fe770585
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 7ca4c3fa761b3ee5bc0efae4836b137c56748f03
+CHANGED_FIELD: candidate_control._authorization_response path /authorize -> /oauth/authorize
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\ROLLBACK.sh
+
+BASELINE_VPS_COMMAND:
+../venv/bin/python artifacts/dcr_firsthop_probe.py
+BASELINE_VPS_INPUT: healthy isolated Candidate-Final 52da191 canary; registered durable downstream redirect; no client identifier, token, code, query, or body printed
+BASELINE_VPS_LITERAL_OUTPUT:
+DCR_FIRST_HOP status=404 origin=:// path= has_query=false prefix_match=false error=non-json
+BASELINE_VPS_EXIT_STATUS: 1
+BASELINE_VPS_CAUSE: the private Gateway serves its downstream authorization endpoint at /oauth/authorize; the old verifier used /authorize.
+
+BASELINE_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\\BASELINE_PROBE.py
+BASELINE_INPUT: rollback target at base 52da191 with a bounded mocked first-hop 302
+BASELINE_LITERAL_OUTPUT:
+BASELINE_AUTHORIZE_PATH=/authorize
+BASELINE_EXIT_STATUS: 0
+
+MODIFIED_COMMAND:
+.venv\\Scripts\\python.exe research\\final-bootstrap-candidate-final-glue\\test_launch_gateway.py
+MODIFIED_INPUT: direct loopback authorization response mock using /oauth/authorize and a first-hop 302 to the fixed mcp.oceanode.space upstream endpoint
+MODIFIED_LITERAL_OUTPUT:
+Ran 7 tests in 0.088s
+OK
+CANDIDATE_FINAL_OAUTH_RESTART_OK dcr=201 registered=persisted unregistered=400
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+.venv\\Scripts\\python.exe -m unittest discover -s research\\final-bootstrap-handoff-provisioner -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_2:
+Ran 11 tests in 2.623s
+OK
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_COMMAND_3:
+.venv\\Scripts\\python.exe -m unittest discover -s research\\final-bootstrap-candidate-route -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_3:
+Ran 6 tests in 0.667s
+OK
+MODIFIED_EXIT_STATUS_3: 0
+MODIFIED_COMMAND_4:
+.venv\\Scripts\\python.exe -m unittest discover -s tests -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_4:
+Ran 691 tests in 71.821s
+OK (skipped=1)
+MODIFIED_EXIT_STATUS_4: 0
+MODIFIED_COMMAND_5:
+.venv\\Scripts\\python.exe -m compileall -q src research\\final-bootstrap-candidate-final-glue
+MODIFIED_LITERAL_RESULT_5: no output
+MODIFIED_EXIT_STATUS_5: 0
+MODIFIED_COMMAND_6:
+git diff --check
+MODIFIED_LITERAL_RESULT_6: no output
+MODIFIED_EXIT_STATUS_6: 0
+MODIFIED_FILE_SHA256: c2c8e067e95aebbea9ff1018a79463247237dea37774d41ad81a26ac05b26fb1
+MODIFIED_SOURCE_SHA256: c2c8e067e95aebbea9ff1018a79463247237dea37774d41ad81a26ac05b26fb1
+DIFF_FILE_SHA256: 1066d9bf0d12af6cfe572032f9206dec8d2049cb9000478fcd82fbef65fe7a7d
+
+ROLLBACK_COMMAND:
+C:\\Program Files\\Git\\bin\\bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\\ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local rollback target copy
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=52da191
+ROLLBACK_VERIFY_COMMAND:
+.venv\\Scripts\\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\\BASELINE_PROBE.py
+.venv\\Scripts\\python.exe -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-dcr-authorize-route-52da191\\ROLLBACK_TARGET.py
+ROLLBACK_LITERAL_OUTPUT:
+BASELINE_AUTHORIZE_PATH=/authorize
+ROLLBACK_TARGET_GIT_BLOB_SHA1=7ca4c3fa761b3ee5bc0efae4836b137c56748f03
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: rollback target is byte-identical to base blob 7ca4c3fa761b3ee5bc0efae4836b137c56748f03; the obsolete /authorize path is restored only on the artifact copy. MODIFIED_FILE remains changed.

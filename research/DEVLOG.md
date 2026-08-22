@@ -3167,6 +3167,32 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
 
+## 2026-08-22 Candidate-Final downstream OAuth route correction
+
+- The direct first-hop probe correctly stopped redirect following and exposed a
+  `404` from the old private request path `/authorize`.  The retained Gateway
+  advertises and serves the canonical downstream authorization endpoint at
+  `/oauth/authorize`.
+- The restart verifier now sends only its bounded loopback request to
+  `/oauth/authorize`.  Its regression pins the exact request path and keeps
+  the first-hop `302`, 64 KiB body bound, and connection-close checks.
+- This corrects only isolated verifier routing.  No public OAuth metadata,
+  token behavior, redirect policy, authority, schema, catalog, Coding Tools
+  MCP, public route, or V4 behavior changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-dcr-downstream-authorize-route-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
+
 ## 2026-08-22 Candidate-Final first-hop DCR response correction
 
 - The Candidate-Final verifier's generic `urllib` helper follows a `302` by

@@ -1,0 +1,97 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 8b185d5..a4f98ad 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3167,6 +3167,32 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
+ 
++## 2026-08-22 Candidate-Final downstream OAuth route correction
++
++- The direct first-hop probe correctly stopped redirect following and exposed a
++  `404` from the old private request path `/authorize`.  The retained Gateway
++  advertises and serves the canonical downstream authorization endpoint at
++  `/oauth/authorize`.
++- The restart verifier now sends only its bounded loopback request to
++  `/oauth/authorize`.  Its regression pins the exact request path and keeps
++  the first-hop `302`, 64 KiB body bound, and connection-close checks.
++- This corrects only isolated verifier routing.  No public OAuth metadata,
++  token behavior, redirect policy, authority, schema, catalog, Coding Tools
++  MCP, public route, or V4 behavior changed.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-downstream-authorize-route-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
++
+ ## 2026-08-22 Candidate-Final first-hop DCR response correction
+ 
+ - The Candidate-Final verifier's generic `urllib` helper follows a `302` by
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index 32fde88..b0fd734 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2261,6 +2261,27 @@ experiment_eligible: false
+ v4_enabled: false
+ ~~~
+ 
++## Candidate-Final downstream OAuth route correction (2026-08-22)
++
++The private Gateway's canonical authorization endpoint is
++`/oauth/authorize`, not `/authorize`.  The bounded first-hop verifier now
++uses that exact route and retains its no-follow first-response inspection.
++This is verification routing only; no public OAuth behavior changes.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-dcr-downstream-authorize-route-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
++
+ ## Candidate-Final first-hop DCR response correction (2026-08-22)
+ 
+ The generic verifier request helper follows redirects, so it cannot validate
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index 7ca4c3f..1b4c0a5 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -668,7 +668,7 @@ def _authorization_response(
+     )
+     connection = http.client.HTTPConnection("127.0.0.1", gateway_port, timeout=10)
+     try:
+-        connection.request("GET", f"/authorize?{query}")
++        connection.request("GET", f"/oauth/authorize?{query}")
+         response = connection.getresponse()
+         body = response.read(65_537)
+         if len(body) > 65_536:
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index 6e33875..a1be11c 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -243,7 +243,9 @@ class CandidateControlTests(unittest.TestCase):
+             "127.0.0.1", control.CANARY_GATEWAY_PORT, timeout=10
+         )
+         self.assertEqual("GET", connection.request.call_args.args[0])
+-        self.assertTrue(connection.request.call_args.args[1].startswith("/authorize?"))
++        self.assertTrue(
++            connection.request.call_args.args[1].startswith("/oauth/authorize?")
++        )
+         connection.close.assert_called_once_with()
+ 
+ 

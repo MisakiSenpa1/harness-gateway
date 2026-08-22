@@ -243,7 +243,9 @@ class CandidateControlTests(unittest.TestCase):
             "127.0.0.1", control.CANARY_GATEWAY_PORT, timeout=10
         )
         self.assertEqual("GET", connection.request.call_args.args[0])
-        self.assertTrue(connection.request.call_args.args[1].startswith("/authorize?"))
+        self.assertTrue(
+            connection.request.call_args.args[1].startswith("/oauth/authorize?")
+        )
         connection.close.assert_called_once_with()
 
 
