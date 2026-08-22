@@ -1,0 +1,239 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 48048ee..cd53f5e 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3167,6 +3167,83 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
+ 
++## 2026-08-22 handoff checkout confinement correction
++
++- The isolated VPS executor can read the sealed bare repository but cannot
++  write linked-worktree administrative state under that repository.  Its first
++  linked `git worktree add` attempt left only an empty candidate directory and
++  an exact unpushed branch; both were verified as orphaned and removed without
++  changing a task, database, Candidate B, public route, or Coding Tools rescue
++  service.
++- The finite provisioner now creates the same clean branch/HEAD/`origin` task
++  workspace with `git clone --no-checkout` followed by local branch checkout.
++  This preserves the sealed physical Git-worktree checks while keeping mutable
++  `.git` state under the task workspace and leaving the bare repository
++  read-only during provision.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: handoff-checkout-confinement-correction-only
++linked_worktree_result: blocked-by-bare-admin-write-confinement
++replacement: independent-clean-git-checkout-exact-branch-head-origin
++task_created: false
++database_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
++
++## 2026-08-22 sealed Candidate-Final deployment glue
++
++- Added a separate Candidate-Final composition root.  It is a deployment
++  template, not an ordinary Gateway module, and it starts no Coding Tools MCP
++  service or permanent reference change.
++- The candidate requires a final source-commit marker, one no-overwrite
++  handoff binding, a regenerated observed catalog lock, and a preprovisioned
++  Candidate-B SQLite backup.  Serving startup only verifies the active task
++  and the exact eight runtime grants; it cannot create/transition a task or
++  renew authority.
++- Its adapter overwrites the inherited factory with the literal loopback
++  Harness Backend Mode route and enables the existing E4 wrapper flags.  It
++  keeps the public wrapper schema stable while allowing only the sealed
++  zero-argument `git_status` to become backend `path="."`; it never changes a
++  backend default CWD.
++- The launcher obtains the two fixed retained deployment key files only by
++  no-follow private-file descriptors, validates raw 32-byte material, and
++  passes base64url values solely in the direct child environment.  It does not
++  accept arbitrary key paths or serialize/log/copy key bytes.
++- The bounded candidate controller stages one read-only SQLite backup from
++  Candidate B, runs the one-shot handoff provisioner, verifies DCR persistence
++  across a private restart, checks schema/FKs, tests a bad sealed configuration
++  without altering Candidate B, and rolls back only to Candidate B.
++- Local static checks passed: complete deterministic suite `691/691` with one
++  existing Windows directory-link privilege skip; candidate `py_compile`;
++  controller help/import; protected-key divergence rejection; handoff import
++  path; source preflight `descriptors=21 wrappers=16`; diff check; and a
++  separate-copy rollback with both copied databases unchanged.  No VPS
++  candidate, task, worktree, public route, or Coding Tools MCP instance was
++  changed by this source preparation.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: sealed-candidate-final-deployment-glue-only
++catalog_lock_sha256: 3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3
++catalog_sha256: 82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8
++catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
++runtime_grants: 8
++bootstrap_grants: 9
++database_schema_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
++
+ ## 2026-08-22 sealed final handoff provisioner
+ 
+ - Added a deployment-only staged helper for one final ChatGPT Web handoff
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index 9bb43a5..b56abde 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2197,6 +2197,70 @@ experiment_eligible: false
+ v4_enabled: false
+ ~~~
+ 
++## Sealed Candidate-Final deployment composition (2026-08-22)
++
++`research/final-bootstrap-candidate-final-glue/` is a finite, isolated
++Candidate-Final composition template.  It pins the owner-observed lock
++`3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3`, inner
++catalog digest `82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8`,
++and reviewed policy digest
++`e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717`.
++It rejects the historical policy-rebinding path and requires an exact source
++commit marker plus the sealed physical worktree/task binding before serving.
++
++The candidate replaces, rather than defaults, the Coding Tools client factory
++with the fixed `http://127.0.0.1:28668/mcp` Harness Backend Mode transport.  It
++uses literal IPv4, no DNS/proxy/TLS/redirect, strips an inherited bearer before
++the loopback wire, and permits only stable public `git_status({})` translation
++to backend `git_status({"path":"."})`.  It does not invoke or expose
++`set_default_cwd`.
++
++The candidate starts only after a read-only SQLite backup of Candidate B and a
++one-shot provisioner have created the final handoff task/worktree.  The serving
++runtime verifies an already active version-1 task and exactly eight effective
++runtime grants; it has no task-create, task-transition, or authority-renewal
++path.  Its controller owns only the candidate PID and can roll back solely by
++stopping that verified final PID and restarting the retained Candidate-B route.
++
++The handoff provisioner materializes its clean task worktree as an independent
++Git checkout from the sealed bare repository, then verifies the exact branch,
++HEAD, clean state, and `origin` push remote.  This replaces a linked-worktree
++attempt that the isolated VPS executor could not complete because writes to
++the bare repository's worktree-administration directory are confined.  No
++task, authority, database, Candidate B, or public route changed during that
++failed pre-provision attempt; its exact unpushed branch and empty directory
++were removed before this correction.
++
++The protected key loader has no configurable path.  It opens the two retained
++private files with no-follow descriptor checks, requires 32 raw bytes, and
++places only base64url text in the immediate child environment.  No key value,
++presentation, credential, or configuration file is output, copied, or stored.
++
++Local source preparation passed the complete `691`-test deterministic suite
++with one existing Windows privilege skip, candidate compilation/import checks,
++source catalog preflight, whitespace check, and an independent copied-state
++rollback test.  VPS materialization, sealed handoff provisioning, final canary,
++promotion, and public verification remain deployment steps; no direct Coding
++Tools MCP service was changed here.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: sealed-candidate-final-deployment-glue-only
++catalog_lock_sha256: 3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3
++catalog_sha256: 82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8
++catalog_policy_sha256: e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30a5d0cbf717
++runtime_grants: 8
++bootstrap_grants: 9
++database_schema_version: 9
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
++
+ ## Current Candidate B real-DCR compatibility result (2026-08-21)
+ 
+ The first real DCR capture identified one narrow persistence defect: Candidate
+diff --git a/research/final-bootstrap-handoff-provisioner/README.md b/research/final-bootstrap-handoff-provisioner/README.md
+index e087502..7405ce5 100644
+--- a/research/final-bootstrap-handoff-provisioner/README.md
++++ b/research/final-bootstrap-handoff-provisioner/README.md
+@@ -6,7 +6,8 @@ and it has no task-creation or authority API exposed to ChatGPT.
+ 
+ Its only permitted sequence is:
+ 
+-1. create and verify one clean worktree from the sealed bare Harness repository;
++1. create and verify one clean independent Git checkout from the sealed bare
++   Harness repository;
+ 2. consume one already-signed `ProjectTaskCreateGrant` for the deterministic
+    task-create request;
+ 3. accept one already-signed nine-grant bootstrap lease;
+diff --git a/research/final-bootstrap-handoff-provisioner/handoff_provision.py b/research/final-bootstrap-handoff-provisioner/handoff_provision.py
+index b285549..45dc18a 100644
+--- a/research/final-bootstrap-handoff-provisioner/handoff_provision.py
++++ b/research/final-bootstrap-handoff-provisioner/handoff_provision.py
+@@ -688,14 +688,24 @@ def _prepare_worktree(plan: HandoffPlan) -> None:
+         raise ProvisionError("sealed handoff branch already exists")
+     if exists.returncode != 1:
+         raise ProvisionError("Git branch preflight failed")
++    # The isolated executor may read immutable bare objects while confinement
++    # prevents writes to the bare repository's linked-worktree administration.
++    # A standalone checkout preserves the exact clean branch/HEAD/origin
++    # contract while keeping every mutable .git entry below the task root.
+     _run_git(
+-        "worktree",
+-        "add",
++        "clone",
++        "--no-checkout",
++        "--origin",
++        plan.remote_name,
++        str(repository),
++        str(worktree),
++    )
++    _run_git(
++        "checkout",
+         "-b",
+         plan.worktree_branch,
+-        str(worktree),
+         plan.worktree_commit,
+-        git_dir=repository,
++        cwd=worktree,
+     )
+     _verify_worktree(plan)
+ 
+diff --git a/research/final-bootstrap-handoff-provisioner/test_handoff_provision.py b/research/final-bootstrap-handoff-provisioner/test_handoff_provision.py
+index 6d99232..d7f2510 100644
+--- a/research/final-bootstrap-handoff-provisioner/test_handoff_provision.py
++++ b/research/final-bootstrap-handoff-provisioner/test_handoff_provision.py
+@@ -312,6 +312,24 @@ class HandoffProvisionTests(unittest.TestCase):
+         prepared = self.provisioner.prepare_worktree()
+         self.assertEqual("worktree_prepared", prepared["phase"])
+         self.assertEqual(self.commit, self._git("-C", str(self.workspace), "rev-parse", "HEAD"))
++        self.assertTrue((self.workspace / ".git").is_dir())
++        bare_branch = subprocess.run(
++            [
++                "git",
++                "--git-dir",
++                str(self.bare),
++                "show-ref",
++                "--verify",
++                "--quiet",
++                self.plan.expected_push_ref,
++            ],
++            stdin=subprocess.DEVNULL,
++            stdout=subprocess.DEVNULL,
++            stderr=subprocess.DEVNULL,
++            check=False,
++            timeout=30,
++        )
++        self.assertEqual(1, bare_branch.returncode)
+         request = provision._create_request(self.plan, self.context.project_binding)
+         create = self._presentation_file(
+             "create.presentation",

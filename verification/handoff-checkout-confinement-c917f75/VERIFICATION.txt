@@ -1,0 +1,55 @@
+CHANGE_BRANCH: task/final-bootstrap-completion
+CHANGE_FIELD: isolated handoff checkout materialization
+BASE_COMMIT: c917f7512392e321d6faa7984a7ce053d78d103e
+MODIFIED_COMMIT: eeac5d752d780c44ea1bc1570e17464e356297fa
+
+ARTIFACTS:
+MODIFIED_FILE: verification/handoff-checkout-confinement-c917f75/MODIFIED_FILE
+DIFF_FILE: verification/handoff-checkout-confinement-c917f75/DIFF_FILE
+VERIFICATION.txt: verification/handoff-checkout-confinement-c917f75/VERIFICATION.txt
+ROLLBACK.sh: verification/handoff-checkout-confinement-c917f75/ROLLBACK.sh
+
+BASELINE:
+COMMAND: $env:PYTHONPATH="C:\Users\28294\.codex\worktrees\eee8\harness-gateway-handoff-checkout-rollback-eeac5d7\src"; & "C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\.venv\Scripts\python.exe" -m unittest discover -s "C:\Users\28294\.codex\worktrees\eee8\harness-gateway-handoff-checkout-rollback-eeac5d7\research\final-bootstrap-handoff-provisioner" -p "test_handoff_provision.py" -q
+INPUT: rollback copy restored to c917f7512392e321d6faa7984a7ce053d78d103e
+LITERAL_OUTPUT:
+----------------------------------------------------------------------
+Ran 2 tests in 1.792s
+
+OK
+ROLLBACK_FOCUSED_SUITE_EXIT=0
+RESULT: baseline focused provisioner tests passed.
+
+MODIFIED:
+COMMAND: $env:PYTHONPATH="$PWD\src"; & ".\.venv\Scripts\python.exe" -m unittest discover -s ".\research\final-bootstrap-handoff-provisioner" -p "test_handoff_provision.py" -q
+INPUT: eeac5d752d780c44ea1bc1570e17464e356297fa
+LITERAL_OUTPUT:
+----------------------------------------------------------------------
+Ran 2 tests in 1.910s
+
+OK
+MODIFIED_FOCUSED_SUITE_EXIT=0
+RESULT: modified focused provisioner tests passed.
+
+MODIFIED_FULL:
+COMMAND: $env:PYTHONPATH="$PWD\src"; & ".\.venv\Scripts\python.exe" -m unittest discover -s ".\tests" -p "test_*.py" -q
+INPUT: eeac5d752d780c44ea1bc1570e17464e356297fa
+RESULT: 691 tests passed; 1 existing Windows privilege-dependent directory-link skip.
+
+MODIFIED_STATIC:
+COMMAND: & ".\.venv\Scripts\python.exe" -m compileall -q src research/final-bootstrap-handoff-provisioner research/final-bootstrap-candidate-final-glue; git diff --check c917f7512392e321d6faa7984a7ce053d78d103e..HEAD
+INPUT: eeac5d752d780c44ea1bc1570e17464e356297fa
+LITERAL_OUTPUT:
+MODIFIED_COMPILEALL_EXIT=0
+MODIFIED_DIFF_CHECK_EXIT=0
+RESULT: compileall and whitespace validation passed.
+
+ROLLBACK:
+COMMAND: & "C:\Program Files\Git\bin\bash.exe" verification/handoff-checkout-confinement-c917f75/ROLLBACK.sh C:\Users\28294\.codex\worktrees\eee8\harness-gateway-handoff-checkout-rollback-eeac5d7
+INPUT: rollback copy at eeac5d752d780c44ea1bc1570e17464e356297fa
+LITERAL_OUTPUT:
+HANDOFF_CHECKOUT_ROLLBACK_OK base=c917f7512392e321d6faa7984a7ce053d78d103e
+RESULT: rollback exited 0; corrected five-file diff against base exited 0.
+
+RESTORED_BEHAVIOR_STATUS:
+The rollback copy contains the pre-change linked-worktree provisioner sources and its focused tests pass. The primary worktree remains at eeac5d752d780c44ea1bc1570e17464e356297fa with the standalone clone checkout behavior retained.
