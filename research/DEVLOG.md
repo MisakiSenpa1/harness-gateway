@@ -3487,3 +3487,28 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+## 2026-08-22 Candidate-Final E4 DCR scope verifier correction
+
+- The prior two-scope verifier correction reached the isolated Candidate-Final
+  E4 composition but remained too narrow.  That composition replaces the
+  retained E3 scope tuple with the exact four-scope E4 tuple, so its restart
+  request still failed closed as `invalid_scope`.
+- The bounded verifier now sends the canonical sorted E4 scope string
+  `coding.mutate coding.read coding.session harness.read`.  Its regression
+  pins the complete direct first-hop query without changing server-side OAuth
+  behavior, metadata, token semantics, or redirect policy.
+- This is a verifier-input-only correction.  No schema, catalog, Coding Tools
+  MCP, public route, authority, or V4 behavior changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-e4-dcr-canonical-scope-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

@@ -250,7 +250,9 @@ class CandidateControlTests(unittest.TestCase):
         query = urllib.parse.parse_qs(
             urllib.parse.urlsplit(connection.request.call_args.args[1]).query
         )
-        self.assertEqual(["coding.read harness.read"], query["scope"])
+        self.assertEqual(
+            ["coding.mutate coding.read coding.session harness.read"], query["scope"]
+        )
         connection.close.assert_called_once_with()
 
 

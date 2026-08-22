@@ -1,0 +1,88 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 3e40eee..4bcd176 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3487,3 +3487,28 @@ review_status: local-development-continuing-to-e4
+ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
++## 2026-08-22 Candidate-Final E4 DCR scope verifier correction
++
++- The prior two-scope verifier correction reached the isolated Candidate-Final
++  E4 composition but remained too narrow.  That composition replaces the
++  retained E3 scope tuple with the exact four-scope E4 tuple, so its restart
++  request still failed closed as `invalid_scope`.
++- The bounded verifier now sends the canonical sorted E4 scope string
++  `coding.mutate coding.read coding.session harness.read`.  Its regression
++  pins the complete direct first-hop query without changing server-side OAuth
++  behavior, metadata, token semantics, or redirect policy.
++- This is a verifier-input-only correction.  No schema, catalog, Coding Tools
++  MCP, public route, authority, or V4 behavior changed.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-e4-dcr-canonical-scope-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index 8a21960..74c62a4 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2556,3 +2556,24 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ v4_enabled: false
+ ~~~
++## Candidate-Final E4 DCR scope verifier correction (2026-08-22)
++
++Candidate-Final replaces the retained E3 OAuth scope tuple with the exact E4
++four-scope tuple.  Its private durable-DCR restart verifier now requests the
++corresponding canonical sorted string: `coding.mutate coding.read
++coding.session harness.read`.  This is verifier input only; public OAuth
++semantics, authority, catalog, and deployment boundaries remain unchanged.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-e4-dcr-canonical-scope-verifier-correction-only
++database_schema_changed: false
++gateway_runtime_surface_changed: false
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index b58a111..62d16cc 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -662,7 +662,7 @@ def _authorization_response(
+             "code_challenge_method": "S256",
+             "redirect_uri": redirect_uri,
+             "response_type": "code",
+-            "scope": "coding.read harness.read",
++            "scope": "coding.mutate coding.read coding.session harness.read",
+             "state": "candidate-final-restart-verifier",
+         }
+     )
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index 499f90a..962718b 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -250,7 +250,9 @@ class CandidateControlTests(unittest.TestCase):
+         query = urllib.parse.parse_qs(
+             urllib.parse.urlsplit(connection.request.call_args.args[1]).query
+         )
+-        self.assertEqual(["coding.read harness.read"], query["scope"])
++        self.assertEqual(
++            ["coding.mutate coding.read coding.session harness.read"], query["scope"]
++        )
+         connection.close.assert_called_once_with()

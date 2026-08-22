@@ -2556,3 +2556,24 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+## Candidate-Final E4 DCR scope verifier correction (2026-08-22)
+
+Candidate-Final replaces the retained E3 OAuth scope tuple with the exact E4
+four-scope tuple.  Its private durable-DCR restart verifier now requests the
+corresponding canonical sorted string: `coding.mutate coding.read
+coding.session harness.read`.  This is verifier input only; public OAuth
+semantics, authority, catalog, and deployment boundaries remain unchanged.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-e4-dcr-canonical-scope-verifier-correction-only
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

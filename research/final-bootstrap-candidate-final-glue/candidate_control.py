@@ -662,7 +662,7 @@ def _authorization_response(
             "code_challenge_method": "S256",
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": "coding.read harness.read",
+            "scope": "coding.mutate coding.read coding.session harness.read",
             "state": "candidate-final-restart-verifier",
         }
     )
