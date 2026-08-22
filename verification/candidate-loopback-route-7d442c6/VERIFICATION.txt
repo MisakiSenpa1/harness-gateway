@@ -43,11 +43,11 @@ EXIT_STATUS=not-run-here
 RESULT=the exact source wiring is recorded in research/final-bootstrap-candidate-route/CANDIDATE_RUNTIME_WIRING.md; the isolated VPS candidate smoke remains for the deployment owner
 
 ROLLBACK
-COMMAND=pending separate-copy execution of ROLLBACK.sh after verification artifact commit
-INPUT=pending
-LITERAL_OUTPUT=pending
-EXIT_STATUS=pending
-RESTORED_BEHAVIOR=pending
+COMMAND=& 'C:\Program Files\Git\bin\bash.exe' --noprofile --norc -lc "chmod 700 'C:/Users/28294/.codex/artifacts/candidate-loopback-route/rollback-test-29e82f7/verification/candidate-loopback-route-7d442c6/ROLLBACK.sh' && 'C:/Users/28294/.codex/artifacts/candidate-loopback-route/rollback-test-29e82f7/verification/candidate-loopback-route-7d442c6/ROLLBACK.sh' 'C:/Users/28294/.codex/artifacts/candidate-loopback-route/rollback-test-29e82f7'"; Set-Location C:\Users\28294\.codex\artifacts\candidate-loopback-route\rollback-test-29e82f7; $env:PYTHONPATH='src;research/final-bootstrap-candidate-route'; & C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\.venv\Scripts\python.exe -m unittest research/final-bootstrap-candidate-route/test_candidate_loopback_backend.py -v
+INPUT=separate detached 29e82f7a3ada0b84afecad9769d28f50e05b3645 rollback worktree
+LITERAL_OUTPUT=ROLLBACK_RESULT=restored-source-to-7d442c621ebfebf96b2a1e798add6da5bc58421d; ROLLBACK_SCRIPT_EXIT=0; ROLLBACK_DIFF_EXIT=0; ROLLBACK_CACHED_DIFF_EXIT=0; Ran 3 tests in 0.572s; OK; ROLLBACK_BASELINE_TEST_EXIT=0
+EXIT_STATUS=0
+RESTORED_BEHAVIOR=the candidate route source and test bytes equal the 7d442c6 baseline and the baseline three-test route behavior passed on the separate rollback copy
 
 DEPLOYMENT_STATUS=not touched
 VPS_STATUS=not touched
