@@ -291,6 +291,17 @@ def _port_closed(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) != 0
 
 
+def _candidate_ports_closed(*, gateway_port: int, introspection_port: int) -> bool:
+    """Require both private listeners to close before a restart may bind.
+
+    The Gateway health listener can close before the mTLS introspection
+    listener finishes its own shutdown.  A restart that observes only the
+    former races the fixed introspection port and fails non-deterministically.
+    """
+
+    return _port_closed(gateway_port) and _port_closed(introspection_port)
+
+
 def stop(*, require_healthy: bool = True) -> None:
     pid = _pid()
     if pid is None:
@@ -300,20 +311,22 @@ def stop(*, require_healthy: bool = True) -> None:
         PID_FILE.unlink(missing_ok=True)
         RUN_FILE.unlink(missing_ok=True)
         return
-    port = _gateway_port()
+    metadata = _run_metadata()
+    gateway_port = int(metadata["gateway_port"])
+    introspection_port = int(metadata["introspection_port"])
     if require_healthy:
-        _assert_final_health(health(port))
+        _assert_final_health(health(gateway_port))
     os.kill(pid, signal.SIGTERM)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         # A terminated child can remain as a zombie until its reaper runs.  The
-        # private listener closure is the bounded stop witness; no /proc scan
-        # or second signal is used.
-        if _port_closed(port):
-            PID_FILE.unlink(missing_ok=True)
-            RUN_FILE.unlink(missing_ok=True)
-            return
-        if not _pid_exists(pid):
+        # Both private listener closures are the bounded stop witness; no
+        # /proc scan or second signal is used.  The mTLS listener may lag the
+        # Gateway health listener briefly during orderly shutdown.
+        if _candidate_ports_closed(
+            gateway_port=gateway_port,
+            introspection_port=introspection_port,
+        ):
             PID_FILE.unlink(missing_ok=True)
             RUN_FILE.unlink(missing_ok=True)
             return

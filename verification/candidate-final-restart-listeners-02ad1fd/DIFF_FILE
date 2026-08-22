@@ -1,0 +1,130 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 12670f7..9cb2434 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3329,6 +3329,10 @@ experiment_eligible: false
+   whose schema-9 integrity reads can require a temporary B-tree before the
+   serving process is launched.  It uses the same direct candidate `run`
+   directory and conflict rejection as the launcher.
++- Candidate restart now waits for both its loopback Gateway port and its
++  private mTLS introspection port to close.  This removes the observed orderly
++  shutdown race where only the Gateway port had closed before a DCR persistence
++  restart attempted to rebind the still-closing introspection listener.
+ 
+ ~~~text
+ change_origin: codex-bootstrap
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index 822ab6b..65ef3a2 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2425,6 +2425,11 @@ schema-9 integrity reads.  It therefore receives the same sealed
+ `SQLITE_TMPDIR` override before its one-shot handoff transaction; no source of
+ authority, catalog, OAuth, Coding Tools, or public-route behavior changes.
+ 
++Candidate restart uses both fixed private listener closures as its stop
++witness.  The Gateway health port alone is insufficient because the mTLS
++introspection listener may still be closing; the bounded wait prevents a DCR
++persistence restart from racing that listener without changing public routing.
++
+ ~~~text
+ change_origin: codex-bootstrap
+ branch: task/final-bootstrap-completion
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index 1303e20..c08e5db 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -291,6 +291,17 @@ def _port_closed(port: int) -> bool:
+         return probe.connect_ex(("127.0.0.1", port)) != 0
+ 
+ 
++def _candidate_ports_closed(*, gateway_port: int, introspection_port: int) -> bool:
++    """Require both private listeners to close before a restart may bind.
++
++    The Gateway health listener can close before the mTLS introspection
++    listener finishes its own shutdown.  A restart that observes only the
++    former races the fixed introspection port and fails non-deterministically.
++    """
++
++    return _port_closed(gateway_port) and _port_closed(introspection_port)
++
++
+ def stop(*, require_healthy: bool = True) -> None:
+     pid = _pid()
+     if pid is None:
+@@ -300,20 +311,22 @@ def stop(*, require_healthy: bool = True) -> None:
+         PID_FILE.unlink(missing_ok=True)
+         RUN_FILE.unlink(missing_ok=True)
+         return
+-    port = _gateway_port()
++    metadata = _run_metadata()
++    gateway_port = int(metadata["gateway_port"])
++    introspection_port = int(metadata["introspection_port"])
+     if require_healthy:
+-        _assert_final_health(health(port))
++        _assert_final_health(health(gateway_port))
+     os.kill(pid, signal.SIGTERM)
+     deadline = time.monotonic() + 30
+     while time.monotonic() < deadline:
+         # A terminated child can remain as a zombie until its reaper runs.  The
+-        # private listener closure is the bounded stop witness; no /proc scan
+-        # or second signal is used.
+-        if _port_closed(port):
+-            PID_FILE.unlink(missing_ok=True)
+-            RUN_FILE.unlink(missing_ok=True)
+-            return
+-        if not _pid_exists(pid):
++        # Both private listener closures are the bounded stop witness; no
++        # /proc scan or second signal is used.  The mTLS listener may lag the
++        # Gateway health listener briefly during orderly shutdown.
++        if _candidate_ports_closed(
++            gateway_port=gateway_port,
++            introspection_port=introspection_port,
++        ):
+             PID_FILE.unlink(missing_ok=True)
+             RUN_FILE.unlink(missing_ok=True)
+             return
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index 9ecb2bc..cbec15e 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -146,6 +146,40 @@ class CandidateControlTests(unittest.TestCase):
+         self.assertEqual(str(runtime_dir.resolve()), environment["SQLITE_TMPDIR"])
+         self.assertNotIn("TMPDIR", environment)
+ 
++    def test_stop_waits_for_both_private_listener_ports(self) -> None:
++        control = _load_control()
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            with (
++                mock.patch.object(control, "PID_FILE", root / "gateway.pid"),
++                mock.patch.object(control, "RUN_FILE", root / "gateway.json"),
++                mock.patch.object(control, "_pid", return_value=12345),
++                mock.patch.object(control, "_pid_exists", return_value=True),
++                mock.patch.object(
++                    control,
++                    "_run_metadata",
++                    return_value={
++                        "binding_sha256": "0" * 64,
++                        "gateway_port": 28667,
++                        "introspection_port": 28544,
++                    },
++                ),
++                mock.patch.object(control.os, "kill") as kill,
++                mock.patch.object(
++                    control,
++                    "_candidate_ports_closed",
++                    side_effect=(False, True),
++                ) as ports_closed,
++                mock.patch.object(control.time, "sleep"),
++            ):
++                control.stop(require_healthy=False)
++        kill.assert_called_once_with(12345, control.signal.SIGTERM)
++        self.assertEqual(2, ports_closed.call_count)
++        self.assertEqual(
++            {"gateway_port": 28667, "introspection_port": 28544},
++            ports_closed.call_args.kwargs,
++        )
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

@@ -1,0 +1,45 @@
+OBJECT: Candidate-Final OAuth/DCR restart listener-closure correction
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 1303e20a44a899d26fbfc4e5b6189ebb466607f5
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-restart-listeners-02ad1fd/MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-restart-listeners-02ad1fd/DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-restart-listeners-02ad1fd/VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-restart-listeners-02ad1fd/ROLLBACK.sh
+
+BASELINE_COMMAND (VPS private canary):
+../venv/bin/python candidate_control.py oauth-restart
+BASELINE_INPUT: healthy Candidate-Final on gateway port 28667 and introspection port 28544
+BASELINE_LITERAL_RESULT:
+RuntimeError: candidate port is occupied
+BASELINE_DETAIL: OSError [Errno 98] Address already in use in _port_free("0.0.0.0", introspection_port)
+BASELINE_EXIT_STATUS: 1
+BASELINE_CAUSE: stop returned after only the Gateway health listener closed; the private mTLS introspection listener was still closing.
+
+MODIFIED_COMMAND:
+python research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+MODIFIED_INPUT: controlled PID, bounded private-port closure sequence False -> True
+MODIFIED_LITERAL_OUTPUT:
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.076s
+
+OK
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+python -m compileall -q research/final-bootstrap-candidate-final-glue
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_FILE_SHA256: 32e54378e10ce46badac3785994b1fb1e1c3209bac55c2b3cf124d019e979496
+DIFF_FILE_SHA256: f46682f2dee60e5294a8483757f5bd9320549e3d5b978736c40351bbce71dc31
+CHANGED_FIELD: candidate_control.stop listener witness -> both gateway and mTLS introspection ports closed
+
+ROLLBACK_COMMAND:
+C:/Program Files/Git/bin/bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-restart-listeners-02ad1fd/ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local rollback target copy
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=02ad1fd
+ROLLBACK_VERIFY_COMMAND:
+python -m py_compile C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-restart-listeners-02ad1fd/ROLLBACK_TARGET.py
+python -c "from pathlib import Path; text=Path(r'C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-restart-listeners-02ad1fd\ROLLBACK_TARGET.py').read_text(encoding='utf-8'); print('ROLLBACK_BOTH_LISTENER_WAIT='+str('_candidate_ports_closed' in text))"
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_BOTH_LISTENER_WAIT=False
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: artifact rollback target equals original git blob 1303e20a44a899d26fbfc4e5b6189ebb466607f5; gateway-only stop witness restored.

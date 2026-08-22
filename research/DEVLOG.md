@@ -3329,6 +3329,10 @@ experiment_eligible: false
   whose schema-9 integrity reads can require a temporary B-tree before the
   serving process is launched.  It uses the same direct candidate `run`
   directory and conflict rejection as the launcher.
+- Candidate restart now waits for both its loopback Gateway port and its
+  private mTLS introspection port to close.  This removes the observed orderly
+  shutdown race where only the Gateway port had closed before a DCR persistence
+  restart attempted to rebind the still-closing introspection listener.
 
 ~~~text
 change_origin: codex-bootstrap

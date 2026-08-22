@@ -2425,6 +2425,11 @@ schema-9 integrity reads.  It therefore receives the same sealed
 `SQLITE_TMPDIR` override before its one-shot handoff transaction; no source of
 authority, catalog, OAuth, Coding Tools, or public-route behavior changes.
 
+Candidate restart uses both fixed private listener closures as its stop
+witness.  The Gateway health port alone is insufficient because the mTLS
+introspection listener may still be closing; the bounded wait prevents a DCR
+persistence restart from racing that listener without changing public routing.
+
 ~~~text
 change_origin: codex-bootstrap
 branch: task/final-bootstrap-completion

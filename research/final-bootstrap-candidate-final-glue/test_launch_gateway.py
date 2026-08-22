@@ -146,6 +146,40 @@ class CandidateControlTests(unittest.TestCase):
         self.assertEqual(str(runtime_dir.resolve()), environment["SQLITE_TMPDIR"])
         self.assertNotIn("TMPDIR", environment)
 
+    def test_stop_waits_for_both_private_listener_ports(self) -> None:
+        control = _load_control()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                mock.patch.object(control, "PID_FILE", root / "gateway.pid"),
+                mock.patch.object(control, "RUN_FILE", root / "gateway.json"),
+                mock.patch.object(control, "_pid", return_value=12345),
+                mock.patch.object(control, "_pid_exists", return_value=True),
+                mock.patch.object(
+                    control,
+                    "_run_metadata",
+                    return_value={
+                        "binding_sha256": "0" * 64,
+                        "gateway_port": 28667,
+                        "introspection_port": 28544,
+                    },
+                ),
+                mock.patch.object(control.os, "kill") as kill,
+                mock.patch.object(
+                    control,
+                    "_candidate_ports_closed",
+                    side_effect=(False, True),
+                ) as ports_closed,
+                mock.patch.object(control.time, "sleep"),
+            ):
+                control.stop(require_healthy=False)
+        kill.assert_called_once_with(12345, control.signal.SIGTERM)
+        self.assertEqual(2, ports_closed.call_count)
+        self.assertEqual(
+            {"gateway_port": 28667, "introspection_port": 28544},
+            ports_closed.call_args.kwargs,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
