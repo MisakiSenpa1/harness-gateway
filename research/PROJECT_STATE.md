@@ -2274,3 +2274,54 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## Sealed final handoff provisioner (2026-08-22)
+
+`research/final-bootstrap-handoff-provisioner/` contains a deployment-only
+staged helper for the final isolated ChatGPT Web handoff.  It accepts one
+canonical plan that binds the exact final Gateway commit, fixed loopback Coding
+backend identity, catalog/policy digests, isolated worktree, branch, and push
+target.  The CLI rejects any non-VPS, non-final project/target/repository,
+alternate backend route, alternate branch, or worktree parent.
+
+The helper creates and reopens a clean worktree, then uses existing E4 durable
+contracts only: one exact `ProjectTaskCreateGrant` consumes the deterministic
+task-create request; a nine-grant initial lease allows one `created -> active`
+transition; a separately evidenced `restrict` replaces it with the closed
+eight-grant runtime set.  `harness.task.write` is deliberately absent after
+activation.  The state and final binding contain only identifiers/digests; no
+authority presentation, credential, key, or remote URL is written or printed.
+
+The canonical candidate binding validates its own bytes, fixed backend identity
+and workspace relationship, then checks the actual worktree is a clean Git
+worktree on exactly its recorded branch and commit before the candidate may use
+the task/workspace environment.  It makes no default-CWD change.
+
+The synthetic offline integration passed 10/10: a disposable bare repository,
+worktree, schema-9 SQLite database, one create grant, bootstrap issuance,
+task activation, runtime restriction, and current-authority evaluation.  The
+candidate-only runner was separately checked for the exact create/issue/
+restrict intents, empty-head/bootstrap-family binding, and anonymous POSIX-fd
+presentation transport; it returns digest-only state facts.  No live
+task/worktree/deployment was performed by this preparation artifact.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-handoff-provisioner
+base_commit: 51fbbaa3643a2e3b3fd1f940c114134419a9a270
+implementation_scope: sealed-deployment-only-chatgpt-web-handoff-provisioner
+project_task_create_grant: exact-one-use
+bootstrap_grants_count: 9
+runtime_grants_count: 8
+task_activation: durable-e4-created-to-active-only
+worktree_binding: exact-clean-branch-and-head
+presentation_transport: anonymous-posix-fd-one-shot
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

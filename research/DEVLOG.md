@@ -3166,3 +3166,51 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-22 sealed final handoff provisioner
+
+- Added a deployment-only staged helper for one final ChatGPT Web handoff
+  worktree.  It is not a Gateway runtime API and performs no MCP call,
+  server/process configuration, default-CWD mutation, OAuth operation, or
+  Coding Tools change.
+- The closed sequence is: exact clean Git worktree -> one-use E4
+  `ProjectTaskCreateGrant` -> nine-grant bootstrap lease -> durable
+  `created -> active` task receipt -> evidence-backed restriction to the
+  ordinary eight runtime grants -> no-overwrite canonical binding manifest.
+- Authority evidence is supplied only as an opaque presentation to the
+  existing trusted-provider interface.  The helper neither generates nor
+  serializes evidence, credentials, signing keys, verification keys, or
+  remote URLs.  Its state contains only task and digest facts.
+- Added the required candidate-only one-shot runner.  A deployment-owned
+  in-memory presenter supplies the three already-authorized presentations;
+  each crosses the helper boundary through an anonymous POSIX fd and is never
+  named, persisted, or included in result output.
+- The candidate binding now verifies the physical worktree's exact clean Git
+  branch and `HEAD`, rather than accepting a `.git` marker alone.  It derives
+  only the manifest-bound project/task/workspace environment and rejects any
+  inherited conflict.
+- Focused synthetic E4 verification created a temporary bare repository and
+  worktree, consumed one create grant, issued nine grants, activated the task,
+  restricted to eight grants, and confirmed that `harness.task.write` was no
+  longer effective.  The helper/binding/runner suite passed ten tests.  No VPS
+  task, worktree, database,
+  Gateway, or Coding Tools MCP instance was changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-handoff-provisioner
+base_commit: 51fbbaa3643a2e3b3fd1f940c114134419a9a270
+implementation_scope: sealed-deployment-only-chatgpt-web-handoff-provisioner
+runtime_grants: 8
+bootstrap_grants: 9
+project_task_create_grant: one-use-exact-request-bound
+candidate_worktree_verification: exact-clean-branch-and-head
+presentation_transport: anonymous-posix-fd-one-shot
+database_schema_changed: false
+gateway_runtime_surface_changed: false
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
