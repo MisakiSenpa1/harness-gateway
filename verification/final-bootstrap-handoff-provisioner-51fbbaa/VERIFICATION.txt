@@ -68,12 +68,31 @@ RESULT=no whitespace errors
 EXIT_STATUS=0
 
 ROLLBACK
-COMMAND=pending final artifact-copy rollback execution
-INPUT=pending detached copy of final artifact commit
-LITERAL_OUTPUT=pending
-RESULT=pending
-EXIT_STATUS=pending
-RESTORED_BEHAVIOR_STATUS=pending
+COMMAND:
+  C:\Program Files\Git\bin\bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-handoff-provisioner-rollback-e05c8a8\verification\final-bootstrap-handoff-provisioner-51fbbaa\ROLLBACK.sh C:\Users\28294\.codex\worktrees\eee8\harness-gateway-handoff-provisioner-rollback-e05c8a8
+INPUT:
+  detached artifact copy at e05c8a8b2600ed63a5b435fd468712e664059890
+LITERAL_OUTPUT:
+  ROLLBACK_RESULT=restored-base-51fbbaa
+  ROLLBACK_SCRIPT_EXIT=0
+  ROLLBACK_DIFF_EXIT=0
+  ROLLBACK_CACHED_DIFF_EXIT=0
+RESULT=source paths restored exactly to base 51fbbaa3643a2e3b3fd1f940c114134419a9a270
+EXIT_STATUS=0
+
+COMMAND:
+  PYTHONPATH=<ROLLBACK_WORKTREE>\\src <PYTHON> -m unittest discover -s tests -p 'test_*.py' -q
+INPUT:
+  C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-handoff-provisioner-rollback-e05c8a8 after ROLLBACK.sh
+LITERAL_OUTPUT:
+  ----------------------------------------------------------------------
+  Ran 691 tests in 72.563s
+
+  OK (skipped=1)
+  ROLLBACK_FULL_EXIT=0
+RESULT=691 passed; 1 existing Windows directory-link privilege skip
+EXIT_STATUS=0
+RESTORED_BEHAVIOR_STATUS=base test behavior restored
 
 UNTESTED_PATHS
 - The final runner deliberately rejects this Windows host; its real anonymous POSIX-fd execution and exact production candidate wiring remain for the isolated VPS deployment step.
