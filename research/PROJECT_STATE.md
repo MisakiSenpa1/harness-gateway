@@ -2740,3 +2740,33 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final sealed authority renewal public delivery (2026-08-23)
+
+The serving `candidate-final-26fe4a9` retained its source marker, sealed
+handoff plan/binding, schema-9 SQLite database, catalog lock, OAuth/DCR state,
+and workspace target.  Only its top-level glue changed to the sealed renewal
+implementation recorded at `1e340670066ef528a49fa207e4cb044e62e632b6`; its
+pre-change glue is retained as an executable rollback artifact.
+
+The expired runtime v2 was observed then exactly reissued as v3 under its
+existing family.  Both selected versions have grant digest
+`ab8b81b1133e9f207d4695c26183c74345ada74f213ad7ca05dd5c8fee55dbc5` and
+count `8`.  Public health is `status=ok`, `authority_ready=true`, schema `9`,
+and `enable_e4=true`; renewal reports interval `300` and threshold `900`
+seconds.  Only the requested ChatGPT authority retest remains; no additional
+tool matrix or self-iteration work was run.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-sealed-authority-renewal-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-authority-renewal-only
+coding_tools_mcp_modified: false
+deployment_changed: true
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

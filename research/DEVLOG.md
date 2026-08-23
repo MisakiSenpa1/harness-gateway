@@ -3670,3 +3670,38 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-23 Candidate-Final sealed authority renewal public delivery
+
+- Delivered `47178486a8cc9e94ccee211f094e206f3fd06aef` and correction
+  `1e340670066ef528a49fa207e4cb044e62e632b6` only to
+  `task/final-bootstrap-completion`; `main` and `stable` remain
+  `b25cc7c476a76609b4051231a8da7a304d22c341`.
+- Retained the existing isolated Candidate-Final directory, source marker,
+  sealed plan/binding, catalog, and schema-9 database.  The top-level glue
+  changed from SHA-256
+  `18903877b95b6543ca48be0646e63d4b38e202270f7d3da64e24b4b384d66753` to
+  `74b5a27efedfec3770dbfb102700b296deaaf85a6abd09502cafea4344b93c12`;
+  the original copy is retained as a rollback artifact.
+- The elapsed v2 lease was observed expired then reissued as v3 under the
+  existing family.  The selected grant digest stayed
+  `ab8b81b1133e9f207d4695c26183c74345ada74f213ad7ca05dd5c8fee55dbc5`
+  and count stayed `8`; the selected head is active at ordinal `3`.
+- Canary restart, SQLite quick/FK/WAL checks, DCR-row preservation, public
+  promotion, and two bounded public health reads passed.  Health is
+  `status=ok`, `authority_ready=true`, schema `9`, `enable_e4=true`, and
+  renewal interval/threshold `300/900` seconds.  Coding Tools MCP was not
+  changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-sealed-authority-renewal-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-authority-renewal-only
+coding_tools_mcp_modified: false
+deployment_changed: true
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

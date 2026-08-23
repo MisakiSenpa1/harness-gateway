@@ -42,3 +42,28 @@ INPUT: a separate MODIFIED_FILE copy
 LITERAL OUTPUT: ROLLBACK_SCRIPT_EXIT=0; ROLLBACK_COPY_FIXTURE_OK SHA256=18903877b95b6543ca48be0646e63d4b38e202270f7d3da64e24b4b384d66753
 EXIT STATUS: 0
 RESTORED BEHAVIOR/STATUS: fixture restored the original no-op renewal function and original SHA-256; MODIFIED_FILE remains changed at 74b5a27efedfec3770dbfb102700b296deaaf85a6abd09502cafea4344b93c12.
+
+DELIVERED SOURCE COMMITS: 47178486a8cc9e94ccee211f094e206f3fd06aef; correction 1e340670066ef528a49fa207e4cb044e62e632b6
+PUBLIC ROLLOUT
+COMMAND:
+../venv/bin/python candidate_control.py canary
+INPUT: retained candidate-final-26fe4a9 plan, binding, source archive, and SQLite database after v2 expiry
+LITERAL OUTPUT: CANDIDATE_FINAL_CANARY_OK schema=9 enable_e4=true
+EXIT STATUS: 0
+COMMAND:
+../venv/bin/python candidate_control.py stop && ../venv/bin/python candidate_control.py canary
+INPUT: renewed Candidate-Final SQLite authority head
+LITERAL OUTPUT/RESULT: CANDIDATE_FINAL_STOPPED=1; CANDIDATE_FINAL_CANARY_OK schema=9 enable_e4=true; authority_ready=true
+EXIT STATUS: 0
+COMMAND:
+../venv/bin/python candidate_control.py storage-check
+INPUT: retained Candidate-Final SQLite database
+LITERAL OUTPUT: CANDIDATE_FINAL_STORAGE_OK schema=9 quick_check=ok foreign_key_rows=0 dcr_table=present
+EXIT STATUS: 0
+COMMAND:
+curl --fail --max-time 15 --silent --show-error https://harness.oceanode.space/healthz
+INPUT: public Candidate-Final after promotion
+LITERAL OUTPUT/RESULT: status=ok; authority_ready=true; authority_last_result=sealed_verified; authority_renewal_state=verified; database_schema_version=9; enable_e4=true; journal_mode=wal
+EXIT STATUS: 0
+PUBLIC LEASE RESULT: v2 (issued 2026-08-23T11:17:22.690511Z, expired 2026-08-23T11:57:09.390251Z) -> v3 (issued 2026-08-23T16:03:30.991726Z, expires 2026-08-23T16:58:30.990590Z); grants SHA-256 stayed ab8b81b1133e9f207d4695c26183c74345ada74f213ad7ca05dd5c8fee55dbc5; count stayed 8; active head ordinal=3.
+REMOTE ROLLBACK STATUS: ready at /srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-1995ba3/artifacts/candidate-final-authority-renewal-4717848/ROLLBACK.sh; it was syntax-preserved and not invoked against the healthy public route.
