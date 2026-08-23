@@ -28,6 +28,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -98,6 +99,8 @@ HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
 CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS = 300
 CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS = 900
 CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS = 3300
+INTROSPECTION_MTLS_EXPIRING_SOON_SECONDS = 7 * 24 * 60 * 60
+INTROSPECTION_MTLS_MAX_VALIDITY_SECONDS = 367 * 24 * 60 * 60
 
 if not (
     0
@@ -107,6 +110,41 @@ if not (
     < 3600
 ):
     raise RuntimeError("candidate authority renewal bounds are invalid")
+
+
+def _candidate_mtls_remaining_seconds() -> int:
+    """Read only the validated non-secret expiry sealed by the launcher."""
+
+    raw = os.environ.get("INTROSPECTION_MTLS_NOT_AFTER_EPOCH")
+    if raw is None or not raw.isascii() or not raw.isdecimal():
+        raise RuntimeError("Candidate-Final mTLS expiry is unavailable")
+    expires_at = int(raw)
+    remaining = expires_at - int(time.time())
+    if expires_at <= 0 or remaining > INTROSPECTION_MTLS_MAX_VALIDITY_SECONDS:
+        raise RuntimeError("Candidate-Final mTLS expiry is invalid")
+    return max(0, remaining)
+
+
+def _candidate_mtls_health() -> dict[str, int | str]:
+    """Project mTLS validity without exposing a certificate or a path."""
+
+    try:
+        remaining = _candidate_mtls_remaining_seconds()
+    except RuntimeError:
+        return {
+            "introspection_mtls_state": "invalid",
+            "introspection_mtls_expires_in_seconds": 0,
+        }
+    if remaining == 0:
+        state = "expired"
+    elif remaining <= INTROSPECTION_MTLS_EXPIRING_SOON_SECONDS:
+        state = "expiring_soon"
+    else:
+        state = "valid"
+    return {
+        "introspection_mtls_state": state,
+        "introspection_mtls_expires_in_seconds": remaining,
+    }
 
 _CANDIDATE_SUPPORTED_SCOPES = (
     "coding.mutate",
@@ -974,6 +1012,58 @@ def _candidate_authority_renewal_loop(self: object) -> None:
                 )
 
 
+_original_start_introspection_sidecar = getattr(
+    _RUNTIME, "_start_introspection_sidecar", None
+)
+
+
+def _candidate_start_introspection_sidecar(
+    config: object, tokens: object
+) -> tuple[object, object]:
+    """Cap the mTLS client's in-memory credential snapshot at real expiry.
+
+    The preserved E3 shell initializes its snapshot with a fixed one-year
+    monotonic lifetime.  Candidate-Final's launcher has already validated the
+    exact selected generation and seals its earliest certificate expiry into a
+    non-secret environment value.  Replace only that in-memory snapshot so
+    the RFC7662 transport fails closed before DNS/network once the real
+    certificate generation expires.
+    """
+
+    if not callable(_original_start_introspection_sidecar):
+        raise RuntimeError("preserved introspection sidecar is unavailable")
+    server, introspector = _original_start_introspection_sidecar(config, tokens)
+    try:
+        remaining = _candidate_mtls_remaining_seconds()
+        if remaining <= 0:
+            raise RuntimeError("Candidate-Final mTLS credentials are expired")
+        provider = getattr(introspector, "_credential_provider", None)
+        getter = getattr(provider, "get_snapshot", None)
+        replacer = getattr(provider, "replace", None)
+        if not callable(getter) or not callable(replacer):
+            raise RuntimeError("preserved introspection credential provider differs")
+        snapshot = getter()
+        replacement = type(snapshot)(
+            ssl_context=snapshot.ssl_context,
+            generation=snapshot.generation + 1,
+            certificate_sha256=snapshot.certificate_sha256,
+            expires_at_monotonic=time.monotonic() + remaining,
+        )
+        replacer(replacement)
+        return server, introspector
+    except Exception:
+        try:
+            shutdown = getattr(server, "shutdown", None)
+            if callable(shutdown):
+                shutdown()
+            close = getattr(server, "server_close", None)
+            if callable(close):
+                close()
+        except Exception:
+            pass
+        raise RuntimeError("Candidate-Final mTLS sidecar initialization failed") from None
+
+
 _original_health = _RUNTIME.Runtime.health.fget
 
 
@@ -994,6 +1084,10 @@ def _candidate_health(self: object) -> dict[str, object]:
     assert _original_health is not None
     health = _original_health(self)
     health["enable_e4"] = True
+    mtls_health = _candidate_mtls_health()
+    health.update(mtls_health)
+    if mtls_health["introspection_mtls_state"] != "valid":
+        health["status"] = "degraded"
     with self._authority_lock:
         health["authority_renewal_state"] = getattr(
             self, "_authority_renewal_state", "uninitialized"
@@ -1324,6 +1418,8 @@ _RUNTIME.RuntimeConfig.from_env = classmethod(_candidate_runtime_config_from_env
 _RUNTIME.Runtime._initialize_task = _candidate_initialize_task
 _RUNTIME.Runtime._ensure_authority = _candidate_ensure_authority
 _RUNTIME.Runtime._authority_renewal_loop = _candidate_authority_renewal_loop
+if callable(_original_start_introspection_sidecar):
+    _RUNTIME._start_introspection_sidecar = _candidate_start_introspection_sidecar
 _RUNTIME.Runtime.health = property(_candidate_health)
 _RUNTIME.create_gateway_app = _candidate_create_gateway_app
 

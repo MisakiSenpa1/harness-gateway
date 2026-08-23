@@ -84,6 +84,17 @@ class LaunchGatewayTests(unittest.TestCase):
                 certificate = e5_root / "data" / "mtls" / name
                 certificate.parent.mkdir(parents=True, exist_ok=True)
                 certificate.touch()
+            bundle = SimpleNamespace(
+                expires_at_epoch=2_000_000_000,
+                generation="mtls-20260823t120000z-deadbeef",
+                certificate_environment=lambda: {
+                    "INTROSPECTION_CA_CERT": str(e5_root / "data" / "mtls" / "ca.pem"),
+                    "INTROSPECTION_CLIENT_CERT": str(e5_root / "data" / "mtls" / "client.pem"),
+                    "INTROSPECTION_CLIENT_KEY": str(e5_root / "data" / "mtls" / "client.key"),
+                    "INTROSPECTION_SERVER_CERT": str(e5_root / "data" / "mtls" / "server.pem"),
+                    "INTROSPECTION_SERVER_KEY": str(e5_root / "data" / "mtls" / "server.key"),
+                },
+            )
             source_paths = (root / "source-a", root / "source-b", root / "source-c")
             binding = SimpleNamespace(
                 gateway_project_id="project",
@@ -99,6 +110,7 @@ class LaunchGatewayTests(unittest.TestCase):
                 mock.patch.object(launcher, "PRESERVED_RUNTIME_PATH", preserved_runtime),
                 mock.patch.object(launcher, "PYTHON", interpreter),
                 mock.patch.object(launcher, "_load_binding", return_value=binding),
+                mock.patch.object(launcher, "active_bundle", return_value=bundle),
                 mock.patch.object(
                     launcher,
                     "protected_secret_environment",
@@ -117,9 +129,261 @@ class LaunchGatewayTests(unittest.TestCase):
                         launcher.launch_environment()
         self.assertEqual(str(runtime_dir.resolve()), environment["SQLITE_TMPDIR"])
         self.assertNotIn("TMPDIR", environment)
+        self.assertEqual("2000000000", environment["INTROSPECTION_MTLS_NOT_AFTER_EPOCH"])
+        self.assertEqual(
+            "mtls-20260823t120000z-deadbeef",
+            environment["INTROSPECTION_MTLS_GENERATION"],
+        )
 
 
 class CandidateControlTests(unittest.TestCase):
+    def test_final_health_requires_valid_nonsecret_mtls_projection(self) -> None:
+        control = _load_control()
+        report = {
+            "authority_ready": True,
+            "catalog_lock_sha256": control.EXPECTED_CATALOG_LOCK_SHA256,
+            "database_reachable": True,
+            "database_schema_version": 9,
+            "enable_e4": True,
+            "introspection_mtls_state": "valid",
+            "introspection_mtls_expires_in_seconds": 3600,
+            "journal_mode": "wal",
+            "status": "ok",
+            "task_id": "11111111-1111-4111-8111-111111111111",
+        }
+        binding = SimpleNamespace(task_id=report["task_id"])
+        with mock.patch.object(control, "_binding", return_value=binding):
+            control._assert_final_health(report)
+            for state in ("expired", "expiring_soon", "invalid", None):
+                with self.subTest(state=state):
+                    rejected = dict(report)
+                    rejected["introspection_mtls_state"] = state
+                    with self.assertRaisesRegex(RuntimeError, "health"):
+                        control._assert_final_health(rejected)
+
+    def test_rotate_mtls_stops_then_starts_the_same_public_ports(self) -> None:
+        control = _load_control()
+        previous = SimpleNamespace(generation="mtls-20260823t120000z-deadbeef")
+        report = {"introspection_mtls_state": "valid"}
+        events: list[str] = []
+
+        def record_rotation(root: Path) -> None:
+            self.assertEqual(control._mtls_root(), root)
+            events.append("rotate")
+
+        def record_stop(*, require_healthy: bool) -> None:
+            self.assertFalse(require_healthy)
+            events.append("stop")
+
+        def record_start(*, gateway_port: int, introspection_port: int) -> dict[str, object]:
+            self.assertEqual(control.PUBLIC_GATEWAY_PORT, gateway_port)
+            self.assertEqual(control.PUBLIC_INTROSPECTION_PORT, introspection_port)
+            events.append("start")
+            return report
+
+        with (
+            mock.patch.object(control, "_pid", return_value=12345),
+            mock.patch.object(
+                control,
+                "_run_metadata",
+                return_value={
+                    "binding_sha256": "0" * 64,
+                    "gateway_port": control.PUBLIC_GATEWAY_PORT,
+                    "introspection_port": control.PUBLIC_INTROSPECTION_PORT,
+                },
+            ),
+            mock.patch.object(control, "active_bundle", return_value=previous),
+            mock.patch.object(control, "rotate_bundle", side_effect=record_rotation) as rotate,
+            mock.patch.object(control, "stop", side_effect=record_stop) as stop,
+            mock.patch.object(control, "start", side_effect=record_start) as start,
+            mock.patch.object(control, "_assert_final_health", side_effect=lambda value: events.append("health")) as assert_health,
+        ):
+            control.rotate_mtls()
+        stop.assert_called_once_with(require_healthy=False)
+        rotate.assert_called_once_with(control._mtls_root())
+        start.assert_called_once_with(
+            gateway_port=control.PUBLIC_GATEWAY_PORT,
+            introspection_port=control.PUBLIC_INTROSPECTION_PORT,
+        )
+        assert_health.assert_called_once_with(report)
+        self.assertEqual(["rotate", "stop", "start", "health"], events)
+
+    def test_stopped_rotation_publishes_a_generation_without_restarting_any_route(self) -> None:
+        control = _load_control()
+        with (
+            mock.patch.object(control, "_pid", return_value=None),
+            mock.patch.object(control, "_run_metadata") as metadata,
+            mock.patch.object(control, "active_bundle") as active,
+            mock.patch.object(control, "rotate_bundle") as rotate,
+            mock.patch.object(control, "stop") as stop,
+            mock.patch.object(control, "start") as start,
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+            mock.patch.object(control, "_candidate_b_health") as candidate_b_health,
+        ):
+            control.rotate_mtls()
+        rotate.assert_called_once_with(control._mtls_root())
+        metadata.assert_not_called()
+        active.assert_not_called()
+        stop.assert_not_called()
+        start.assert_not_called()
+        candidate_b.assert_not_called()
+        candidate_b_health.assert_not_called()
+
+    def test_first_rotation_failure_before_stop_keeps_the_existing_route_running(self) -> None:
+        control = _load_control()
+        with (
+            mock.patch.object(control, "_pid", return_value=12345),
+            mock.patch.object(
+                control,
+                "_run_metadata",
+                return_value={
+                    "binding_sha256": "0" * 64,
+                    "gateway_port": control.PUBLIC_GATEWAY_PORT,
+                    "introspection_port": control.PUBLIC_INTROSPECTION_PORT,
+                },
+            ),
+            mock.patch.object(
+                control,
+                "active_bundle",
+                side_effect=control.MTLSLifecycleError("no prior generation"),
+            ),
+            mock.patch.object(
+                control,
+                "rotate_bundle",
+                side_effect=control.MTLSLifecycleError("staging failed"),
+            ),
+            mock.patch.object(control, "stop") as stop,
+            mock.patch.object(control, "restore_generation") as restore,
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "rotation failed"):
+                control.rotate_mtls()
+        stop.assert_not_called()
+        restore.assert_not_called()
+        candidate_b.assert_not_called()
+
+    def test_first_rotation_restart_failure_uses_existing_candidate_b_rollback_route(self) -> None:
+        control = _load_control()
+        with (
+            mock.patch.object(control, "_pid", return_value=12345),
+            mock.patch.object(
+                control,
+                "_run_metadata",
+                return_value={
+                    "binding_sha256": "0" * 64,
+                    "gateway_port": control.PUBLIC_GATEWAY_PORT,
+                    "introspection_port": control.PUBLIC_INTROSPECTION_PORT,
+                },
+            ),
+            mock.patch.object(
+                control,
+                "active_bundle",
+                side_effect=control.MTLSLifecycleError("no prior generation"),
+            ),
+            mock.patch.object(control, "rotate_bundle"),
+            mock.patch.object(control, "stop") as stop,
+            mock.patch.object(control, "start", side_effect=RuntimeError("start failed")),
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+            mock.patch.object(control, "_candidate_b_health") as candidate_b_health,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "rotation failed"):
+                control.rotate_mtls()
+        stop.assert_called_once_with(require_healthy=False)
+        candidate_b.assert_called_once_with("start-public")
+        candidate_b_health.assert_called_once_with()
+
+    def test_prior_generation_restore_failure_uses_public_candidate_b_rollback_route(self) -> None:
+        control = _load_control()
+        previous = SimpleNamespace(generation="mtls-20260823t120000z-deadbeef")
+        with (
+            mock.patch.object(control, "_pid", return_value=12345),
+            mock.patch.object(
+                control,
+                "_run_metadata",
+                return_value={
+                    "binding_sha256": "0" * 64,
+                    "gateway_port": control.PUBLIC_GATEWAY_PORT,
+                    "introspection_port": control.PUBLIC_INTROSPECTION_PORT,
+                },
+            ),
+            mock.patch.object(control, "active_bundle", return_value=previous),
+            mock.patch.object(control, "rotate_bundle"),
+            mock.patch.object(control, "stop") as stop,
+            mock.patch.object(control, "start", side_effect=RuntimeError("replacement start failed")) as start,
+            mock.patch.object(
+                control, "restore_generation", side_effect=RuntimeError("restore failed")
+            ) as restore,
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+            mock.patch.object(control, "_candidate_b_health") as candidate_b_health,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "rotation failed"):
+                control.rotate_mtls()
+        stop.assert_called_once_with(require_healthy=False)
+        start.assert_called_once_with(
+            gateway_port=control.PUBLIC_GATEWAY_PORT,
+            introspection_port=control.PUBLIC_INTROSPECTION_PORT,
+        )
+        restore.assert_called_once_with(control._mtls_root(), previous.generation)
+        candidate_b.assert_called_once_with("start-public")
+        candidate_b_health.assert_called_once_with()
+
+    def test_prior_generation_restart_failure_uses_public_candidate_b_rollback_route(self) -> None:
+        control = _load_control()
+        previous = SimpleNamespace(generation="mtls-20260823t120000z-deadbeef")
+        with (
+            mock.patch.object(control, "_pid", return_value=12345),
+            mock.patch.object(
+                control,
+                "_run_metadata",
+                return_value={
+                    "binding_sha256": "0" * 64,
+                    "gateway_port": control.PUBLIC_GATEWAY_PORT,
+                    "introspection_port": control.PUBLIC_INTROSPECTION_PORT,
+                },
+            ),
+            mock.patch.object(control, "active_bundle", return_value=previous),
+            mock.patch.object(control, "rotate_bundle"),
+            mock.patch.object(control, "stop") as stop,
+            mock.patch.object(control, "start", side_effect=RuntimeError("start failed")) as start,
+            mock.patch.object(control, "restore_generation") as restore,
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+            mock.patch.object(control, "_candidate_b_health") as candidate_b_health,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "rotation failed"):
+                control.rotate_mtls()
+        stop.assert_called_once_with(require_healthy=False)
+        self.assertEqual(2, start.call_count)
+        restore.assert_called_once_with(control._mtls_root(), previous.generation)
+        candidate_b.assert_called_once_with("start-public")
+        candidate_b_health.assert_called_once_with()
+
+    def test_canary_rotation_restore_failure_does_not_change_candidate_b_route(self) -> None:
+        control = _load_control()
+        previous = SimpleNamespace(generation="mtls-20260823t120000z-deadbeef")
+        with (
+            mock.patch.object(control, "_pid", return_value=12345),
+            mock.patch.object(
+                control,
+                "_run_metadata",
+                return_value={
+                    "binding_sha256": "0" * 64,
+                    "gateway_port": control.CANARY_GATEWAY_PORT,
+                    "introspection_port": control.CANARY_INTROSPECTION_PORT,
+                },
+            ),
+            mock.patch.object(control, "active_bundle", return_value=previous),
+            mock.patch.object(control, "rotate_bundle"),
+            mock.patch.object(control, "stop"),
+            mock.patch.object(control, "start", side_effect=RuntimeError("start failed")),
+            mock.patch.object(control, "restore_generation", side_effect=RuntimeError("restore failed")),
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+            mock.patch.object(control, "_candidate_b_health") as candidate_b_health,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "rotation failed"):
+                control.rotate_mtls()
+        candidate_b.assert_not_called()
+        candidate_b_health.assert_not_called()
+
     def test_handoff_environment_seals_sqlite_tmpdir_and_rejects_a_conflict(self) -> None:
         control = _load_control()
         import launch_gateway as launcher

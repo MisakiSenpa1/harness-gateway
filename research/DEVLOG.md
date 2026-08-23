@@ -3705,3 +3705,44 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-24 Candidate-Final introspection mTLS lifecycle local implementation
+
+- Added a Candidate-Final-only mTLS lifecycle module using the already present
+  `cryptography` runtime.  It generates a 366-day CA and 90-day leaves, uses
+  the exact `74-222-12-220.sslip.io` server SAN, exact singleton server/client
+  EKUs, strict private permissions, a certificate-hash manifest, staging, and
+  an atomically replaced active-generation pointer.
+- Changed only Candidate-Final glue: the launcher validates and serves its own
+  active bundle, the runtime publishes bounded non-secret mTLS health and caps
+  its in-memory introspection credential snapshot at the real certificate
+  expiry, and the controller exposes a repeatable `rotate-mtls` command.
+- Rotation completes generation validation before stopping a live Final route.
+  It restores a prior valid Final generation on replacement failure; a stopped
+  Final stages credentials without changing any route.  Candidate-B code,
+  shared mTLS data, SQLite state, OAuth/DCR/PKCE, authority behavior, catalog,
+  Cloudflare, and Coding Tools MCP remain untouched.
+- Added deterministic focused tests for certificate validity/expiry,
+  mixed-generation and key rejection, exact SAN/EKU, active health, actual
+  localhost mutual TLS acceptance/rejection, runtime snapshot expiry cap,
+  rotation ordering/rollback, stopped bootstrap, and route isolation.
+- Local verification: focused mTLS/launcher/renewal/OAuth/ingress coverage
+  passed 62/62; the complete offline suite passed 691 with one existing Windows
+  privilege skip; `compileall` and `git diff --check` passed.  The deployment
+  record is deferred until the isolated VPS command and public probes complete.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-introspection-mtls-lifecycle-only
+database_schema_changed: false
+oauth_semantics_changed: false
+authority_model_changed: false
+catalog_lock_changed: false
+coding_tools_mcp_modified: false
+candidate_b_material_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

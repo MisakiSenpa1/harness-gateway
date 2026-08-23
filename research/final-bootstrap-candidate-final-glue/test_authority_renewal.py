@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -114,6 +115,49 @@ class Runtime:
             "authority_ready": bool(getattr(self, "_authority_ready", False)),
             "authority_last_result": getattr(self, "_authority_last_result", ""),
         }
+
+class _Snapshot:
+    def __init__(self, *, ssl_context, generation, certificate_sha256, expires_at_monotonic):
+        self.ssl_context = ssl_context
+        self.generation = generation
+        self.certificate_sha256 = certificate_sha256
+        self.expires_at_monotonic = expires_at_monotonic
+
+class _Provider:
+    def __init__(self):
+        self._snapshot = _Snapshot(
+            ssl_context=object(),
+            generation=1,
+            certificate_sha256="a" * 64,
+            expires_at_monotonic=time.monotonic() + 31536000,
+        )
+    def get_snapshot(self):
+        return self._snapshot
+    def replace(self, snapshot):
+        if snapshot.generation <= self._snapshot.generation:
+            raise ValueError("generation did not advance")
+        self._snapshot = snapshot
+
+class _Introspector:
+    def __init__(self):
+        self._credential_provider = _Provider()
+
+class _Server:
+    def __init__(self):
+        self.shutdown_calls = 0
+        self.close_calls = 0
+    def shutdown(self):
+        self.shutdown_calls += 1
+    def server_close(self):
+        self.close_calls += 1
+
+LAST_SERVER = None
+LAST_INTROSPECTOR = None
+def _start_introspection_sidecar(config, tokens):
+    global LAST_SERVER, LAST_INTROSPECTOR
+    LAST_SERVER = _Server()
+    LAST_INTROSPECTOR = _Introspector()
+    return LAST_SERVER, LAST_INTROSPECTOR
 
 def _desired_grants(*args, **kwargs):
     return ()
@@ -1210,6 +1254,79 @@ class CandidateFinalAuthorityRenewalRealSQLiteTests(unittest.TestCase):
                 self.assertEqual(old_count, new_count)
             finally:
                 storage.close()
+
+
+class CandidateFinalMTLSRuntimeTests(unittest.TestCase):
+    """Exercise the Candidate-Final expiry projection over a stub sidecar."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.module = _load_candidate()
+
+    def _runtime(self) -> object:
+        return SimpleNamespace(
+            _authority_lock=threading.RLock(),
+            _authority_ready=True,
+            _authority_last_result="sealed_verified",
+            _authority_renewal_state="verified",
+        )
+
+    def test_sidecar_snapshot_is_capped_at_the_sealed_real_expiry(self) -> None:
+        with (
+            mock.patch.dict(
+                os.environ, {"INTROSPECTION_MTLS_NOT_AFTER_EPOCH": "1600"}, clear=False
+            ),
+            mock.patch.object(self.module.time, "time", return_value=1000.0),
+            mock.patch.object(self.module.time, "monotonic", return_value=25.0),
+        ):
+            server, introspector = self.module._candidate_start_introspection_sidecar(
+                object(), object()
+            )
+        snapshot = introspector._credential_provider.get_snapshot()
+        self.assertIs(server, self.module._RUNTIME.LAST_SERVER)
+        self.assertEqual(2, snapshot.generation)
+        self.assertEqual(625.0, snapshot.expires_at_monotonic)
+
+    def test_expired_or_invalid_expiry_fails_sidecar_start_and_closes_listener(self) -> None:
+        for raw in ("1000", "not-an-epoch"):
+            with self.subTest(raw=raw):
+                with (
+                    mock.patch.dict(
+                        os.environ, {"INTROSPECTION_MTLS_NOT_AFTER_EPOCH": raw}, clear=False
+                    ),
+                    mock.patch.object(self.module.time, "time", return_value=1000.0),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "sidecar initialization failed"):
+                        self.module._candidate_start_introspection_sidecar(object(), object())
+                    server = self.module._RUNTIME.LAST_SERVER
+                    self.assertEqual(1, server.shutdown_calls)
+                    self.assertEqual(1, server.close_calls)
+
+    def test_health_projects_valid_expiring_expired_and_invalid_without_paths(self) -> None:
+        cases = (
+            (
+                str(1000 + self.module.INTROSPECTION_MTLS_EXPIRING_SOON_SECONDS + 1),
+                "valid",
+                "ok",
+            ),
+            ("1100", "expiring_soon", "degraded"),
+            ("1000", "expired", "degraded"),
+            ("invalid", "invalid", "degraded"),
+        )
+        for raw, expected_state, expected_status in cases:
+            with self.subTest(raw=raw):
+                with (
+                    mock.patch.dict(
+                        os.environ, {"INTROSPECTION_MTLS_NOT_AFTER_EPOCH": raw}, clear=False
+                    ),
+                    mock.patch.object(self.module.time, "time", return_value=1000.0),
+                    mock.patch.object(self.module, "_candidate_verify_authority"),
+                ):
+                    health = self.module._candidate_health(self._runtime())
+            self.assertEqual(expected_state, health["introspection_mtls_state"])
+            self.assertEqual(expected_status, health["status"])
+            self.assertIsInstance(health["introspection_mtls_expires_in_seconds"], int)
+            self.assertNotIn("key", " ".join(health).lower())
 
 
 class CandidateFinalAuthorityRenewalStorageTests(unittest.TestCase):

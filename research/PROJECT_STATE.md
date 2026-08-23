@@ -2770,3 +2770,54 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final introspection mTLS lifecycle local implementation (2026-08-24)
+
+The isolated Candidate-Final top-level launcher and controller now own a
+complete introspection mTLS generation under the Candidate-Final data root.
+Each generation contains a private CA, one server leaf for the exact
+`74-222-12-220.sslip.io` DNS SAN and `serverAuth` EKU, and one client leaf with
+the exact `clientAuth` EKU.  The generator uses an approximately one-year CA
+and 90-day leaves, stages and validates the full set, then atomically replaces
+only a non-secret active-generation pointer.  No shared Candidate-B material is
+rewritten.
+
+Startup validates the active generation's bounded certificate times, CA and
+leaf constraints, exact SAN/EKU, issuer chain, manifest binding, and private
+key matches before the serving child is launched.  The Candidate-Final health
+projection carries only `introspection_mtls_state` and a bounded expiry count;
+it is degraded if the selected generation is not valid.  The wrapper also caps
+the retained E3 introspection snapshot at the real leaf expiry instead of its
+former one-year in-memory lifetime.
+
+`candidate_control.py rotate-mtls` stages before it stops a running
+Candidate-Final process, restarts the same route only after atomic publication,
+and restores a prior valid Candidate-Final generation if replacement startup
+fails.  A stopped candidate may stage a complete first generation without
+starting or modifying any route.  The existing Candidate-B route fallback is
+left unchanged and its independent, expired shared credential set is not
+represented as an authenticated rollback.
+
+Focused offline coverage now proves valid, expired CA/server/client,
+expiry-soon, exact SAN/EKU, key/chain/mixed-generation rejection, real mutual
+TLS accept/reject behavior, launcher health projection, snapshot expiry
+clamping, safe rotation ordering, stopped bootstrap, recovery routing, and
+authority/OAuth non-interference fixtures.  The full local suite passes
+691 tests with one pre-existing Windows privilege skip.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-introspection-mtls-lifecycle-only
+database_schema_changed: false
+oauth_semantics_changed: false
+authority_model_changed: false
+catalog_lock_changed: false
+coding_tools_mcp_modified: false
+candidate_b_material_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
