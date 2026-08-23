@@ -2821,3 +2821,56 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final introspection mTLS public delivery (2026-08-24)
+
+The exact Candidate-Final mTLS implementation commit
+`6ac00bfc727fc744b85c86be4df7ff2b6b1b1b6e` was applied only to the deployed
+Candidate-Final top-level glue under the existing isolated runtime.  The source
+archive marker, sealed handoff/binding, schema-9 database, authority head,
+catalog lock, OAuth/DCR data, Coding Tools MCP, Candidate-B source and shared
+credential directory, permanent refs, and Cloudflare configuration were not
+modified.
+
+The first Candidate-Final-owned generation was staged, fully validated, then
+atomically selected before the public Final process was stopped and restarted
+on its existing `18765/28444` route.  Its CA is valid from
+`2026-08-23T21:35:07Z` through `2027-08-24T21:35:07Z`; its server and client
+leaves are valid through `2026-11-21T21:35:07Z`.  The exact server SAN is
+`74-222-12-220.sslip.io`, the observed EKUs are singleton `serverAuth` and
+`clientAuth`, and the deployment validated `0700` generation storage plus
+three `0600` private keys without emitting their material.
+
+The direct mTLS RFC 7662 probe used the new client identity, exact hostname
+verification, and a random invalid token.  It returned HTTP 200 with the
+inactive result; missing client identity and a server-only certificate offered
+as a client identity were rejected.  Public health is `status=ok`,
+`authority_ready=true`, schema `9`, `enable_e4=true`, and mTLS `valid`.
+Unauthenticated public `/mcp` remains `401 ingress_unauthenticated`.
+
+The two OAuth metadata documents retained exact byte hashes and the same six
+scope tuple before and after the restart.  SQLite quick/FK/WAL checks passed;
+the DCR registration count/digest and the selected exact-eight-grant authority
+head facts remained identical before and after.  The existing Candidate-Final
+generation restore path remains the mTLS rollback path for later rotations.
+The retained Candidate-B route rollback was deliberately not invoked and its
+pre-existing expired shared credential set was not modified.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-introspection-mtls-lifecycle-only
+implementation_commit: 6ac00bfc727fc744b85c86be4df7ff2b6b1b1b6e
+database_schema_changed: false
+oauth_semantics_changed: false
+authority_model_changed: false
+catalog_lock_changed: false
+coding_tools_mcp_modified: false
+candidate_b_material_modified: false
+cloudflare_changed: false
+deployment_changed: true
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

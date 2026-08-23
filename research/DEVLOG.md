@@ -3746,3 +3746,49 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-24 Candidate-Final introspection mTLS public delivery
+
+- Applied only the Candidate-Final top-level mTLS files from source commit
+  `6ac00bfc727fc744b85c86be4df7ff2b6b1b1b6e` to the existing isolated runtime;
+  no source archive, SQLite copy, handoff artifact, catalog, Candidate-B data,
+  Coding Tools MCP, or Cloudflare setting changed.
+- `rotate-mtls` staged and validated the first private Candidate-Final
+  generation before it restarted the Final on its existing public ports.  The
+  resulting CA runs through `2027-08-24T21:35:07Z`, the server/client leaves
+  through `2026-11-21T21:35:07Z`, the exact DNS SAN is
+  `74-222-12-220.sslip.io`, and the observed leaf EKUs are exact singleton
+  `serverAuth` / `clientAuth`.  The deployed generation directory mode is
+  `0700`; all three private key modes are `0600`.
+- Direct externally addressed mTLS testing passed: the new client plus random
+  invalid opaque token returned an inactive RFC 7662 response with hostname
+  verification; no-client and server-leaf-as-client cases were rejected.
+- Controller health, SQLite check, CORS/discovery, and unauthenticated MCP
+  checks passed.  Public health is `ok` with authority ready, schema `9`, E4
+  enabled, and mTLS valid.  Public unauthenticated `/mcp` remains `401`.
+- OAuth authorization-server and protected-resource metadata SHA-256 values
+  were unchanged across restart, as were the six scopes.  The DCR count/digest,
+  selected authority head, exact eight-grant digest/count, quick check, foreign
+  keys, and WAL mode also remained unchanged.
+- The Candidate-Final prior-generation restore branch remains ready for later
+  rotation failures.  The retained Candidate-B route rollback was not called;
+  its pre-existing expired shared mTLS files remain untouched and are not an
+  authenticated credential rollback.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-introspection-mtls-lifecycle-only
+implementation_commit: 6ac00bfc727fc744b85c86be4df7ff2b6b1b1b6e
+database_schema_changed: false
+oauth_semantics_changed: false
+authority_model_changed: false
+catalog_lock_changed: false
+coding_tools_mcp_modified: false
+candidate_b_material_modified: false
+cloudflare_changed: false
+deployment_changed: true
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~
