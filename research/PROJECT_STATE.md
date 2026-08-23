@@ -2604,3 +2604,47 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final OAuth six-scope compatibility correction (2026-08-23)
+
+One real ChatGPT Web reconnect reached the deployed Candidate-Final and
+requested the canonical six-scope set `coding.mutate`, `coding.read`,
+`coding.session`, `harness.read`, `harness.task.create`, and `harness.write`.
+The final two names are not aliases or unreviewed client input: the frozen E4
+`harness_task_create` and `harness_task_transition` descriptors already publish
+them as their exact OAuth security schemes.  Candidate-Final had advertised
+only the first four names, so its retained exact-equality parser rejected the
+real request as `invalid_scope`.
+
+Candidate-Final now aligns its isolated OAuth and public protected-resource
+scope vocabulary with that existing six-scope descriptor union.  Explicit
+authorization scopes must be nonempty, single-space separated, unique, and a
+subset of that closed set; accepted values are sorted canonically.  An omitted
+authorization scope retains the complete six-scope default.  Refresh without a
+scope retains the original refresh grant's exact scope tuple; an explicit
+refresh scope must canonicalize to that exact original tuple, so no refresh can
+expand or narrow a grant.  The temporary diagnostic is removed.
+
+The private restart verifier now gives the first loopback authorization response
+20 seconds, exceeding the retained upstream DCR client's existing 15-second
+bound.  This changes only the verifier's bounded observation deadline, not an
+OAuth endpoint, DCR, redirect, or PKCE rule.
+
+This corrects the public OAuth contract only.  It does not add a tool, catalog
+entry, authority grant, task capability, migration, DCR rule, redirect rule,
+PKCE behavior, Coding Tools MCP change, or handoff change.  OAuth scopes remain
+ingress claims and cannot mint task authority.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-oauth-six-scope-and-refresh-semantics-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-oauth-only
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

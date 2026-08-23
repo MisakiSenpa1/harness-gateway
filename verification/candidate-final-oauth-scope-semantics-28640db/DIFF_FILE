@@ -1,0 +1,682 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 7fbfea5..4dd3e5e 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3541,3 +3541,44 @@ review_status: local-development-continuing-to-e4
+ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
++
++## 2026-08-23 Candidate-Final OAuth six-scope compatibility correction
++
++- The one real reconnect captured the exact no-secret requested set:
++  `coding.mutate coding.read coding.session harness.read
++  harness.task.create harness.write`.  The final two names were already the
++  exact security schemes on the frozen E4 local-write descriptors, while the
++  Candidate-Final OAuth and protected-resource metadata announced only the
++  first four.  Deleting and recreating the connector would re-read the same
++  descriptors and repeat the mismatch.
++- Candidate-Final now exposes the closed six-name union only in its isolated
++  OAuth and public-ingress composition.  Explicit scope values are nonempty,
++  unique, ASCII-space-separated members of that set and sort canonically;
++  unknown or duplicate values remain `invalid_scope`.  Authorization without a
++  scope retains the complete closed set.
++- Refresh omission now reads the original durable refresh scope tuple.  The
++  selected minimal policy remains exact-original-only: reordered equal values
++  succeed, while any narrowing or added scope returns `invalid_grant`; refresh
++  never expands a grant.  The temporary scope diagnostic and its logging path
++  are removed.
++- The private DCR-restart verifier's first loopback authorization read bound is
++  20 seconds, so it can observe the retained 15-second upstream DCR bound
++  without changing runtime OAuth, DCR, redirect, or PKCE behavior.
++- The change neither modifies E4 descriptors, authority/grants, catalog lock,
++  DCR storage, redirects, PKCE, schema, handoff, nor Coding Tools MCP.  The
++  added deterministic no-credential regression covers the real six-scope
++  shape, subsets, empty/duplicate/unknown rejection, exact token scopes, and
++  refresh retention/non-expansion.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-oauth-six-scope-and-refresh-semantics-only
++database_schema_changed: false
++gateway_runtime_surface_changed: candidate-final-oauth-only
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index 266e15f..252635b 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2604,3 +2604,47 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ v4_enabled: false
+ ~~~
++
++## Candidate-Final OAuth six-scope compatibility correction (2026-08-23)
++
++One real ChatGPT Web reconnect reached the deployed Candidate-Final and
++requested the canonical six-scope set `coding.mutate`, `coding.read`,
++`coding.session`, `harness.read`, `harness.task.create`, and `harness.write`.
++The final two names are not aliases or unreviewed client input: the frozen E4
++`harness_task_create` and `harness_task_transition` descriptors already publish
++them as their exact OAuth security schemes.  Candidate-Final had advertised
++only the first four names, so its retained exact-equality parser rejected the
++real request as `invalid_scope`.
++
++Candidate-Final now aligns its isolated OAuth and public protected-resource
++scope vocabulary with that existing six-scope descriptor union.  Explicit
++authorization scopes must be nonempty, single-space separated, unique, and a
++subset of that closed set; accepted values are sorted canonically.  An omitted
++authorization scope retains the complete six-scope default.  Refresh without a
++scope retains the original refresh grant's exact scope tuple; an explicit
++refresh scope must canonicalize to that exact original tuple, so no refresh can
++expand or narrow a grant.  The temporary diagnostic is removed.
++
++The private restart verifier now gives the first loopback authorization response
++20 seconds, exceeding the retained upstream DCR client's existing 15-second
++bound.  This changes only the verifier's bounded observation deadline, not an
++OAuth endpoint, DCR, redirect, or PKCE rule.
++
++This corrects the public OAuth contract only.  It does not add a tool, catalog
++entry, authority grant, task capability, migration, DCR rule, redirect rule,
++PKCE behavior, Coding Tools MCP change, or handoff change.  OAuth scopes remain
++ingress claims and cannot mint task authority.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-oauth-six-scope-and-refresh-semantics-only
++database_schema_changed: false
++gateway_runtime_surface_changed: candidate-final-oauth-only
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
+diff --git a/research/final-bootstrap-candidate-final-glue/candidate_control.py b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+index 62d16cc..077dce3 100644
+--- a/research/final-bootstrap-candidate-final-glue/candidate_control.py
++++ b/research/final-bootstrap-candidate-final-glue/candidate_control.py
+@@ -55,6 +55,7 @@ EXPECTED_POLICY_SHA256 = "e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30
+ EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3"
+ EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
+ KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256 = "219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd"
++OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS = 20
+ 
+ 
+ def _source_paths() -> tuple[Path, Path, Path]:
+@@ -587,7 +588,14 @@ def cors_and_discovery() -> None:
+     )
+     authorization = json.loads(authorization_body.decode("utf-8"))
+     protected = json.loads(protected_body.decode("utf-8"))
+-    scopes = ["coding.mutate", "coding.read", "coding.session", "harness.read"]
++    scopes = [
++        "coding.mutate",
++        "coding.read",
++        "coding.session",
++        "harness.read",
++        "harness.task.create",
++        "harness.write",
++    ]
+     if (
+         authorization_status != 200
+         or protected_status != 200
+@@ -662,11 +670,18 @@ def _authorization_response(
+             "code_challenge_method": "S256",
+             "redirect_uri": redirect_uri,
+             "response_type": "code",
+-            "scope": "coding.mutate coding.read coding.session harness.read",
++            "scope": (
++                "coding.mutate coding.read coding.session harness.read "
++                "harness.task.create harness.write"
++            ),
+             "state": "candidate-final-restart-verifier",
+         }
+     )
+-    connection = http.client.HTTPConnection("127.0.0.1", gateway_port, timeout=10)
++    connection = http.client.HTTPConnection(
++        "127.0.0.1",
++        gateway_port,
++        timeout=OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS,
++    )
+     try:
+         connection.request("GET", f"/oauth/authorize?{query}")
+         response = connection.getresponse()
+diff --git a/research/final-bootstrap-candidate-final-glue/gateway_runtime.py b/research/final-bootstrap-candidate-final-glue/gateway_runtime.py
+index f8693e3..074c47d 100644
+--- a/research/final-bootstrap-candidate-final-glue/gateway_runtime.py
++++ b/research/final-bootstrap-candidate-final-glue/gateway_runtime.py
+@@ -66,6 +66,7 @@ from harness_gateway.ingress import (
+     DownstreamOAuthRegistryStorageError,
+     DownstreamOAuthRegistryValidationError,
+ )
++from harness_gateway.ingress import mcp_sdk as _MCP_SDK
+ from harness_gateway.storage import SQLiteStorage
+ 
+ 
+@@ -84,62 +85,33 @@ EXPECTED_RUNTIME_GRANTS_COUNT = 8
+ PUBLIC_ORIGIN = "https://harness.oceanode.space"
+ HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
+ 
+-# This diagnostic is deliberately temporary.  It is emitted only when the
+-# retained runtime has already selected its normal ``invalid_scope`` result,
+-# and carries only bounded OAuth scope names.  It never records opaque OAuth
+-# material, request bodies, headers, or redirect values.
+-_INVALID_SCOPE_DIAGNOSTIC_EVENT = "OAUTH_INVALID_SCOPE_DIAGNOSTIC"
+-_MAX_DIAGNOSTIC_SCOPE_NAMES = 16
+-_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES = 128
+-
+-
+-def _diagnostic_scope_payload(
+-    *, endpoint_kind: str, values: dict[str, list[str]]
+-) -> dict[str, object]:
+-    """Build one bounded, credential-free invalid-scope observation."""
+-
+-    raw_values = values.get("scope")
+-    raw_scope = (
+-        raw_values[0]
+-        if isinstance(raw_values, list)
+-        and len(raw_values) == 1
+-        and isinstance(raw_values[0], str)
+-        else ""
+-    )
+-    requested = raw_scope.split()
+-    names: list[str] = []
+-    truncated = len(requested) > _MAX_DIAGNOSTIC_SCOPE_NAMES
+-    for scope in requested[:_MAX_DIAGNOSTIC_SCOPE_NAMES]:
+-        encoded = scope.encode("ascii", errors="backslashreplace")
+-        if len(encoded) > _MAX_DIAGNOSTIC_SCOPE_NAME_BYTES:
+-            encoded = encoded[:_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES - 3] + b"..."
+-            truncated = True
+-        names.append(encoded.decode("ascii"))
+-    return {
+-        "canonical_requested_scopes": sorted(set(names)),
+-        "endpoint_kind": endpoint_kind,
+-        "requested_scope_count": len(requested),
+-        "requested_scope_names": names,
+-        "requested_scope_names_truncated": truncated,
+-        "supported_scope_names": list(_RUNTIME.SUPPORTED_SCOPES),
+-    }
++_CANDIDATE_SUPPORTED_SCOPES = (
++    "coding.mutate",
++    "coding.read",
++    "coding.session",
++    "harness.read",
++    "harness.task.create",
++    "harness.write",
++)
+ 
+ 
+-def _emit_invalid_scope_diagnostic(
+-    *, endpoint_kind: str, values: dict[str, list[str]]
+-) -> None:
+-    """Log a single line without altering the selected OAuth failure."""
++def _candidate_scope_tuple(value: str) -> tuple[str, ...]:
++    """Parse one explicit Candidate-Final OAuth scope set fail-closed.
+ 
+-    try:
+-        payload = _diagnostic_scope_payload(endpoint_kind=endpoint_kind, values=values)
+-        rendered = json.dumps(
+-            payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True
+-        )
+-        print(_INVALID_SCOPE_DIAGNOSTIC_EVENT + " " + rendered, file=sys.stderr, flush=True)
+-    except Exception:
+-        # Observability is never permitted to turn the retained fail-closed
+-        # OAuth rejection into a different response.
+-        return
++    These six names are the exact union already published by the frozen E4
++    descriptors: the Coding Tools scopes plus the two Gateway-local write
++    scopes.  OAuth scopes remain ingress claims only; they neither create nor
++    expand task capability authority.
++    """
++
++    scopes = tuple(sorted(value.split(" ")))
++    if (
++        not scopes
++        or len(set(scopes)) != len(scopes)
++        or not set(scopes).issubset(_CANDIDATE_SUPPORTED_SCOPES)
++    ):
++        raise _RUNTIME.OAuthError("invalid_scope", 400)
++    return scopes
+ 
+ 
+ def _load_preserved_runtime() -> Any:
+@@ -162,6 +134,20 @@ _BINDING: HandoffBinding | None = None
+ _LOOPBACK_RESTORER: Callable[[], None] | None = None
+ 
+ 
++class _CandidateDownstreamTokenStore(_RUNTIME.DownstreamTokenStore):
++    """Read the original scope tuple of one still-valid refresh grant."""
++
++    def refresh_scopes(self, refresh: str) -> tuple[str, ...]:
++        digest = _RUNTIME._token_digest(refresh)
++        now = int(_RUNTIME.time.time())
++        with self._lock:
++            self._prune(now)
++            record = self._refresh.get(digest)
++            if record is None:
++                raise _RUNTIME.OAuthError("invalid_grant", 400)
++            return record.scopes
++
++
+ def _source_commit() -> str:
+     try:
+         value = SOURCE_COMMIT_PATH.read_text(encoding="ascii").strip()
+@@ -394,25 +380,34 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
+             prior_redirects = self._registered_redirects
+             self._registered_redirects = {redirect_uri}
+             try:
+-                return super().begin_authorization(values)
+-            except _RUNTIME.OAuthError as exc:
+-                if exc.code == "invalid_scope":
+-                    _emit_invalid_scope_diagnostic(
+-                        endpoint_kind="authorize", values=values
++                if "scope" in values:
++                    scopes = _candidate_scope_tuple(
++                        _RUNTIME._single(values, "scope", required=False)
+                     )
+-                raise
++                    values = {**values, "scope": [" ".join(scopes)]}
++                return super().begin_authorization(values)
+             finally:
+                 self._registered_redirects = prior_redirects
+ 
+     def token(self, values: dict[str, list[str]]) -> dict[str, object]:
+-        try:
++        if _RUNTIME._single(values, "client_id") != _RUNTIME.DOWNSTREAM_CLIENT_ID:
++            raise _RUNTIME.OAuthError("invalid_client", 401)
++        resource = _RUNTIME._single(values, "resource", required=False)
++        if resource and resource != self._config.audience:
++            raise _RUNTIME.OAuthError("invalid_target", 400)
++        if _RUNTIME._single(values, "grant_type") != "refresh_token":
+             return super().token(values)
+-        except _RUNTIME.OAuthError as exc:
+-            if exc.code == "invalid_scope":
+-                _emit_invalid_scope_diagnostic(
+-                    endpoint_kind="token-refresh", values=values
+-                )
+-            raise
++        refresh = _RUNTIME._single(values, "refresh_token")
++        if "scope" in values:
++            scopes = _candidate_scope_tuple(
++                _RUNTIME._single(values, "scope", required=False)
++            )
++        else:
++            if not isinstance(self._downstream_tokens, _CandidateDownstreamTokenStore):
++                raise RuntimeError("Candidate-Final refresh token store differs")
++            scopes = self._downstream_tokens.refresh_scopes(refresh)
++        self._ensure_upstream_fresh()
++        return self._downstream_tokens.rotate(refresh, scopes)
+ 
+ 
+ class _CandidateCodingToolsAdapter(_RUNTIME.CodingToolsAdapter):
+@@ -833,19 +828,17 @@ _original_create_gateway_app = _RUNTIME.create_gateway_app
+ 
+ 
+ def _candidate_create_gateway_app(**kwargs: object) -> object:
++    _MCP_SDK._PUBLIC_INGRESS_SCOPES = frozenset(_CANDIDATE_SUPPORTED_SCOPES)
+     kwargs["enable_e4"] = True
+     return _original_create_gateway_app(**kwargs)
+ 
+ 
+ # Patch only the isolated module object.  No ordinary Gateway import receives
+ # any of these composition changes.
+-_RUNTIME.SUPPORTED_SCOPES = (
+-    "coding.mutate",
+-    "coding.read",
+-    "coding.session",
+-    "harness.read",
+-)
++_RUNTIME.SUPPORTED_SCOPES = _CANDIDATE_SUPPORTED_SCOPES
+ _RUNTIME.EXPECTED_CATALOG_LOCK_SHA256 = EXPECTED_CATALOG_LOCK_SHA256
++_RUNTIME._scope_tuple = _candidate_scope_tuple
++_RUNTIME.DownstreamTokenStore = _CandidateDownstreamTokenStore
+ _RUNTIME.OAuthBroker = _CandidateOAuthBroker
+ _RUNTIME.CodingToolsAdapter = _CandidateCodingToolsAdapter
+ _RUNTIME._desired_grants = _runtime_grants
+diff --git a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+index 962718b..5453de2 100644
+--- a/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
++++ b/research/final-bootstrap-candidate-final-glue/test_launch_gateway.py
+@@ -241,7 +241,9 @@ class CandidateControlTests(unittest.TestCase):
+         )
+         self.assertEqual(b"", body)
+         factory.assert_called_once_with(
+-            "127.0.0.1", control.CANARY_GATEWAY_PORT, timeout=10
++            "127.0.0.1",
++            control.CANARY_GATEWAY_PORT,
++            timeout=control.OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS,
+         )
+         self.assertEqual("GET", connection.request.call_args.args[0])
+         self.assertTrue(
+@@ -251,7 +253,13 @@ class CandidateControlTests(unittest.TestCase):
+             urllib.parse.urlsplit(connection.request.call_args.args[1]).query
+         )
+         self.assertEqual(
+-            ["coding.mutate coding.read coding.session harness.read"], query["scope"]
++            [
++                (
++                    "coding.mutate coding.read coding.session harness.read "
++                    "harness.task.create harness.write"
++                )
++            ],
++            query["scope"],
+         )
+         connection.close.assert_called_once_with()
+ 
+
+
+diff --git "a/C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-final-bootstrap\\research\\final-bootstrap-candidate-final-glue\\test_oauth_scope_semantics.py" "b/C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-final-bootstrap\\research\\final-bootstrap-candidate-final-glue\\test_oauth_scope_semantics.py"
+new file mode 100644
+index 0000000..9f7dee1
+--- /dev/null
++++ "b/C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-final-bootstrap\\research\\final-bootstrap-candidate-final-glue\\test_oauth_scope_semantics.py"
+@@ -0,0 +1,302 @@
++"""Deterministic, credential-free regression coverage for Candidate-Final OAuth scopes."""
++
++from __future__ import annotations
++
++import importlib.util
++import sys
++import tempfile
++import threading
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++
++
++ROOT = Path(__file__).resolve().parents[2]
++SOURCE = ROOT / "research" / "final-bootstrap-candidate-final-glue" / "gateway_runtime.py"
++
++
++_STUB_RUNTIME = r'''
++import threading
++import time
++from types import SimpleNamespace
++
++SUPPORTED_SCOPES = ()
++DOWNSTREAM_CLIENT_ID = "fixed-downstream-client"
++EXPECTED_CATALOG_LOCK_SHA256 = ""
++
++class OAuthError(Exception):
++    def __init__(self, code, status):
++        self.code = code
++        self.status = status
++        super().__init__(code)
++
++def _single(values, name, required=True):
++    value = values.get(name)
++    if value is None:
++        if required:
++            raise OAuthError("invalid_request", 400)
++        return ""
++    if len(value) != 1 or not isinstance(value[0], str):
++        raise OAuthError("invalid_request", 400)
++    return value[0]
++
++def _token_digest(value):
++    return value
++
++def _scope_tuple(value):
++    scopes = tuple(sorted(value.split()))
++    if scopes != SUPPORTED_SCOPES or len(set(scopes)) != len(scopes):
++        raise OAuthError("invalid_scope", 400)
++    return scopes
++
++class DownstreamTokenStore:
++    def __init__(self, config):
++        self._config = config
++        self._lock = threading.RLock()
++        self._access = {}
++        self._refresh = {}
++        self._counter = 0
++    def _prune(self, now):
++        return None
++    def issue(self, scopes):
++        self._counter += 1
++        access = "access-" + str(self._counter)
++        refresh = "refresh-" + str(self._counter)
++        self._access[access] = SimpleNamespace(scopes=scopes)
++        self._refresh[refresh] = SimpleNamespace(scopes=scopes, access_digest=access)
++        return {
++            "access_token": access,
++            "expires_in": 60,
++            "refresh_token": refresh,
++            "scope": " ".join(scopes),
++            "token_type": "Bearer",
++        }
++    def rotate(self, refresh, scopes):
++        with self._lock:
++            record = self._refresh.pop(_token_digest(refresh), None)
++            if record is None or scopes != record.scopes:
++                raise OAuthError("invalid_grant", 400)
++            self._access.pop(record.access_digest, None)
++        return self.issue(scopes)
++
++class OAuthBroker:
++    def __init__(self, config, outbound_bearer, downstream_tokens):
++        self._config = config
++        self._outbound_bearer = outbound_bearer
++        self._downstream_tokens = downstream_tokens
++        self._lock = threading.RLock()
++        self._registered_redirects = set()
++    def _valid_redirect_uri(self, value):
++        return value
++    def _ensure_upstream_fresh(self):
++        return None
++    def begin_authorization(self, values):
++        if _single(values, "client_id") != DOWNSTREAM_CLIENT_ID:
++            raise OAuthError("unauthorized_client", 400)
++        if _single(values, "response_type") != "code":
++            raise OAuthError("unsupported_response_type", 400)
++        redirect_uri = _single(values, "redirect_uri")
++        if redirect_uri not in self._registered_redirects:
++            raise OAuthError("invalid_request", 400)
++        raw_scope = _single(values, "scope", required=False) or " ".join(SUPPORTED_SCOPES)
++        self.issued_authorization_scopes = _scope_tuple(raw_scope)
++        return "https://upstream.example/authorize"
++    def token(self, values):
++        if _single(values, "client_id") != DOWNSTREAM_CLIENT_ID:
++            raise OAuthError("invalid_client", 401)
++        if _single(values, "grant_type") != "refresh_token":
++            raise OAuthError("unsupported_grant_type", 400)
++        refresh = _single(values, "refresh_token")
++        raw_scope = _single(values, "scope", required=False) or " ".join(SUPPORTED_SCOPES)
++        return self._downstream_tokens.rotate(refresh, _scope_tuple(raw_scope))
++
++class CodingToolsAdapter:
++    def __init__(self, *args, **kwargs):
++        pass
++
++class RuntimeConfig:
++    @classmethod
++    def from_env(cls):
++        return cls()
++
++class Runtime:
++    health = property(lambda self: {})
++
++def create_gateway_app(**kwargs):
++    return kwargs
++
++def _desired_grants(*args, **kwargs):
++    return ()
++
++app = object()
++def get_runtime():
++    return None
++def main():
++    return 0
++'''
++
++
++def _load_candidate() -> object:
++    source_paths = (
++        ROOT / "src",
++        ROOT / "research" / "final-bootstrap-candidate-route",
++        ROOT / "research" / "final-bootstrap-handoff-provisioner",
++    )
++    with tempfile.TemporaryDirectory() as temporary:
++        e5_root = Path(temporary) / "e5"
++        candidate_root = e5_root / "candidate-final-test"
++        candidate_root.mkdir(parents=True)
++        (candidate_root / "gateway_runtime.py").write_text(
++            SOURCE.read_text(encoding="utf-8"), encoding="utf-8"
++        )
++        (e5_root / "gateway_runtime.py").write_text(_STUB_RUNTIME, encoding="utf-8")
++        for path in reversed(source_paths):
++            sys.path.insert(0, str(path))
++        try:
++            spec = importlib.util.spec_from_file_location(
++                "candidate_final_scope_semantics", candidate_root / "gateway_runtime.py"
++            )
++            if spec is None or spec.loader is None:
++                raise RuntimeError("candidate scope module is unavailable")
++            module = importlib.util.module_from_spec(spec)
++            spec.loader.exec_module(module)
++            return module
++        finally:
++            for _path in source_paths:
++                sys.path.pop(0)
++
++
++class _Registry:
++    @staticmethod
++    def is_registered_redirect(_client_id: str, _redirect_uri: str) -> bool:
++        return True
++
++
++class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.module = _load_candidate()
++        cls.expected = (
++            "coding.mutate",
++            "coding.read",
++            "coding.session",
++            "harness.read",
++            "harness.task.create",
++            "harness.write",
++        )
++
++    def setUp(self) -> None:
++        self.config = SimpleNamespace(audience="https://harness.example/mcp")
++        self.tokens = self.module._CandidateDownstreamTokenStore(self.config)
++        self.broker = object.__new__(self.module._CandidateOAuthBroker)
++        self.broker._config = self.config
++        self.broker._downstream_tokens = self.tokens
++        self.broker._lock = threading.RLock()
++        self.broker._registered_redirects = set()
++        self.broker._registrations = _Registry()
++
++    def _authorization(self, scope: str | None) -> dict[str, list[str]]:
++        values = {
++            "client_id": ["fixed-downstream-client"],
++            "code_challenge": ["A" * 43],
++            "code_challenge_method": ["S256"],
++            "redirect_uri": ["http://127.0.0.1:38461/candidate-final"],
++            "response_type": ["code"],
++            "state": ["state"],
++        }
++        if scope is not None:
++            values["scope"] = [scope]
++        return values
++
++    def _refresh(self, refresh: str, scope: str | None) -> dict[str, list[str]]:
++        values = {
++            "client_id": ["fixed-downstream-client"],
++            "grant_type": ["refresh_token"],
++            "refresh_token": [refresh],
++        }
++        if scope is not None:
++            values["scope"] = [scope]
++        return values
++
++    def _assert_oauth_error(self, callable_: object, code: str) -> None:
++        with self.assertRaises(self.module._RUNTIME.OAuthError) as captured:
++            callable_()
++        self.assertEqual(code, captured.exception.code)
++
++    def test_real_chatgpt_scope_set_and_metadata_are_exact_six_scope_contract(self) -> None:
++        self.assertEqual(self.expected, self.module._RUNTIME.SUPPORTED_SCOPES)
++        self.broker.begin_authorization(
++            self._authorization(
++                "coding.session coding.read harness.task.create coding.mutate "
++                "harness.read harness.write"
++            )
++        )
++        self.assertEqual(self.expected, self.broker.issued_authorization_scopes)
++        issued = self.tokens.issue(self.broker.issued_authorization_scopes)
++        self.assertEqual(" ".join(self.expected), issued["scope"])
++        self.module._candidate_create_gateway_app()
++        self.assertEqual(frozenset(self.expected), self.module._MCP_SDK._PUBLIC_INGRESS_SCOPES)
++
++    def test_authorization_accepts_supported_subsets_and_canonicalizes_order(self) -> None:
++        self.broker.begin_authorization(self._authorization("harness.read coding.read"))
++        self.assertEqual(("coding.read", "harness.read"), self.broker.issued_authorization_scopes)
++        self.broker.begin_authorization(self._authorization(None))
++        self.assertEqual(self.expected, self.broker.issued_authorization_scopes)
++
++    def test_authorization_rejects_empty_duplicate_and_unknown_scope(self) -> None:
++        for scope in ("", "coding.read coding.read", "coding.read unknown.scope"):
++            with self.subTest(scope=scope):
++                self._assert_oauth_error(
++                    lambda scope=scope: self.broker.begin_authorization(
++                        self._authorization(scope)
++                    ),
++                    "invalid_scope",
++                )
++
++    def test_tokens_keep_exact_granted_scopes(self) -> None:
++        issued = self.tokens.issue(("coding.read", "harness.read"))
++        self.assertEqual("coding.read harness.read", issued["scope"])
++        retained = self.broker.token(self._refresh(issued["refresh_token"], None))
++        self.assertEqual("coding.read harness.read", retained["scope"])
++
++    def test_refresh_accepts_same_set_in_any_order_but_not_narrower_or_broader(self) -> None:
++        granted = ("coding.read", "harness.read")
++        same = self.tokens.issue(granted)
++        refreshed = self.broker.token(
++            self._refresh(same["refresh_token"], "harness.read coding.read")
++        )
++        self.assertEqual("coding.read harness.read", refreshed["scope"])
++
++        narrower = self.tokens.issue(granted)
++        self._assert_oauth_error(
++            lambda: self.broker.token(self._refresh(narrower["refresh_token"], "coding.read")),
++            "invalid_grant",
++        )
++
++        broader = self.tokens.issue(granted)
++        self._assert_oauth_error(
++            lambda: self.broker.token(
++                self._refresh(broader["refresh_token"], "coding.mutate coding.read harness.read")
++            ),
++            "invalid_grant",
++        )
++
++    def test_refresh_rejects_explicit_empty_duplicate_and_unknown_scope(self) -> None:
++        for scope in ("", "coding.read coding.read", "unknown.scope"):
++            with self.subTest(scope=scope):
++                issued = self.tokens.issue(("coding.read", "harness.read"))
++                self._assert_oauth_error(
++                    lambda scope=scope, issued=issued: self.broker.token(
++                        self._refresh(issued["refresh_token"], scope)
++                    ),
++                    "invalid_scope",
++                )
++
++    def test_temporary_diagnostic_is_absent(self) -> None:
++        source = SOURCE.read_text(encoding="utf-8")
++        self.assertNotIn("OAUTH_INVALID_SCOPE_DIAGNOSTIC", source)
++        self.assertNotIn("_emit_invalid_scope_diagnostic", source)
++
++
++if __name__ == "__main__":
++    unittest.main()

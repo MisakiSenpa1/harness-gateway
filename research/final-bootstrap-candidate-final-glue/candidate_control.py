@@ -55,6 +55,7 @@ EXPECTED_POLICY_SHA256 = "e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30
 EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3"
 EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
 KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256 = "219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd"
+OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS = 20
 
 
 def _source_paths() -> tuple[Path, Path, Path]:
@@ -587,7 +588,14 @@ def cors_and_discovery() -> None:
     )
     authorization = json.loads(authorization_body.decode("utf-8"))
     protected = json.loads(protected_body.decode("utf-8"))
-    scopes = ["coding.mutate", "coding.read", "coding.session", "harness.read"]
+    scopes = [
+        "coding.mutate",
+        "coding.read",
+        "coding.session",
+        "harness.read",
+        "harness.task.create",
+        "harness.write",
+    ]
     if (
         authorization_status != 200
         or protected_status != 200
@@ -662,11 +670,18 @@ def _authorization_response(
             "code_challenge_method": "S256",
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": "coding.mutate coding.read coding.session harness.read",
+            "scope": (
+                "coding.mutate coding.read coding.session harness.read "
+                "harness.task.create harness.write"
+            ),
             "state": "candidate-final-restart-verifier",
         }
     )
-    connection = http.client.HTTPConnection("127.0.0.1", gateway_port, timeout=10)
+    connection = http.client.HTTPConnection(
+        "127.0.0.1",
+        gateway_port,
+        timeout=OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS,
+    )
     try:
         connection.request("GET", f"/oauth/authorize?{query}")
         response = connection.getresponse()

@@ -1,0 +1,67 @@
+OBJECT: Candidate-Final real ChatGPT OAuth scope and refresh semantics correction
+BRANCH: task/final-bootstrap-completion
+BASE_COMMIT: 28640db13f7ff075deef84b47a271a5748fbb8fb
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: f8693e39e4269ace9ddbe7f772c71ad0f4ae8f31
+CHANGED_FIELD: Candidate-Final now accepts only the six existing E4 descriptor scopes as canonical nonempty subsets; public OAuth/protected-resource discovery uses that same six-scope set; refresh omission retains the original grant and explicit refresh remains exact-original-only.  The temporary invalid_scope diagnostic is removed.
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-scope-semantics-28640db\MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-scope-semantics-28640db\DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-scope-semantics-28640db\VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-scope-semantics-28640db\ROLLBACK.sh
+
+REAL_CAPTURE_RESULT:
+endpoint_kind=authorize
+canonical_requested_scopes=coding.mutate,coding.read,coding.session,harness.read,harness.task.create,harness.write
+root_cause=Candidate-Final advertised four scopes while its already-published E4 local-write descriptors required the final two exact scope names.
+
+BASELINE_COMMAND:
+.venv\Scripts\python.exe verification\candidate-final-oauth-scope-semantics-28640db\BASELINE_PROBE.py
+BASELINE_INPUT: artifact-local pre-fix Candidate-Final source and the real six-scope request shape; no credentials or OAuth opaque values.
+BASELINE_LITERAL_OUTPUT:
+BASELINE_OAUTH_ERROR=invalid_scope
+BASELINE_SUPPORTED_SCOPES=4
+BASELINE_EXIT_STATUS: 0
+
+MODIFIED_COMMAND:
+.venv\Scripts\python.exe verification\candidate-final-oauth-scope-semantics-28640db\MODIFIED_PROBE.py
+MODIFIED_INPUT: MODIFIED_FILE hash-matched to the tested source; no credential values.
+MODIFIED_LITERAL_OUTPUT:
+MODIFIED_REAL_SIX_SCOPE=accepted
+MODIFIED_SUBSET_CANONICALIZATION=accepted
+MODIFIED_REFRESH_OMISSION=retains-original
+MODIFIED_REFRESH_EXPANSION=invalid_grant
+MODIFIED_DIAGNOSTIC=removed
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+.venv\Scripts\python.exe research\final-bootstrap-candidate-final-glue\test_oauth_scope_semantics.py
+MODIFIED_LITERAL_OUTPUT_2:
+Ran 7 tests
+OK
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_COMMAND_3:
+.venv\Scripts\python.exe research\final-bootstrap-candidate-final-glue\test_launch_gateway.py
+MODIFIED_LITERAL_OUTPUT_3:
+Ran 7 tests
+OK
+CANDIDATE_FINAL_OAUTH_RESTART_OK dcr=201 registered=persisted unregistered=400
+MODIFIED_EXIT_STATUS_3: 0
+MODIFIED_COMMAND_4:
+.venv\Scripts\python.exe -m unittest discover -s tests -p 'test_*.py'
+MODIFIED_LITERAL_OUTPUT_4:
+Ran 691 tests in 67.873s
+OK (skipped=1)
+MODIFIED_EXIT_STATUS_4: 0
+
+ROLLBACK_COMMAND:
+C:\Program Files\Git\bin\bash.exe verification/candidate-final-oauth-scope-semantics-28640db/ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local baseline copy only; neither the modified source nor a Candidate-Final deployment is touched.
+ROLLBACK_LITERAL_OUTPUT:
+BASELINE_OAUTH_ERROR=invalid_scope
+BASELINE_SUPPORTED_SCOPES=4
+ROLLBACK_RESTORED_BASELINE=28640db
+ROLLBACK_TARGET_SHA256=cf14738d860cfe4c8e5ad3f154991467d4be91c19ca43a203d996e0270e2fab0
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: ROLLBACK_TARGET.py is byte-identical to the pre-fix source and rejects the real six-scope request; MODIFIED_FILE remains the changed source.
+
+MODIFIED_FILE_SHA256: 18903877b95b6543ca48be0646e63d4b38e202270f7d3da64e24b4b384d66753
+BASELINE_FILE_SHA256: cf14738d860cfe4c8e5ad3f154991467d4be91c19ca43a203d996e0270e2fab0
+DIFF_FILE_SHA256: 50e8c4b7c957173e0e76c3c6d64079c33d3d1a00214926c8ddd7a595e2332cad

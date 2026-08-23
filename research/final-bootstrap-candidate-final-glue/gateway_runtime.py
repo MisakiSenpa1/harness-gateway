@@ -66,6 +66,7 @@ from harness_gateway.ingress import (
     DownstreamOAuthRegistryStorageError,
     DownstreamOAuthRegistryValidationError,
 )
+from harness_gateway.ingress import mcp_sdk as _MCP_SDK
 from harness_gateway.storage import SQLiteStorage
 
 
@@ -84,62 +85,33 @@ EXPECTED_RUNTIME_GRANTS_COUNT = 8
 PUBLIC_ORIGIN = "https://harness.oceanode.space"
 HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
 
-# This diagnostic is deliberately temporary.  It is emitted only when the
-# retained runtime has already selected its normal ``invalid_scope`` result,
-# and carries only bounded OAuth scope names.  It never records opaque OAuth
-# material, request bodies, headers, or redirect values.
-_INVALID_SCOPE_DIAGNOSTIC_EVENT = "OAUTH_INVALID_SCOPE_DIAGNOSTIC"
-_MAX_DIAGNOSTIC_SCOPE_NAMES = 16
-_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES = 128
+_CANDIDATE_SUPPORTED_SCOPES = (
+    "coding.mutate",
+    "coding.read",
+    "coding.session",
+    "harness.read",
+    "harness.task.create",
+    "harness.write",
+)
 
 
-def _diagnostic_scope_payload(
-    *, endpoint_kind: str, values: dict[str, list[str]]
-) -> dict[str, object]:
-    """Build one bounded, credential-free invalid-scope observation."""
+def _candidate_scope_tuple(value: str) -> tuple[str, ...]:
+    """Parse one explicit Candidate-Final OAuth scope set fail-closed.
 
-    raw_values = values.get("scope")
-    raw_scope = (
-        raw_values[0]
-        if isinstance(raw_values, list)
-        and len(raw_values) == 1
-        and isinstance(raw_values[0], str)
-        else ""
-    )
-    requested = raw_scope.split()
-    names: list[str] = []
-    truncated = len(requested) > _MAX_DIAGNOSTIC_SCOPE_NAMES
-    for scope in requested[:_MAX_DIAGNOSTIC_SCOPE_NAMES]:
-        encoded = scope.encode("ascii", errors="backslashreplace")
-        if len(encoded) > _MAX_DIAGNOSTIC_SCOPE_NAME_BYTES:
-            encoded = encoded[:_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES - 3] + b"..."
-            truncated = True
-        names.append(encoded.decode("ascii"))
-    return {
-        "canonical_requested_scopes": sorted(set(names)),
-        "endpoint_kind": endpoint_kind,
-        "requested_scope_count": len(requested),
-        "requested_scope_names": names,
-        "requested_scope_names_truncated": truncated,
-        "supported_scope_names": list(_RUNTIME.SUPPORTED_SCOPES),
-    }
+    These six names are the exact union already published by the frozen E4
+    descriptors: the Coding Tools scopes plus the two Gateway-local write
+    scopes.  OAuth scopes remain ingress claims only; they neither create nor
+    expand task capability authority.
+    """
 
-
-def _emit_invalid_scope_diagnostic(
-    *, endpoint_kind: str, values: dict[str, list[str]]
-) -> None:
-    """Log a single line without altering the selected OAuth failure."""
-
-    try:
-        payload = _diagnostic_scope_payload(endpoint_kind=endpoint_kind, values=values)
-        rendered = json.dumps(
-            payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True
-        )
-        print(_INVALID_SCOPE_DIAGNOSTIC_EVENT + " " + rendered, file=sys.stderr, flush=True)
-    except Exception:
-        # Observability is never permitted to turn the retained fail-closed
-        # OAuth rejection into a different response.
-        return
+    scopes = tuple(sorted(value.split(" ")))
+    if (
+        not scopes
+        or len(set(scopes)) != len(scopes)
+        or not set(scopes).issubset(_CANDIDATE_SUPPORTED_SCOPES)
+    ):
+        raise _RUNTIME.OAuthError("invalid_scope", 400)
+    return scopes
 
 
 def _load_preserved_runtime() -> Any:
@@ -160,6 +132,20 @@ _RUNTIME = _load_preserved_runtime()
 _BINDING_LOCK = threading.Lock()
 _BINDING: HandoffBinding | None = None
 _LOOPBACK_RESTORER: Callable[[], None] | None = None
+
+
+class _CandidateDownstreamTokenStore(_RUNTIME.DownstreamTokenStore):
+    """Read the original scope tuple of one still-valid refresh grant."""
+
+    def refresh_scopes(self, refresh: str) -> tuple[str, ...]:
+        digest = _RUNTIME._token_digest(refresh)
+        now = int(_RUNTIME.time.time())
+        with self._lock:
+            self._prune(now)
+            record = self._refresh.get(digest)
+            if record is None:
+                raise _RUNTIME.OAuthError("invalid_grant", 400)
+            return record.scopes
 
 
 def _source_commit() -> str:
@@ -394,25 +380,34 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
             prior_redirects = self._registered_redirects
             self._registered_redirects = {redirect_uri}
             try:
-                return super().begin_authorization(values)
-            except _RUNTIME.OAuthError as exc:
-                if exc.code == "invalid_scope":
-                    _emit_invalid_scope_diagnostic(
-                        endpoint_kind="authorize", values=values
+                if "scope" in values:
+                    scopes = _candidate_scope_tuple(
+                        _RUNTIME._single(values, "scope", required=False)
                     )
-                raise
+                    values = {**values, "scope": [" ".join(scopes)]}
+                return super().begin_authorization(values)
             finally:
                 self._registered_redirects = prior_redirects
 
     def token(self, values: dict[str, list[str]]) -> dict[str, object]:
-        try:
+        if _RUNTIME._single(values, "client_id") != _RUNTIME.DOWNSTREAM_CLIENT_ID:
+            raise _RUNTIME.OAuthError("invalid_client", 401)
+        resource = _RUNTIME._single(values, "resource", required=False)
+        if resource and resource != self._config.audience:
+            raise _RUNTIME.OAuthError("invalid_target", 400)
+        if _RUNTIME._single(values, "grant_type") != "refresh_token":
             return super().token(values)
-        except _RUNTIME.OAuthError as exc:
-            if exc.code == "invalid_scope":
-                _emit_invalid_scope_diagnostic(
-                    endpoint_kind="token-refresh", values=values
-                )
-            raise
+        refresh = _RUNTIME._single(values, "refresh_token")
+        if "scope" in values:
+            scopes = _candidate_scope_tuple(
+                _RUNTIME._single(values, "scope", required=False)
+            )
+        else:
+            if not isinstance(self._downstream_tokens, _CandidateDownstreamTokenStore):
+                raise RuntimeError("Candidate-Final refresh token store differs")
+            scopes = self._downstream_tokens.refresh_scopes(refresh)
+        self._ensure_upstream_fresh()
+        return self._downstream_tokens.rotate(refresh, scopes)
 
 
 class _CandidateCodingToolsAdapter(_RUNTIME.CodingToolsAdapter):
@@ -833,19 +828,17 @@ _original_create_gateway_app = _RUNTIME.create_gateway_app
 
 
 def _candidate_create_gateway_app(**kwargs: object) -> object:
+    _MCP_SDK._PUBLIC_INGRESS_SCOPES = frozenset(_CANDIDATE_SUPPORTED_SCOPES)
     kwargs["enable_e4"] = True
     return _original_create_gateway_app(**kwargs)
 
 
 # Patch only the isolated module object.  No ordinary Gateway import receives
 # any of these composition changes.
-_RUNTIME.SUPPORTED_SCOPES = (
-    "coding.mutate",
-    "coding.read",
-    "coding.session",
-    "harness.read",
-)
+_RUNTIME.SUPPORTED_SCOPES = _CANDIDATE_SUPPORTED_SCOPES
 _RUNTIME.EXPECTED_CATALOG_LOCK_SHA256 = EXPECTED_CATALOG_LOCK_SHA256
+_RUNTIME._scope_tuple = _candidate_scope_tuple
+_RUNTIME.DownstreamTokenStore = _CandidateDownstreamTokenStore
 _RUNTIME.OAuthBroker = _CandidateOAuthBroker
 _RUNTIME.CodingToolsAdapter = _CandidateCodingToolsAdapter
 _RUNTIME._desired_grants = _runtime_grants

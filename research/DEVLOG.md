@@ -3541,3 +3541,44 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-23 Candidate-Final OAuth six-scope compatibility correction
+
+- The one real reconnect captured the exact no-secret requested set:
+  `coding.mutate coding.read coding.session harness.read
+  harness.task.create harness.write`.  The final two names were already the
+  exact security schemes on the frozen E4 local-write descriptors, while the
+  Candidate-Final OAuth and protected-resource metadata announced only the
+  first four.  Deleting and recreating the connector would re-read the same
+  descriptors and repeat the mismatch.
+- Candidate-Final now exposes the closed six-name union only in its isolated
+  OAuth and public-ingress composition.  Explicit scope values are nonempty,
+  unique, ASCII-space-separated members of that set and sort canonically;
+  unknown or duplicate values remain `invalid_scope`.  Authorization without a
+  scope retains the complete closed set.
+- Refresh omission now reads the original durable refresh scope tuple.  The
+  selected minimal policy remains exact-original-only: reordered equal values
+  succeed, while any narrowing or added scope returns `invalid_grant`; refresh
+  never expands a grant.  The temporary scope diagnostic and its logging path
+  are removed.
+- The private DCR-restart verifier's first loopback authorization read bound is
+  20 seconds, so it can observe the retained 15-second upstream DCR bound
+  without changing runtime OAuth, DCR, redirect, or PKCE behavior.
+- The change neither modifies E4 descriptors, authority/grants, catalog lock,
+  DCR storage, redirects, PKCE, schema, handoff, nor Coding Tools MCP.  The
+  added deterministic no-credential regression covers the real six-scope
+  shape, subsets, empty/duplicate/unknown rejection, exact token scopes, and
+  refresh retention/non-expansion.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-oauth-six-scope-and-refresh-semantics-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-oauth-only
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

@@ -241,7 +241,9 @@ class CandidateControlTests(unittest.TestCase):
         )
         self.assertEqual(b"", body)
         factory.assert_called_once_with(
-            "127.0.0.1", control.CANARY_GATEWAY_PORT, timeout=10
+            "127.0.0.1",
+            control.CANARY_GATEWAY_PORT,
+            timeout=control.OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS,
         )
         self.assertEqual("GET", connection.request.call_args.args[0])
         self.assertTrue(
@@ -251,7 +253,13 @@ class CandidateControlTests(unittest.TestCase):
             urllib.parse.urlsplit(connection.request.call_args.args[1]).query
         )
         self.assertEqual(
-            ["coding.mutate coding.read coding.session harness.read"], query["scope"]
+            [
+                (
+                    "coding.mutate coding.read coding.session harness.read "
+                    "harness.task.create harness.write"
+                )
+            ],
+            query["scope"],
         )
         connection.close.assert_called_once_with()
 
