@@ -1,0 +1,65 @@
+OBJECT: Candidate-Final temporary OAuth invalid_scope capture diagnostic
+BRANCH: task/final-bootstrap-completion
+BASE_COMMIT: 70b0047adad4e2a0726e773c37c6de25905687d7
+ORIGINAL_SOURCE_GIT_BLOB_SHA1: 1d5f9df03ebd1b5aa0c218b7b4f6618935257059
+CHANGED_FIELD: Candidate-Final _CandidateOAuthBroker authorize and token-refresh invalid_scope paths now emit one bounded credential-free diagnostic line; OAuth scope and refresh semantics remain unchanged until the real scope capture.
+MODIFIED_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\MODIFIED_FILE
+DIFF_FILE: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\DIFF_FILE
+VERIFICATION: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\VERIFICATION.txt
+ROLLBACK: C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\ROLLBACK.sh
+
+BASELINE_COMMAND:
+.venv\Scripts\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\BASELINE_PROBE.py
+BASELINE_INPUT: artifact-local base-70b0047 Candidate-Final glue loaded against a test-only preserved runtime that returns invalid_scope; sentinel state and PKCE values are present only to verify non-emission.
+BASELINE_LITERAL_OUTPUT:
+BASELINE_OAUTH_ERROR=invalid_scope
+BASELINE_DIAGNOSTIC_EMITTED=false
+BASELINE_EXIT_STATUS: 0
+
+MODIFIED_COMMAND:
+.venv\Scripts\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\MODIFIED_PROBE.py
+MODIFIED_INPUT: MODIFIED_FILE loaded against the same test-only retained runtime; one duplicate ordered scope request is rejected as invalid_scope for authorize and token-refresh, while sentinel OAuth material verifies credential-free logging.
+MODIFIED_LITERAL_OUTPUT:
+MODIFIED_OAUTH_ERROR=invalid_scope
+MODIFIED_DIAGNOSTIC_AUTHORIZE=credential-free
+MODIFIED_DIAGNOSTIC_TOKEN_REFRESH=credential-free
+MODIFIED_DIAGNOSTIC_SCOPE_NAME_BOUND=128
+MODIFIED_EXIT_STATUS: 0
+MODIFIED_COMMAND_2:
+.venv\Scripts\python.exe research\final-bootstrap-candidate-final-glue\test_launch_gateway.py
+MODIFIED_INPUT_2: existing Candidate-Final launch, sealed temporary-directory, DCR first-hop, and durable restart regressions.
+MODIFIED_LITERAL_OUTPUT_2:
+Ran 7 tests in 0.074s
+OK
+CANDIDATE_FINAL_OAUTH_RESTART_OK dcr=201 registered=persisted unregistered=400
+MODIFIED_EXIT_STATUS_2: 0
+MODIFIED_COMMAND_3:
+.venv\Scripts\python.exe -m unittest discover -s tests -p 'test_*.py'
+MODIFIED_INPUT_3: complete deterministic repository suite.
+MODIFIED_LITERAL_OUTPUT_3:
+Ran 691 tests in 67.957s
+OK (skipped=1)
+MODIFIED_EXIT_STATUS_3: 0
+MODIFIED_COMMAND_4:
+.venv\Scripts\python.exe -m compileall -q src research\final-bootstrap-candidate-final-glue research\final-bootstrap-candidate-route research\final-bootstrap-handoff-provisioner
+git diff --check -- . ':(exclude)verification/candidate-final-oauth-invalid-scope-diagnostic-70b0047/DIFF_FILE'
+MODIFIED_LITERAL_RESULT_4: no output
+MODIFIED_EXIT_STATUS_4: 0
+MODIFIED_FILE_SHA256: cf14738d860cfe4c8e5ad3f154991467d4be91c19ca43a203d996e0270e2fab0
+MODIFIED_SOURCE_SHA256: cf14738d860cfe4c8e5ad3f154991467d4be91c19ca43a203d996e0270e2fab0
+DIFF_FILE_SHA256: bab2e770d9de4a1e06a59a4026a7499db3ff545259ee6239d206bdb07bc92dcf
+
+ROLLBACK_COMMAND:
+C:\Program Files\Git\bin\bash.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\ROLLBACK.sh
+ROLLBACK_INPUT: artifact-local copy only; neither changed source nor Candidate-Final deployment is touched.
+ROLLBACK_LITERAL_OUTPUT:
+ROLLBACK_RESTORED_BASELINE=70b0047
+ROLLBACK_VERIFY_COMMAND:
+.venv\Scripts\python.exe C:\Users\28294\.codex\worktrees\eee8\harness-gateway-final-bootstrap\verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\BASELINE_PROBE.py
+git hash-object verification\candidate-final-oauth-invalid-scope-diagnostic-70b0047\ROLLBACK_TARGET.py
+ROLLBACK_LITERAL_OUTPUT:
+BASELINE_OAUTH_ERROR=invalid_scope
+BASELINE_DIAGNOSTIC_EMITTED=false
+ROLLBACK_TARGET_GIT_BLOB_SHA1=1d5f9df03ebd1b5aa0c218b7b4f6618935257059
+ROLLBACK_EXIT_STATUS: 0
+RESTORED_BEHAVIOR_STATUS: artifact-local rollback target is byte-identical to base 70b0047 and restores no diagnostic emission; MODIFIED_FILE remains changed.

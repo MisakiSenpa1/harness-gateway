@@ -3512,3 +3512,32 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-23 Candidate-Final temporary invalid-scope capture diagnostic
+
+- The retained Gateway runtime is intentionally not edited.  Candidate-Final
+  wraps only its `begin_authorization` and refresh-token `token` calls after
+  the retained code has already selected `invalid_scope`.
+- Each temporary record has exactly the fixed endpoint kind plus bounded scope
+  names, their sorted unique set, and Candidate-Final's four supported scopes.
+  JSON escaping, item/byte caps, and a one-line stderr record prevent unrelated
+  OAuth fields from entering the deployment log.
+- The wrapper re-raises the original `OAuthError`; diagnostic I/O cannot alter
+  the failure status or cause a successful authorization.  No OAuth scope or
+  refresh semantics have changed yet.
+- The next action is one existing ChatGPT Web reconnect to capture the real
+  no-secret scope shape.  The temporary diagnostic and its probe are removed
+  when the resulting semantic fix and no-secret regression fixture land.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-temporary-invalid-scope-capture-only
+database_schema_changed: false
+gateway_runtime_surface_changed: diagnostic-only
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

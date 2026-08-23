@@ -2577,3 +2577,30 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final temporary invalid-scope capture diagnostic (2026-08-23)
+
+Candidate-Final now has a deployment-only temporary observation at the two
+retained OAuth scope-rejection seams.  Once the retained runtime has selected
+its existing `invalid_scope` response, the wrapper emits one bounded,
+single-line record containing only the endpoint kind, requested scope names,
+their canonical set, and the supported scope set.  The observation never logs
+tokens, authorization codes, PKCE values, cookies, headers, redirect values,
+or request bodies, and an observation failure never changes the retained OAuth
+response.  The diagnostic is awaiting one real ChatGPT reconnect capture; no
+scope semantics, refresh behavior, catalog, authority, CTM, handoff, or
+permanent reference changed in this commit.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-temporary-invalid-scope-capture-only
+database_schema_changed: false
+gateway_runtime_surface_changed: diagnostic-only
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

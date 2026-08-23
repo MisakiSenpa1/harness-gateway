@@ -1,0 +1,166 @@
+diff --git a/research/DEVLOG.md b/research/DEVLOG.md
+index 4bcd176..7fbfea5 100644
+--- a/research/DEVLOG.md
++++ b/research/DEVLOG.md
+@@ -3512,3 +3512,32 @@ review_status: local-development-continuing-to-e4
+ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ ~~~
++
++## 2026-08-23 Candidate-Final temporary invalid-scope capture diagnostic
++
++- The retained Gateway runtime is intentionally not edited.  Candidate-Final
++  wraps only its `begin_authorization` and refresh-token `token` calls after
++  the retained code has already selected `invalid_scope`.
++- Each temporary record has exactly the fixed endpoint kind plus bounded scope
++  names, their sorted unique set, and Candidate-Final's four supported scopes.
++  JSON escaping, item/byte caps, and a one-line stderr record prevent unrelated
++  OAuth fields from entering the deployment log.
++- The wrapper re-raises the original `OAuthError`; diagnostic I/O cannot alter
++  the failure status or cause a successful authorization.  No OAuth scope or
++  refresh semantics have changed yet.
++- The next action is one existing ChatGPT Web reconnect to capture the real
++  no-secret scope shape.  The temporary diagnostic and its probe are removed
++  when the resulting semantic fix and no-secret regression fixture land.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-temporary-invalid-scope-capture-only
++database_schema_changed: false
++gateway_runtime_surface_changed: diagnostic-only
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++~~~
+diff --git a/research/PROJECT_STATE.md b/research/PROJECT_STATE.md
+index 74c62a4..266e15f 100644
+--- a/research/PROJECT_STATE.md
++++ b/research/PROJECT_STATE.md
+@@ -2577,3 +2577,30 @@ implementation_review_status: local-development-continuing-to-e4
+ experiment_eligible: false
+ v4_enabled: false
+ ~~~
++
++## Candidate-Final temporary invalid-scope capture diagnostic (2026-08-23)
++
++Candidate-Final now has a deployment-only temporary observation at the two
++retained OAuth scope-rejection seams.  Once the retained runtime has selected
++its existing `invalid_scope` response, the wrapper emits one bounded,
++single-line record containing only the endpoint kind, requested scope names,
++their canonical set, and the supported scope set.  The observation never logs
++tokens, authorization codes, PKCE values, cookies, headers, redirect values,
++or request bodies, and an observation failure never changes the retained OAuth
++response.  The diagnostic is awaiting one real ChatGPT reconnect capture; no
++scope semantics, refresh behavior, catalog, authority, CTM, handoff, or
++permanent reference changed in this commit.
++
++~~~text
++change_origin: codex-bootstrap
++branch: task/final-bootstrap-completion
++implementation_scope: candidate-final-temporary-invalid-scope-capture-only
++database_schema_changed: false
++gateway_runtime_surface_changed: diagnostic-only
++coding_tools_mcp_modified: false
++deployment_changed: false
++review_status: local-development-continuing-to-e4
++implementation_review_status: local-development-continuing-to-e4
++experiment_eligible: false
++v4_enabled: false
++~~~
+diff --git a/research/final-bootstrap-candidate-final-glue/gateway_runtime.py b/research/final-bootstrap-candidate-final-glue/gateway_runtime.py
+index 1d5f9df..f8693e3 100644
+--- a/research/final-bootstrap-candidate-final-glue/gateway_runtime.py
++++ b/research/final-bootstrap-candidate-final-glue/gateway_runtime.py
+@@ -84,6 +84,63 @@ EXPECTED_RUNTIME_GRANTS_COUNT = 8
+ PUBLIC_ORIGIN = "https://harness.oceanode.space"
+ HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
+ 
++# This diagnostic is deliberately temporary.  It is emitted only when the
++# retained runtime has already selected its normal ``invalid_scope`` result,
++# and carries only bounded OAuth scope names.  It never records opaque OAuth
++# material, request bodies, headers, or redirect values.
++_INVALID_SCOPE_DIAGNOSTIC_EVENT = "OAUTH_INVALID_SCOPE_DIAGNOSTIC"
++_MAX_DIAGNOSTIC_SCOPE_NAMES = 16
++_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES = 128
++
++
++def _diagnostic_scope_payload(
++    *, endpoint_kind: str, values: dict[str, list[str]]
++) -> dict[str, object]:
++    """Build one bounded, credential-free invalid-scope observation."""
++
++    raw_values = values.get("scope")
++    raw_scope = (
++        raw_values[0]
++        if isinstance(raw_values, list)
++        and len(raw_values) == 1
++        and isinstance(raw_values[0], str)
++        else ""
++    )
++    requested = raw_scope.split()
++    names: list[str] = []
++    truncated = len(requested) > _MAX_DIAGNOSTIC_SCOPE_NAMES
++    for scope in requested[:_MAX_DIAGNOSTIC_SCOPE_NAMES]:
++        encoded = scope.encode("ascii", errors="backslashreplace")
++        if len(encoded) > _MAX_DIAGNOSTIC_SCOPE_NAME_BYTES:
++            encoded = encoded[:_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES - 3] + b"..."
++            truncated = True
++        names.append(encoded.decode("ascii"))
++    return {
++        "canonical_requested_scopes": sorted(set(names)),
++        "endpoint_kind": endpoint_kind,
++        "requested_scope_count": len(requested),
++        "requested_scope_names": names,
++        "requested_scope_names_truncated": truncated,
++        "supported_scope_names": list(_RUNTIME.SUPPORTED_SCOPES),
++    }
++
++
++def _emit_invalid_scope_diagnostic(
++    *, endpoint_kind: str, values: dict[str, list[str]]
++) -> None:
++    """Log a single line without altering the selected OAuth failure."""
++
++    try:
++        payload = _diagnostic_scope_payload(endpoint_kind=endpoint_kind, values=values)
++        rendered = json.dumps(
++            payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True
++        )
++        print(_INVALID_SCOPE_DIAGNOSTIC_EVENT + " " + rendered, file=sys.stderr, flush=True)
++    except Exception:
++        # Observability is never permitted to turn the retained fail-closed
++        # OAuth rejection into a different response.
++        return
++
+ 
+ def _load_preserved_runtime() -> Any:
+     if not PRESERVED_RUNTIME_PATH.is_file():
+@@ -338,9 +395,25 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
+             self._registered_redirects = {redirect_uri}
+             try:
+                 return super().begin_authorization(values)
++            except _RUNTIME.OAuthError as exc:
++                if exc.code == "invalid_scope":
++                    _emit_invalid_scope_diagnostic(
++                        endpoint_kind="authorize", values=values
++                    )
++                raise
+             finally:
+                 self._registered_redirects = prior_redirects
+ 
++    def token(self, values: dict[str, list[str]]) -> dict[str, object]:
++        try:
++            return super().token(values)
++        except _RUNTIME.OAuthError as exc:
++            if exc.code == "invalid_scope":
++                _emit_invalid_scope_diagnostic(
++                    endpoint_kind="token-refresh", values=values
++                )
++            raise
++
+ 
+ class _CandidateCodingToolsAdapter(_RUNTIME.CodingToolsAdapter):
+     """Force the sealed loopback factory at the one candidate composition seam."""

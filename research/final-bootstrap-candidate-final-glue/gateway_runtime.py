@@ -84,6 +84,63 @@ EXPECTED_RUNTIME_GRANTS_COUNT = 8
 PUBLIC_ORIGIN = "https://harness.oceanode.space"
 HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
 
+# This diagnostic is deliberately temporary.  It is emitted only when the
+# retained runtime has already selected its normal ``invalid_scope`` result,
+# and carries only bounded OAuth scope names.  It never records opaque OAuth
+# material, request bodies, headers, or redirect values.
+_INVALID_SCOPE_DIAGNOSTIC_EVENT = "OAUTH_INVALID_SCOPE_DIAGNOSTIC"
+_MAX_DIAGNOSTIC_SCOPE_NAMES = 16
+_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES = 128
+
+
+def _diagnostic_scope_payload(
+    *, endpoint_kind: str, values: dict[str, list[str]]
+) -> dict[str, object]:
+    """Build one bounded, credential-free invalid-scope observation."""
+
+    raw_values = values.get("scope")
+    raw_scope = (
+        raw_values[0]
+        if isinstance(raw_values, list)
+        and len(raw_values) == 1
+        and isinstance(raw_values[0], str)
+        else ""
+    )
+    requested = raw_scope.split()
+    names: list[str] = []
+    truncated = len(requested) > _MAX_DIAGNOSTIC_SCOPE_NAMES
+    for scope in requested[:_MAX_DIAGNOSTIC_SCOPE_NAMES]:
+        encoded = scope.encode("ascii", errors="backslashreplace")
+        if len(encoded) > _MAX_DIAGNOSTIC_SCOPE_NAME_BYTES:
+            encoded = encoded[:_MAX_DIAGNOSTIC_SCOPE_NAME_BYTES - 3] + b"..."
+            truncated = True
+        names.append(encoded.decode("ascii"))
+    return {
+        "canonical_requested_scopes": sorted(set(names)),
+        "endpoint_kind": endpoint_kind,
+        "requested_scope_count": len(requested),
+        "requested_scope_names": names,
+        "requested_scope_names_truncated": truncated,
+        "supported_scope_names": list(_RUNTIME.SUPPORTED_SCOPES),
+    }
+
+
+def _emit_invalid_scope_diagnostic(
+    *, endpoint_kind: str, values: dict[str, list[str]]
+) -> None:
+    """Log a single line without altering the selected OAuth failure."""
+
+    try:
+        payload = _diagnostic_scope_payload(endpoint_kind=endpoint_kind, values=values)
+        rendered = json.dumps(
+            payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True
+        )
+        print(_INVALID_SCOPE_DIAGNOSTIC_EVENT + " " + rendered, file=sys.stderr, flush=True)
+    except Exception:
+        # Observability is never permitted to turn the retained fail-closed
+        # OAuth rejection into a different response.
+        return
+
 
 def _load_preserved_runtime() -> Any:
     if not PRESERVED_RUNTIME_PATH.is_file():
@@ -338,8 +395,24 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
             self._registered_redirects = {redirect_uri}
             try:
                 return super().begin_authorization(values)
+            except _RUNTIME.OAuthError as exc:
+                if exc.code == "invalid_scope":
+                    _emit_invalid_scope_diagnostic(
+                        endpoint_kind="authorize", values=values
+                    )
+                raise
             finally:
                 self._registered_redirects = prior_redirects
+
+    def token(self, values: dict[str, list[str]]) -> dict[str, object]:
+        try:
+            return super().token(values)
+        except _RUNTIME.OAuthError as exc:
+            if exc.code == "invalid_scope":
+                _emit_invalid_scope_diagnostic(
+                    endpoint_kind="token-refresh", values=values
+                )
+            raise
 
 
 class _CandidateCodingToolsAdapter(_RUNTIME.CodingToolsAdapter):
