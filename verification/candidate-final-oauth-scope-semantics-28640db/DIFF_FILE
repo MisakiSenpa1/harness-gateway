@@ -370,13 +370,11 @@ index 962718b..5453de2 100644
          )
          connection.close.assert_called_once_with()
  
-
-
-diff --git "a/C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-final-bootstrap\\research\\final-bootstrap-candidate-final-glue\\test_oauth_scope_semantics.py" "b/C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-final-bootstrap\\research\\final-bootstrap-candidate-final-glue\\test_oauth_scope_semantics.py"
+diff --git a/research/final-bootstrap-candidate-final-glue/test_oauth_scope_semantics.py b/research/final-bootstrap-candidate-final-glue/test_oauth_scope_semantics.py
 new file mode 100644
 index 0000000..9f7dee1
 --- /dev/null
-+++ "b/C:\\Users\\28294\\.codex\\worktrees\\eee8\\harness-gateway-final-bootstrap\\research\\final-bootstrap-candidate-final-glue\\test_oauth_scope_semantics.py"
++++ b/research/final-bootstrap-candidate-final-glue/test_oauth_scope_semantics.py
 @@ -0,0 +1,302 @@
 +"""Deterministic, credential-free regression coverage for Candidate-Final OAuth scopes."""
 +
