@@ -3582,3 +3582,40 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-23 Candidate-Final OAuth six-scope public deployment
+
+- Pushed and deployed exact source commit
+  26fe4a969e68de8288c8beebb6da17a248177c82 as isolated
+  candidate-final-26fe4a9.  The deployment staged the source archive and a
+  new sealed worktree/binding only.
+- The new database used SQLite's read-only online backup from the current
+  Candidate-Final.  Its target verification passed schema 9,
+  quick_check=ok, zero foreign-key rows, and nonempty DCR registry; the
+  source database and live WAL/SHM files were not copied or modified.
+- Handoff provisioning, storage, preflight, canary, CORS/discovery,
+  unauthenticated MCP, and the private DCR-restart verifier passed.  The
+  verifier observed a retained registered redirect after restart and rejected
+  a different redirect.
+- Promotion first returned the expired predecessor route to Candidate-B, whose
+  health renewed normally, and then promoted the healthy Final.  Public HTTPS
+  health is ok with authority ready, E4 enabled, and schema 9.  Both public
+  OAuth discovery documents and the public MCP challenge advertise exactly the
+  corrected six scopes.
+- The new Final's executable rollback remains ready; it routes only back to
+  Candidate-B and leaves SQLite unchanged.  No Coding Tools MCP process,
+  configuration, catalog, authority contract, or permanent ref changed.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+deployed_candidate_source_commit: 26fe4a969e68de8288c8beebb6da17a248177c82
+implementation_scope: candidate-final-oauth-six-scope-and-refresh-semantics-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-oauth-only
+coding_tools_mcp_modified: false
+deployment_changed: true
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

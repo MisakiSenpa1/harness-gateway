@@ -2648,3 +2648,43 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final OAuth six-scope public deployment (2026-08-23)
+
+The isolated public Candidate-Final now runs source commit
+26fe4a969e68de8288c8beebb6da17a248177c82 from
+/srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-1995ba3/candidate-final-26fe4a9.
+Its database was created with SQLite's online read-only backup API from the
+previous Candidate-Final, verified with quick_check=ok, no foreign-key rows,
+schema 9, and a nonempty durable DCR registry.  The source database and its
+live WAL files were not copied or changed.
+
+The new sealed handoff provisioned a fresh candidate task/binding.  Canary
+health, storage, CORS/discovery, invalid-bearer MCP behavior, and DCR restart
+all passed before promotion.  Public HTTPS health now returns status=ok,
+authority_ready=true, enable_e4=true, and schema 9; both OAuth discovery
+documents advertise the exact six-name set.  The public unauthenticated MCP
+challenge advertises that same set, and the temporary diagnostic source path is
+absent.  The previous Final was switched through Candidate-B during promotion;
+no Coding Tools MCP process, configuration, catalog, or permanent repository
+reference changed.
+
+The new candidate's executable ROLLBACK.sh is ready and returns the route to
+Candidate-B without copying SQLite.  The remaining end-to-end observation is
+the existing ChatGPT connector's next Reconnect, using its retained DCR record;
+the connector does not need deletion or recreation.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+deployed_candidate_source_commit: 26fe4a969e68de8288c8beebb6da17a248177c82
+implementation_scope: candidate-final-oauth-six-scope-and-refresh-semantics-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-oauth-only
+coding_tools_mcp_modified: false
+deployment_changed: true
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~
