@@ -2721,6 +2721,12 @@ lock, CTM backend mode, confinement, Landlock, rollback route, schema 9, and
 E4 surface remain unchanged.  No permanent ref or Coding Tools MCP state is
 changed by the local source candidate.
 
+The correction retains the project/task principal-HMAC domain boundary: the
+exact task binding is still sealed and compared in full, while the related
+project binding is compared only on its common stable-identity/key/project/
+target/root fields.  A project-binding HMAC is purpose-specific and is not
+interchangeable with the task-binding HMAC.
+
 ~~~text
 change_origin: codex-bootstrap
 branch: task/final-bootstrap-completion

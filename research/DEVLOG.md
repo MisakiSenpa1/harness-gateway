@@ -3644,6 +3644,11 @@ experiment_eligible: false
   bounded health fields without evidence or secret material.  A health read
   does not reopen a prior renewal failure; only a later successful sealed loop
   turn can do so.
+- The post-deployment startup check was corrected to preserve the existing
+  domain separation between the project-binding HMAC and the task-binding
+  HMAC.  It still requires the exact sealed task binding (including its
+  principal HMAC), while the project binding is checked only for its shared
+  stable principal, key ID, target, root, and project fields.
 - Added deterministic no-credential Candidate-Final regression coverage:
   valid/near/expired lifecycle behavior, exact eight-grant facts, persisted
   grant drift, task/project/principal/target/root/family/head mismatches,

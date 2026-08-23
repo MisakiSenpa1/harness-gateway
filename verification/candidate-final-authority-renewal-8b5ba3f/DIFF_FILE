@@ -1,5 +1,5 @@
 diff --git "a/verification\\candidate-final-authority-renewal-8b5ba3f\\ORIGINAL_FILE" "b/verification\\candidate-final-authority-renewal-8b5ba3f\\MODIFIED_FILE"
-index 074c47d..d28420c 100644
+index 074c47d..c0016bd 100644
 --- "a/verification\\candidate-final-authority-renewal-8b5ba3f\\ORIGINAL_FILE"
 +++ "b/verification\\candidate-final-authority-renewal-8b5ba3f\\MODIFIED_FILE"
 @@ -9,8 +9,9 @@ only after the launcher has placed the exact final source archive first on
@@ -65,7 +65,7 @@ index 074c47d..d28420c 100644
  _CANDIDATE_SUPPORTED_SCOPES = (
      "coding.mutate",
      "coding.read",
-@@ -468,64 +491,521 @@ def _candidate_initialize_task(self: object) -> None:
+@@ -468,64 +491,519 @@ def _candidate_initialize_task(self: object) -> None:
          raise RuntimeError("preprovisioned handoff task differs")
  
  
@@ -138,8 +138,6 @@ index 074c47d..d28420c 100644
 +        != sealed_binding.stable_principal_binding_id
 +        or project_binding.principal_binding_hmac_key_id
 +        != sealed_binding.principal_binding_hmac_key_id
-+        or project_binding.principal_binding_hmac_sha256
-+        != sealed_binding.principal_binding_hmac_sha256
 +        or project_binding.execution_target_id != sealed_binding.execution_target_id
 +        or project_binding.workspace_root_sha256 != sealed_binding.workspace_root_sha256
 +    ):
@@ -626,7 +624,7 @@ index 074c47d..d28420c 100644
      return health
  
  
-@@ -844,8 +1324,8 @@ _RUNTIME.CodingToolsAdapter = _CandidateCodingToolsAdapter
+@@ -844,8 +1322,8 @@ _RUNTIME.CodingToolsAdapter = _CandidateCodingToolsAdapter
  _RUNTIME._desired_grants = _runtime_grants
  _RUNTIME.RuntimeConfig.from_env = classmethod(_candidate_runtime_config_from_env)
  _RUNTIME.Runtime._initialize_task = _candidate_initialize_task

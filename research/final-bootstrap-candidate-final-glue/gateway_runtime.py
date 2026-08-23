@@ -560,8 +560,6 @@ def _candidate_sealed_runtime_context(self: object) -> SimpleNamespace:
         != sealed_binding.stable_principal_binding_id
         or project_binding.principal_binding_hmac_key_id
         != sealed_binding.principal_binding_hmac_key_id
-        or project_binding.principal_binding_hmac_sha256
-        != sealed_binding.principal_binding_hmac_sha256
         or project_binding.execution_target_id != sealed_binding.execution_target_id
         or project_binding.workspace_root_sha256 != sealed_binding.workspace_root_sha256
     ):

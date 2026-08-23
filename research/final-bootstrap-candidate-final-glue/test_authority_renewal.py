@@ -362,7 +362,10 @@ class _RenewalState:
             project_id=self.project_id,
             stable_principal_binding_id=self.binding.stable_principal_binding_id,
             principal_binding_hmac_key_id=self.binding.principal_binding_hmac_key_id,
-            principal_binding_hmac_sha256=self.binding.principal_binding_hmac_sha256,
+            # Project- and task-binding HMACs use distinct domain-separated
+            # preimages; their stable identity/key/target/root must agree,
+            # but their digest values are intentionally not interchangeable.
+            principal_binding_hmac_sha256=_sha("candidate-final-project-principal-hmac"),
             execution_target_id=self.target_id,
             workspace_root_sha256=self.root_sha256,
         )
