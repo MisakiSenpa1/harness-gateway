@@ -2688,3 +2688,49 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## Candidate-Final sealed authority renewal recovery (2026-08-23)
+
+The currently isolated Candidate-Final handoff has one pre-existing task,
+authority family, binding, and exact eight-grant runtime lease.  Its former
+candidate-only renewal loop was a no-op, so an expired preprovisioned lease
+correctly failed authority evaluation but could not recover after restart.
+
+The Candidate-Final composition now has one bounded sealed renewal path.  It
+uses a fixed 300-second interval, checks at 900 seconds remaining, and requests
+only a 3,300-second lease.  It derives the family from the existing sealed
+handoff plan digest plus task ID, reconstructs the fixed principal binding,
+recomputes the exact eight runtime grants, and checks the selected lease/head
+and grant facts before any evidence presentation.  The path is not connected to
+OAuth scopes, active catalog/tool discovery, caller input, or runtime
+arguments.
+
+An effective lease is read-only verified.  A near-expiry effective lease may
+only `renew` the identical tuple.  An elapsed active head is first moved by the
+existing trusted expiry-observation transaction, then re-read at its exact new
+head before the only allowed recovery action, `reissue`, presents the identical
+tuple.  Revoked, missing, mismatched, stale, provider-failed, or non-expiry
+lifecycle paths fail closed.  Successful receipts and the post-write head are
+checked for binding/family/current-head and exact eight-grant parity.
+
+Health exposes only `authority_renewal_state`, interval, and threshold; it
+never exposes evidence or credentials.  A loop failure is sticky-fail-closed
+for health reads and is cleared only by a later successful sealed renewal turn.
+The isolated DCR/OAuth six-scope correction, PKCE, redirect validation, catalog
+lock, CTM backend mode, confinement, Landlock, rollback route, schema 9, and
+E4 surface remain unchanged.  No permanent ref or Coding Tools MCP state is
+changed by the local source candidate.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-sealed-authority-renewal-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-authority-renewal-only
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+v4_enabled: false
+~~~

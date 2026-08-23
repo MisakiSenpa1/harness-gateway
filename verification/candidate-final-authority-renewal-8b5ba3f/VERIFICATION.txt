@@ -1,0 +1,44 @@
+BRANCH: task/final-bootstrap-completion
+CHANGED FIELD: Runtime._authority_renewal_loop / Runtime._ensure_authority / health renewal fields
+ARTIFACTS:
+- MODIFIED_FILE: verification/candidate-final-authority-renewal-8b5ba3f/MODIFIED_FILE
+- DIFF_FILE: verification/candidate-final-authority-renewal-8b5ba3f/DIFF_FILE
+- VERIFICATION.txt: verification/candidate-final-authority-renewal-8b5ba3f/VERIFICATION.txt
+- ROLLBACK.sh: verification/candidate-final-authority-renewal-8b5ba3f/ROLLBACK.sh
+
+ORIGINAL_FILE SHA-256: 18903877b95b6543ca48be0646e63d4b38e202270f7d3da64e24b4b384d66753
+MODIFIED_FILE SHA-256: c3d104e77da9e6e79ff5cc0ec170a4e4fa60c7e145b2b91c944f259d26dcd533
+
+BASELINE
+COMMAND:
+python -c "from pathlib import Path; p=Path(r'verification/candidate-final-authority-renewal-8b5ba3f/ORIGINAL_FILE'); text=p.read_text(encoding='utf-8'); assert 'def _candidate_no_authority_renewal' in text; assert 'return None' in text; print('BASELINE_NOOP_RENEWAL_OK')"
+INPUT: ORIGINAL_FILE (SHA-256 above)
+LITERAL OUTPUT: BASELINE_NOOP_RENEWAL_OK
+EXIT STATUS: 0
+RESULT: original Candidate-Final glue contained the no-op renewal loop.
+
+MODIFIED
+COMMAND:
+.venv\Scripts\python.exe research\final-bootstrap-candidate-final-glue\test_authority_renewal.py -v
+INPUT: MODIFIED_FILE-equivalent gateway_runtime.py plus deterministic no-credential test fixtures
+LITERAL OUTPUT/RESULT: Ran 12 tests in 0.974s; OK
+EXIT STATUS: 0
+COMMAND:
+.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
+INPUT: repository offline regression suite
+LITERAL OUTPUT/RESULT: Ran 691 tests in 92.057s; OK (skipped=1)
+EXIT STATUS: 0
+COMMAND:
+.venv\Scripts\python.exe -m compileall -q src tests research\final-bootstrap-candidate-final-glue
+INPUT: modified Candidate-Final glue and repository Python sources
+LITERAL OUTPUT/RESULT: no output
+EXIT STATUS: 0
+RESULT: exact sealed eight-grant verification, thresholded RENEW, expired-head observation then REISSUE, receipt/post-read parity, sticky fail-closed loop health, and SQLite quick/FK/WAL checks passed.
+
+ROLLBACK
+COMMAND:
+Copy-Item -LiteralPath verification\candidate-final-authority-renewal-8b5ba3f\MODIFIED_FILE -Destination verification\candidate-final-authority-renewal-8b5ba3f\rollback-fixture.py -Force; & 'C:\Program Files\Git\bin\sh.exe' verification\candidate-final-authority-renewal-8b5ba3f\ROLLBACK.sh verification\candidate-final-authority-renewal-8b5ba3f\rollback-fixture.py
+INPUT: a separate MODIFIED_FILE copy
+LITERAL OUTPUT: ROLLBACK_SCRIPT_EXIT=0; ROLLBACK_COPY_FIXTURE_OK SHA256=18903877b95b6543ca48be0646e63d4b38e202270f7d3da64e24b4b384d66753
+EXIT STATUS: 0
+RESTORED BEHAVIOR/STATUS: fixture restored the original no-op renewal function and original SHA-256; MODIFIED_FILE remains changed at c3d104e77da9e6e79ff5cc0ec170a4e4fa60c7e145b2b91c944f259d26dcd533.

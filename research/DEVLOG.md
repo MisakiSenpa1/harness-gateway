@@ -3619,3 +3619,49 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-23 Candidate-Final sealed authority renewal recovery
+
+- The isolated Candidate-Final composition had deliberately replaced the
+  retained runtime renewal loop with a no-op.  Its preprovisioned eight-grant
+  lease consequently became ineffective at expiry even though the sealed
+  task, family, binding, and SQLite history remained present.
+- The candidate composition now uses fixed 300-second checks, a 900-second
+  renewal threshold, and a fixed 3,300-second lease lifetime.  It derives the
+  sole family from the existing sealed plan digest and task ID, reconstructs
+  the binding through the existing principal provider, and recomputes only the
+  fixed eight runtime grants.  It rejects a mismatch of task, project,
+  principal, target, root, family, selected head, grant tuple, grant digest,
+  or count before it can present evidence.
+- A valid lease is read-only verified; a near-expiry lease can only use
+  `renew`; an elapsed active lease is first recorded through the trusted
+  expiry-observation transaction, re-read at its new exact head, and then can
+  only use `reissue`.  The presenter and receipt are checked before and after
+  the lifecycle transaction, and no `issue`, new family, grant addition,
+  catalog/OAuth/caller-derived input, or runtime-argument authority path is
+  available.
+- Renewal-loop exceptions leave authority fail-closed and visible through the
+  bounded health fields without evidence or secret material.  A health read
+  does not reopen a prior renewal failure; only a later successful sealed loop
+  turn can do so.
+- Added deterministic no-credential Candidate-Final regression coverage:
+  valid/near/expired lifecycle behavior, exact eight-grant facts, persisted
+  grant drift, task/project/principal/target/root/family/head mismatches,
+  restart, provider failure, expiry-duration survival, real SQLite/provider/
+  presenter `renew` and observed-expiry `reissue`, and SQLite quick/FK/WAL
+  checks.  The local source change is prepared for the existing isolated
+  Candidate-Final only; public deployment is recorded separately after its
+  in-place rollout.
+
+~~~text
+change_origin: codex-bootstrap
+branch: task/final-bootstrap-completion
+implementation_scope: candidate-final-sealed-authority-renewal-only
+database_schema_changed: false
+gateway_runtime_surface_changed: candidate-final-authority-renewal-only
+coding_tools_mcp_modified: false
+deployment_changed: false
+review_status: local-development-continuing-to-e4
+implementation_review_status: local-development-continuing-to-e4
+experiment_eligible: false
+~~~

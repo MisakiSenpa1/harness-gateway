@@ -9,8 +9,9 @@ only after the launcher has placed the exact final source archive first on
   predecessor-policy rebinding;
 * its Coding Tools client is the Candidate-only literal loopback client;
 * its one task and eight runtime grants already exist in SQLite; and
-* startup only verifies that task/authority state.  It never creates a task,
-  transitions a task, or presents authority evidence.
+* startup and its bounded loop verify, renew, or reissue only that exact
+  sealed lease family and exact eight-grant tuple.  They never create a task,
+  transition a task, issue a new family, or expand a grant.
 
 The handoff binding is a non-secret canonical deployment artifact emitted by
 the finite provisioner.  It is not a public Gateway input.
@@ -31,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from handoff_binding import (
     HandoffBinding,
@@ -48,12 +49,16 @@ from candidate_loopback_backend import (
 from harness_gateway.authority import AuthorityEvaluation, AuthorityService, OfflineTrustedAuthorityProvider
 from harness_gateway.core.contracts import (
     AuthorityAction,
+    AuthorityHeadKind,
+    AuthorityReceipt,
     AuthorityResourceKind,
     ProjectAuthorityBinding,
     TaskCapability,
     TaskCapabilityGrant,
     TaskNotFoundError,
     TaskStatus,
+    ToolAuthorizationBlock,
+    ToolAuthorizationInternalReason,
     authority_evidence_id_sha256,
     compute_project_task_create_grant_evidence_id_sha256,
     execution_target_resource_sha256,
@@ -84,6 +89,24 @@ EXPECTED_PUBLIC_TOOL_COUNT = 21
 EXPECTED_RUNTIME_GRANTS_COUNT = 8
 PUBLIC_ORIGIN = "https://harness.oceanode.space"
 HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
+
+# These values are candidate constants, rather than inherited runtime
+# configuration.  The loop is deliberately more frequent than the threshold,
+# and a renewed lease remains strictly below the authority contract's maximum
+# lifetime.  No OAuth scope, catalog result, caller input, or runtime argument
+# participates in either value.
+CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS = 300
+CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS = 900
+CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS = 3300
+
+if not (
+    0
+    < CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS
+    < CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS
+    < CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS
+    < 3600
+):
+    raise RuntimeError("candidate authority renewal bounds are invalid")
 
 _CANDIDATE_SUPPORTED_SCOPES = (
     "coding.mutate",
@@ -468,64 +491,521 @@ def _candidate_initialize_task(self: object) -> None:
         raise RuntimeError("preprovisioned handoff task differs")
 
 
-def _candidate_verify_authority(self: object) -> None:
-    """Read-only verification of the restricted eight-grant authority head."""
+def _candidate_assert_plan_matches_binding(plan: object, binding: HandoffBinding) -> None:
+    """Reject a serving plan that differs from its sealed handoff binding."""
 
-    binding = _binding()
-    with self._authority_lock:
-        with SQLiteStorage(self.config.database_path) as storage:
-            storage.initialize()
-            provider = OfflineTrustedAuthorityProvider(
-                self._authority_provider_id,
-                {self._authority_provider_key_id: self._authority_key},
-            )
-            authority = AuthorityService(
-                storage,
-                clock=_RUNTIME.utc_timestamp,
-                authority_provider=provider,
-                project_id=binding.gateway_project_id,
-                principal_binding_resolver=self._principal_provider.binding_for,
-            )
-            evaluation = authority.evaluate_current_grants(
-                operation_task_id=binding.task_id,
-                required_grants=self.grants,
-            )
-    if not isinstance(evaluation, AuthorityEvaluation):
-        raise RuntimeError("preprovisioned runtime authority is not effective")
-    _canonical, _json, digest, count = task_capability_grant_facts(
-        evaluation.lease.grants, require_nonempty=True
+    pairs = (
+        ("candidate", getattr(plan, "candidate_id", None), binding.candidate_id),
+        ("source", getattr(plan, "gateway_source_commit", None), binding.gateway_source_commit),
+        ("backend source", getattr(plan, "backend_source_commit", None), binding.backend_source_commit),
+        ("backend endpoint", getattr(plan, "backend_endpoint", None), binding.backend_endpoint),
+        ("backend mode", getattr(plan, "backend_mode", None), binding.backend_mode),
+        ("backend workspace path", getattr(plan, "backend_workspace_path", None), binding.backend_workspace_path),
+        ("backend workspace", getattr(plan, "backend_workspace_root", None), binding.backend_workspace_root),
+        ("catalog lock", getattr(plan, "catalog_lock_sha256", None), binding.catalog_lock_sha256),
+        ("catalog", getattr(plan, "catalog_sha256", None), binding.catalog_sha256),
+        ("policy", getattr(plan, "policy_sha256", None), binding.policy_sha256),
+        ("target", getattr(plan, "execution_target_id", None), binding.execution_target_id),
+        ("project", getattr(plan, "gateway_project_id", None), binding.gateway_project_id),
+        ("workspace id", getattr(plan, "workspace_root_id", None), binding.workspace_root_id),
+        ("workspace", getattr(plan, "workspace_root", None), binding.workspace_root),
+        ("worktree branch", getattr(plan, "worktree_branch", None), binding.worktree_branch),
+        ("worktree commit", getattr(plan, "worktree_commit", None), binding.worktree_commit),
+        ("server name", getattr(plan, "server_name", None), binding.server_name),
+        ("server version", getattr(plan, "server_version", None), binding.server_version),
+        ("protocol", getattr(plan, "protocol_version", None), binding.protocol_version),
+        ("public tool count", getattr(plan, "public_tool_count", None), binding.public_tool_count),
+    )
+    if any(observed != expected for _name, observed, expected in pairs):
+        raise RuntimeError("sealed handoff plan differs from runtime binding")
+
+
+def _candidate_sealed_family_id(plan: object, binding: HandoffBinding) -> str:
+    """Derive the one preprovisioned handoff family without consulting state."""
+
+    plan_sha256 = getattr(plan, "plan_sha256", None)
+    if not isinstance(plan_sha256, str) or len(plan_sha256) != 64:
+        raise RuntimeError("sealed handoff plan digest is unavailable")
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            "harness.gateway.final-handoff.bootstrap-family.v1:"
+            + plan_sha256
+            + ":"
+            + binding.task_id,
+        )
+    )
+
+
+def _candidate_sealed_runtime_context(self: object) -> SimpleNamespace:
+    """Reconstruct only the candidate's immutable renewal inputs.
+
+    The family, binding, and grant tuple come from the sealed handoff plan and
+    binding.  In particular, this function never consults OAuth, the catalog,
+    caller arguments, or active wrapper/tool state when deciding authority.
+    """
+
+    handoff_binding = _binding()
+    plan = _handoff_plan()
+    _candidate_assert_plan_matches_binding(plan, handoff_binding)
+    project, project_binding, binding_for_task = _handoff_identity(plan)
+    sealed_binding = binding_for_task(handoff_binding.task_id)
+    if (
+        sealed_binding.project_id != handoff_binding.gateway_project_id
+        or sealed_binding.operation_task_id != handoff_binding.task_id
+        or sealed_binding.execution_target_id != handoff_binding.execution_target_id
+        or sealed_binding.workspace_root_sha256 != handoff_binding.workspace_root_sha256
+        or project_binding.project_id != sealed_binding.project_id
+        or project_binding.stable_principal_binding_id
+        != sealed_binding.stable_principal_binding_id
+        or project_binding.principal_binding_hmac_key_id
+        != sealed_binding.principal_binding_hmac_key_id
+        or project_binding.principal_binding_hmac_sha256
+        != sealed_binding.principal_binding_hmac_sha256
+        or project_binding.execution_target_id != sealed_binding.execution_target_id
+        or project_binding.workspace_root_sha256 != sealed_binding.workspace_root_sha256
+    ):
+        raise RuntimeError("sealed authority binding differs")
+
+    configuration = getattr(self, "config", None)
+    runtime_project = getattr(self, "project", None)
+    resolver = getattr(getattr(self, "_principal_provider", None), "binding_for", None)
+    if (
+        getattr(configuration, "project_id", None) != handoff_binding.gateway_project_id
+        or getattr(configuration, "task_id", None) != handoff_binding.task_id
+        or getattr(configuration, "workspace_root_id", None)
+        != handoff_binding.workspace_root_id
+        or getattr(configuration, "workspace_root", None) != Path(handoff_binding.workspace_root)
+        or getattr(runtime_project, "project_id", None) != handoff_binding.gateway_project_id
+        or getattr(runtime_project, "execution_target_id", None)
+        != handoff_binding.execution_target_id
+        or getattr(runtime_project, "workspace_root_id", None)
+        != handoff_binding.workspace_root_id
+        or getattr(runtime_project, "workspace_root", None)
+        != handoff_binding.workspace_root
+        or getattr(runtime_project, "workspace_root_sha256", None)
+        != handoff_binding.workspace_root_sha256
+        or not callable(resolver)
+        or resolver(handoff_binding.task_id) != sealed_binding
+        or getattr(self, "binding", None) != sealed_binding
+    ):
+        raise RuntimeError("runtime authority binding differs from sealed handoff")
+
+    sealed_grants = _runtime_grants(task_id=handoff_binding.task_id, project=project)
+    _canonical, _json, grants_sha256, grants_count = task_capability_grant_facts(
+        sealed_grants, require_nonempty=True
     )
     if (
-        evaluation.binding != self.binding
-        or evaluation.lease.binding != self.binding
-        or evaluation.lease.grants != self.grants
-        or digest != binding.runtime_required_grants_sha256
-        or count != binding.runtime_required_grants_count
+        getattr(self, "grants", None) != sealed_grants
+        or grants_sha256 != handoff_binding.runtime_required_grants_sha256
+        or grants_count != EXPECTED_RUNTIME_GRANTS_COUNT
+        or grants_count != handoff_binding.runtime_required_grants_count
     ):
-        raise RuntimeError("preprovisioned runtime authority differs")
-    self._authority_ready = True
-    self._authority_last_result = "preprovisioned_verified"
+        raise RuntimeError("runtime grant tuple differs from sealed handoff")
+    return SimpleNamespace(
+        handoff_binding=handoff_binding,
+        plan=plan,
+        project_binding=project_binding,
+        binding=sealed_binding,
+        grants=sealed_grants,
+        grants_sha256=grants_sha256,
+        grants_count=grants_count,
+        family_id=_candidate_sealed_family_id(plan, handoff_binding),
+    )
 
 
-def _candidate_no_authority_renewal(self: object) -> None:
-    """The candidate has no lifecycle writer or background authority renewal."""
+def _candidate_validate_current_authority(
+    context: SimpleNamespace, lease: object, head: object
+) -> None:
+    """Require the exact selected lease/head before a renewal can be proposed."""
 
-    return None
+    _canonical, _json, grants_sha256, grants_count = task_capability_grant_facts(
+        getattr(lease, "grants", ()), require_nonempty=True
+    )
+    if (
+        getattr(lease, "binding", None) != context.binding
+        or getattr(lease, "lease_family_id", None) != context.family_id
+        or getattr(lease, "grants", None) != context.grants
+        or grants_sha256 != context.grants_sha256
+        or grants_count != context.grants_count
+        or getattr(head, "head_kind", None)
+        not in {AuthorityHeadKind.ACTIVE, AuthorityHeadKind.EXPIRED_OBSERVED}
+        or getattr(head, "selected_lease_version_id", None)
+        != getattr(lease, "lease_version_id", None)
+        or getattr(head, "selected_lease_sha256", None)
+        != getattr(lease, "lease_sha256", None)
+        or getattr(head, "selected_lease_version", None)
+        != getattr(lease, "lease_version", None)
+    ):
+        raise RuntimeError("current authority differs from sealed renewal inputs")
+
+
+def _candidate_authority_service(self: object, context: SimpleNamespace, storage: object) -> object:
+    provider = OfflineTrustedAuthorityProvider(
+        self._authority_provider_id,
+        {self._authority_provider_key_id: self._authority_key},
+    )
+    return AuthorityService(
+        storage,
+        clock=_RUNTIME.utc_timestamp,
+        authority_provider=provider,
+        project_id=context.handoff_binding.gateway_project_id,
+        principal_binding_resolver=self._principal_provider.binding_for,
+    )
+
+
+def _candidate_read_authority(
+    authority: object, storage: object, context: SimpleNamespace
+) -> tuple[object, object, AuthorityEvaluation | ToolAuthorizationBlock]:
+    current = storage.read_current_task_authority(context.binding)
+    if current is None:
+        raise RuntimeError("sealed runtime authority head is unavailable")
+    lease, head = current
+    _candidate_validate_current_authority(context, lease, head)
+    evaluation = authority.evaluate_current_grants(
+        operation_task_id=context.handoff_binding.task_id,
+        required_grants=context.grants,
+    )
+    if isinstance(evaluation, AuthorityEvaluation):
+        _candidate_validate_current_authority(context, evaluation.lease, evaluation.head)
+        if (
+            evaluation.binding != context.binding
+            or evaluation.required_grants != context.grants
+            or evaluation.effective_grants != context.grants
+        ):
+            raise RuntimeError("effective authority differs from sealed runtime grants")
+    elif not isinstance(evaluation, ToolAuthorizationBlock):
+        raise RuntimeError("sealed runtime authority evaluation is invalid")
+    return lease, head, evaluation
+
+
+def _candidate_requested_lease_expiry() -> str:
+    """Choose one fixed bounded expiry from the trusted clock only."""
+
+    now = _parse_timestamp(_RUNTIME.utc_timestamp(), "trusted renewal clock")
+    return _canonical_timestamp(
+        now + timedelta(seconds=CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS)
+    )
+
+
+def _candidate_renewal_trace_id(
+    context: SimpleNamespace, action: AuthorityAction, head: object
+) -> str:
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            "harness.gateway.final-handoff.renewal.v1:"
+            + context.plan.plan_sha256
+            + ":"
+            + context.handoff_binding.task_id
+            + ":"
+            + action.value
+            + ":"
+            + str(getattr(head, "head_transition_sha256", "")),
+        )
+    )
+
+
+def _candidate_sealed_presentation(
+    self: object,
+    context: SimpleNamespace,
+    action: AuthorityAction,
+    lease: object,
+    head: object,
+) -> tuple[bytes, str]:
+    """Present exactly one sealed RENEW or REISSUE intent in process memory."""
+
+    if action not in {AuthorityAction.RENEW, AuthorityAction.REISSUE}:
+        raise RuntimeError("candidate renewal action is invalid")
+    _candidate_validate_current_authority(context, lease, head)
+    requested_expiry = _candidate_requested_lease_expiry()
+    presenter = _CandidateHandoffPresentationProducer(
+        candidate_id=context.plan.candidate_id,
+        plan_sha256=context.plan.plan_sha256,
+        provider_id=self._authority_provider_id,
+        provider_key_id=self._authority_provider_key_id,
+        signing_key=self._authority_key,
+        project_binding=context.project_binding,
+        trusted_clock=_RUNTIME.utc_timestamp,
+    )
+    intent = SimpleNamespace(
+        candidate_id=context.plan.candidate_id,
+        plan_sha256=context.plan.plan_sha256,
+        task_id=context.handoff_binding.task_id,
+        binding=context.binding,
+        action=action,
+        lease_family_id=context.family_id,
+        expected_head_transition_sha256=getattr(head, "head_transition_sha256", None),
+        proposed_grants=context.grants,
+        proposed_grants_sha256=context.grants_sha256,
+        proposed_grants_count=context.grants_count,
+        requested_lease_expires_at=requested_expiry,
+    )
+    presentation = presenter.present_authority_change(intent)
+    if not isinstance(presentation, bytes) or not 1 <= len(presentation) <= 32 * 1024:
+        raise RuntimeError("sealed renewal presentation is invalid")
+    return presentation, requested_expiry
+
+
+def _candidate_validate_renewal_receipt(
+    context: SimpleNamespace,
+    action: AuthorityAction,
+    lease: object,
+    head: object,
+    receipt: AuthorityReceipt,
+) -> None:
+    """Reject any accepted lifecycle result that is not an exact same-grant renewal."""
+
+    expected_prior_effective = context.grants if action is AuthorityAction.RENEW else ()
+    if (
+        receipt.action is not action
+        or receipt.lease_family_id != context.family_id
+        or receipt.expected_head_transition_sha256
+        != getattr(head, "head_transition_sha256", None)
+        or receipt.binding != context.binding
+        or receipt.prior_selected_grants != context.grants
+        or receipt.prior_effective_grants != expected_prior_effective
+        or receipt.result_selected_grants != context.grants
+        or receipt.result_effective_grants != context.grants
+        or receipt.proposed_grants != context.grants
+        or receipt.old_lease_sha256 != getattr(lease, "lease_sha256", None)
+        or not isinstance(receipt.new_lease_sha256, str)
+        or receipt.result_selected_lease_sha256 != receipt.new_lease_sha256
+    ):
+        raise RuntimeError("sealed renewal receipt differs from exact runtime grants")
+
+
+def _candidate_observe_expired_head(
+    context: SimpleNamespace,
+    authority: object,
+    storage: object,
+    lease: object,
+    head: object,
+) -> tuple[object, object]:
+    """Commit an exact-head expiry observation before a sealed reissue.
+
+    A direct reissue from an elapsed ``active`` head is accepted by storage,
+    but recording the observed terminal state first makes the recovered head
+    explicit and gives the ensuing presentation the newest exact CAS value.
+    """
+
+    _candidate_validate_current_authority(context, lease, head)
+    if head.head_kind is AuthorityHeadKind.ACTIVE:
+        observed = authority.observe_authority_expiry(
+            context.binding,
+            actor="deployment:" + context.plan.candidate_id,
+            trace_id=_candidate_renewal_trace_id(
+                context, AuthorityAction.OBSERVE_EXPIRY, head
+            ),
+        )
+        if (
+            getattr(observed, "lease_family_id", None) != context.family_id
+            or getattr(observed, "expected_head", None) != head
+            or getattr(observed, "expired_lease_sha256", None)
+            != getattr(lease, "lease_sha256", None)
+        ):
+            raise RuntimeError("sealed expiry observation differs from current authority")
+    elif head.head_kind is not AuthorityHeadKind.EXPIRED_OBSERVED:
+        raise RuntimeError("sealed runtime authority is not recoverable")
+    renewed_lease, renewed_head, _renewed_evaluation = _candidate_read_authority(
+        authority, storage, context
+    )
+    if (
+        renewed_head.head_kind is not AuthorityHeadKind.EXPIRED_OBSERVED
+        or renewed_head.selected_lease_version_id != getattr(lease, "lease_version_id", None)
+        or renewed_head.selected_lease_sha256 != getattr(lease, "lease_sha256", None)
+        or renewed_head.selected_lease_version != getattr(lease, "lease_version", None)
+    ):
+        raise RuntimeError("sealed expiry observation did not produce an expired head")
+    return renewed_lease, renewed_head
+
+
+def _candidate_apply_sealed_transition(
+    self: object,
+    context: SimpleNamespace,
+    authority: object,
+    storage: object,
+    lease: object,
+    head: object,
+    action: AuthorityAction,
+    *,
+    allow_expiry_retry: bool = True,
+) -> AuthorityReceipt:
+    """Apply one exact-head RENEW/REISSUE, with only a bounded expiry retry."""
+
+    presentation, requested_expiry = _candidate_sealed_presentation(
+        self, context, action, lease, head
+    )
+    result = authority.apply_authority_change(
+        presentation,
+        requested_lease_expires_at=requested_expiry,
+        actor="deployment:" + context.plan.candidate_id,
+        trace_id=_candidate_renewal_trace_id(context, action, head),
+    )
+    if isinstance(result, ToolAuthorizationBlock):
+        if (
+            allow_expiry_retry
+            and action is AuthorityAction.RENEW
+            and result.internal_reason is ToolAuthorizationInternalReason.EXPIRED
+        ):
+            retry_lease, retry_head, _evaluation = _candidate_read_authority(
+                authority, storage, context
+            )
+            retry_lease, retry_head = _candidate_observe_expired_head(
+                context, authority, storage, retry_lease, retry_head
+            )
+            return _candidate_apply_sealed_transition(
+                self,
+                context,
+                authority,
+                storage,
+                retry_lease,
+                retry_head,
+                AuthorityAction.REISSUE,
+                allow_expiry_retry=False,
+            )
+        raise RuntimeError("sealed renewal lifecycle transition was rejected")
+    if not isinstance(result, AuthorityReceipt):
+        raise RuntimeError("sealed renewal lifecycle result is invalid")
+    _candidate_validate_renewal_receipt(context, action, lease, head, result)
+    return result
+
+
+def _candidate_mark_authority_state(
+    self: object, *, ready: bool, result: str, renewal_state: str
+) -> None:
+    self._authority_ready = ready
+    self._authority_last_result = result
+    self._authority_renewal_state = renewal_state
+
+
+def _candidate_verify_authority(self: object) -> None:
+    """Read and verify the current sealed runtime lease without mutating it."""
+
+    with self._authority_lock:
+        context = _candidate_sealed_runtime_context(self)
+        with SQLiteStorage(self.config.database_path) as storage:
+            storage.initialize()
+            authority = _candidate_authority_service(self, context, storage)
+            _lease, _head, evaluation = _candidate_read_authority(authority, storage, context)
+        if not isinstance(evaluation, AuthorityEvaluation):
+            raise RuntimeError("sealed runtime authority is not effective")
+        _candidate_mark_authority_state(
+            self,
+            ready=True,
+            result="sealed_verified",
+            renewal_state="verified",
+        )
+
+
+def _candidate_ensure_authority(self: object) -> None:
+    """Verify, renew, or reissue only the one sealed eight-grant lease family."""
+
+    with self._authority_lock:
+        context = _candidate_sealed_runtime_context(self)
+        with SQLiteStorage(self.config.database_path) as storage:
+            storage.initialize()
+            authority = _candidate_authority_service(self, context, storage)
+            lease, head, evaluation = _candidate_read_authority(authority, storage, context)
+            if isinstance(evaluation, AuthorityEvaluation):
+                expires_at = _parse_timestamp(lease.expires_at, "sealed lease expiry")
+                effective_at = _parse_timestamp(
+                    evaluation.authority_time.effective_authority_at,
+                    "effective authority time",
+                )
+                if (expires_at - effective_at).total_seconds() > (
+                    CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS
+                ):
+                    _candidate_mark_authority_state(
+                        self,
+                        ready=True,
+                        result="sealed_verified",
+                        renewal_state="verified",
+                    )
+                    return
+                action = AuthorityAction.RENEW
+            else:
+                # ``AuthorityService`` deliberately redacts terminal reasons
+                # at this public evaluation surface.  The expiry transaction
+                # below is the sole trusted-time proof that an active exact
+                # head may move to the recoverable expired state.
+                lease, head = _candidate_observe_expired_head(
+                    context, authority, storage, lease, head
+                )
+                action = AuthorityAction.REISSUE
+
+            receipt = _candidate_apply_sealed_transition(
+                self, context, authority, storage, lease, head, action
+            )
+            current = storage.read_current_task_authority(context.binding)
+            if current is None:
+                raise RuntimeError("renewed sealed runtime authority is unavailable")
+            renewed_lease, renewed_head = current
+            _candidate_validate_current_authority(context, renewed_lease, renewed_head)
+            if renewed_lease.lease_sha256 != receipt.new_lease_sha256:
+                raise RuntimeError("renewed sealed runtime lease differs from receipt")
+            renewed = authority.evaluate_current_grants(
+                operation_task_id=context.handoff_binding.task_id,
+                required_grants=context.grants,
+            )
+            if not isinstance(renewed, AuthorityEvaluation):
+                raise RuntimeError("renewed sealed runtime authority is not effective")
+            _candidate_validate_current_authority(context, renewed.lease, renewed.head)
+        _candidate_mark_authority_state(
+            self,
+            ready=True,
+            result=("sealed_renewed" if action is AuthorityAction.RENEW else "sealed_reissued"),
+            renewal_state=("renewed" if action is AuthorityAction.RENEW else "reissued"),
+        )
+
+
+def _candidate_authority_renewal_loop(self: object) -> None:
+    """Keep the sealed family alive; a failure remains visible and fail-closed."""
+
+    while True:
+        _RUNTIME.time.sleep(CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS)
+        try:
+            _candidate_ensure_authority(self)
+        except Exception:
+            with self._authority_lock:
+                _candidate_mark_authority_state(
+                    self,
+                    ready=False,
+                    result="sealed_renewal_failed",
+                    renewal_state="failed",
+                )
 
 
 _original_health = _RUNTIME.Runtime.health.fget
 
 
 def _candidate_health(self: object) -> dict[str, object]:
-    try:
-        _candidate_verify_authority(self)
-    except Exception:
-        with self._authority_lock:
-            self._authority_ready = False
-            self._authority_last_result = "preprovisioned_verification_failed"
+    with self._authority_lock:
+        ready = bool(getattr(self, "_authority_ready", False))
+    if ready:
+        try:
+            _candidate_verify_authority(self)
+        except Exception:
+            with self._authority_lock:
+                _candidate_mark_authority_state(
+                    self,
+                    ready=False,
+                    result="sealed_verification_failed",
+                    renewal_state="failed",
+                )
     assert _original_health is not None
     health = _original_health(self)
     health["enable_e4"] = True
+    with self._authority_lock:
+        health["authority_renewal_state"] = getattr(
+            self, "_authority_renewal_state", "uninitialized"
+        )
+    health["authority_renewal_interval_seconds"] = (
+        CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS
+    )
+    health["authority_renewal_threshold_seconds"] = (
+        CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS
+    )
     return health
 
 
@@ -844,8 +1324,8 @@ _RUNTIME.CodingToolsAdapter = _CandidateCodingToolsAdapter
 _RUNTIME._desired_grants = _runtime_grants
 _RUNTIME.RuntimeConfig.from_env = classmethod(_candidate_runtime_config_from_env)
 _RUNTIME.Runtime._initialize_task = _candidate_initialize_task
-_RUNTIME.Runtime._ensure_authority = _candidate_verify_authority
-_RUNTIME.Runtime._authority_renewal_loop = _candidate_no_authority_renewal
+_RUNTIME.Runtime._ensure_authority = _candidate_ensure_authority
+_RUNTIME.Runtime._authority_renewal_loop = _candidate_authority_renewal_loop
 _RUNTIME.Runtime.health = property(_candidate_health)
 _RUNTIME.create_gateway_app = _candidate_create_gateway_app
 
