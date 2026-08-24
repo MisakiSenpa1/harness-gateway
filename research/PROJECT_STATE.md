@@ -3302,3 +3302,43 @@ focused_regressions: 45/45-pass
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## Ninety-day project refresh-family lifetime (2026-08-25)
+
+The Candidate-Final downstream OAuth project refresh-family absolute lifetime
+is now 90 days instead of 14 days. Access tokens remain bounded to 600 seconds,
+the refresh credential remains project-bound and stable, the six-scope contract
+is unchanged, and `offline_access` behavior is unchanged.
+
+Existing active project-bound stable refresh credentials issued under the old
+14-day policy are migrated on their next normal refresh. The migration extends
+only the exact current project refresh record and anchors the new absolute
+expiry to that record's original `issued_at + 90 days`; later refreshes do not
+move the deadline, so the policy is not a sliding or perpetual refresh window.
+Expired legacy credentials are not revived, legacy task-bound migration/replay
+rules remain unchanged, and refresh-family configuration above 90 days is
+rejected fail-closed.
+
+Task-local generation continuity passes 6/6 plus compileall and
+`git diff --check`. Dependency-complete E5 verification passes Candidate
+controller 17/17, OAuth scope semantics 10/10, OAuth generation continuity
+6/6, and wrapper registry 13/13: 46/46 focused tests total.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: ninety-day-project-refresh-family
+access_token_seconds: 600
+refresh_family_seconds: 7776000
+existing_project_refresh_migration: one-time-on-next-refresh
+refresh_family_anchor: original-issued-at-plus-90-days
+sliding_refresh_expiry: false
+legacy_expired_refresh_revived: false
+oauth_scope_contract_changed: false
+oauth_generation_continuity_tests: 6/6-pass
+candidate_controller_tests: 17/17-pass
+oauth_scope_tests: 10/10-pass
+wrapper_registry_tests: 13/13-pass
+focused_regressions: 46/46-pass
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

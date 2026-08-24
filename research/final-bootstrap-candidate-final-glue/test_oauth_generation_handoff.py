@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from candidate_oauth_reauth import (
+    CANDIDATE_REFRESH_FAMILY_SECONDS,
     CandidateOAuthTokenGrantInvalid,
     CandidateOAuthTokenStoreUnavailable,
     CandidatePersistentDownstreamTokenStore,
@@ -17,6 +18,88 @@ from candidate_oauth_reauth import (
 
 
 class OAuthGenerationHandoffTests(unittest.TestCase):
+    def test_project_refresh_family_is_ninety_days_and_old_family_extends_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "gateway.sqlite3"
+            counter = 0
+            now = 1_800_000_000
+
+            def opaque(prefix: str) -> str:
+                nonlocal counter
+                counter += 1
+                return prefix + ("z" * 48) + str(counter)
+
+            def digest(value: str) -> str:
+                return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+            def clock() -> float:
+                return float(now)
+
+            common = {
+                "client_id": "fixed-client",
+                "issuer": "https://harness.example",
+                "audience": "https://harness.example/mcp",
+                "project_id": "project-a",
+                "task_id": "10101010-1010-4010-8010-101010101010",
+                "subject": "chatgpt",
+                "opaque": opaque,
+                "token_digest": digest,
+                "clock": clock,
+            }
+            self.assertEqual(90 * 86_400, CANDIDATE_REFRESH_FAMILY_SECONDS)
+            old_store = CandidatePersistentDownstreamTokenStore(
+                database, refresh_family_seconds=14 * 86_400, **common
+            )
+            issued = old_store.issue(("coding.read", "harness.read"), refreshable=True)
+            refresh_digest = digest(issued["refresh_token"])
+
+            with sqlite3.connect(database) as connection:
+                old_expiry = int(
+                    connection.execute(
+                        "SELECT family_expires_at FROM "
+                        "gateway_candidate_final_downstream_oauth_tokens "
+                        "WHERE token_digest = ?",
+                        (refresh_digest,),
+                    ).fetchone()[0]
+                )
+            self.assertEqual(now + 14 * 86_400, old_expiry)
+
+            upgraded = CandidatePersistentDownstreamTokenStore(database, **common)
+            now += 86_400
+            rotated = upgraded.rotate(
+                issued["refresh_token"], ("coding.read", "harness.read")
+            )
+            self.assertEqual(issued["refresh_token"], rotated["refresh_token"])
+            expected_expiry = 1_800_000_000 + 90 * 86_400
+            with sqlite3.connect(database) as connection:
+                extended_expiry = int(
+                    connection.execute(
+                        "SELECT family_expires_at FROM "
+                        "gateway_candidate_final_downstream_oauth_tokens "
+                        "WHERE token_digest = ?",
+                        (refresh_digest,),
+                    ).fetchone()[0]
+                )
+            self.assertEqual(expected_expiry, extended_expiry)
+
+            now += 10 * 86_400
+            upgraded.rotate(issued["refresh_token"], ("coding.read", "harness.read"))
+            with sqlite3.connect(database) as connection:
+                repeated_expiry = int(
+                    connection.execute(
+                        "SELECT family_expires_at FROM "
+                        "gateway_candidate_final_downstream_oauth_tokens "
+                        "WHERE token_digest = ?",
+                        (refresh_digest,),
+                    ).fetchone()[0]
+                )
+            self.assertEqual(expected_expiry, repeated_expiry)
+
+            with self.assertRaises(CandidateOAuthTokenStoreUnavailable):
+                CandidatePersistentDownstreamTokenStore(
+                    database, refresh_family_seconds=91 * 86_400, **common
+                )
+
     def test_refresh_rotation_keeps_prior_access_until_its_bounded_expiry(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "gateway.sqlite3"

@@ -4041,3 +4041,31 @@ focused_regressions: 45/45-pass
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## 2026-08-25 ninety-day project refresh-family lifetime
+
+- Candidate-Final project-bound refresh families now use a 90-day absolute
+  lifetime; 600-second access tokens, stable project refresh credentials,
+  `offline_access`, and the six business scopes are unchanged.
+- An existing active project refresh issued under the former 14-day policy is
+  extended once on its next normal refresh to `original issued_at + 90 days`.
+  Repeated refreshes preserve that exact deadline instead of sliding it.
+- Legacy task-bound refresh migration/replay behavior is unchanged and expired
+  credentials are not revived. Configuration above 90 days fails closed.
+- Task-local generation continuity passes 6/6 with compileall and
+  `git diff --check`. Dependency-complete E5 verification passes 17/17
+  controller, 10/10 OAuth scope, 6/6 generation continuity, and 13/13 wrapper
+  registry tests (46/46 focused total).
+- Production Coding Tools MCP is unchanged.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: ninety-day-project-refresh-family
+refresh_family_seconds: 7776000
+existing_project_refresh_migration: one-time-on-next-refresh
+refresh_family_anchor: original-issued-at-plus-90-days
+sliding_refresh_expiry: false
+focused_regressions: 46/46-pass
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

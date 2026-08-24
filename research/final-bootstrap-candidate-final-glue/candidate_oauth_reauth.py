@@ -43,7 +43,7 @@ CANDIDATE_OAUTH_BINDING_VERSION = 2
 CANDIDATE_OAUTH_TOKEN_BUSY_TIMEOUT_MS = 5_000
 CANDIDATE_OAUTH_TOKEN_MAX_RECORDS = 512
 CANDIDATE_ACCESS_TOKEN_SECONDS = 600
-CANDIDATE_REFRESH_FAMILY_SECONDS = 14 * 24 * 60 * 60
+CANDIDATE_REFRESH_FAMILY_SECONDS = 90 * 24 * 60 * 60
 
 _MIGRATION_TABLE = "gateway_candidate_final_oauth_migrations"
 _TOKEN_TABLE = "gateway_candidate_final_downstream_oauth_tokens"
@@ -616,7 +616,7 @@ class CandidatePersistentDownstreamTokenStore:
             or type(access_seconds) is not int
             or type(refresh_family_seconds) is not int
             or not 60 <= access_seconds <= 3_600
-            or not 7 * 86_400 <= refresh_family_seconds <= 30 * 86_400
+            or not 7 * 86_400 <= refresh_family_seconds <= 90 * 86_400
         ):
             raise CandidateOAuthTokenStoreUnavailable("token configuration is invalid")
         self._opaque = opaque
@@ -975,6 +975,58 @@ class CandidatePersistentDownstreamTokenStore:
             f"SELECT * FROM {_TOKEN_TABLE} WHERE token_digest = ?", (digest,)
         ).fetchone()
 
+    def _extend_current_project_refresh_family(
+        self, connection: sqlite3.Connection, record: _TokenRecord
+    ) -> _TokenRecord:
+        """One-time extend an older project-bound family to the current bound.
+
+        Historical project refresh credentials may have been issued with the
+        former 14-day absolute family lifetime.  Extend only the exact current
+        project-bound stable refresh record, and anchor the new bound to its
+        original ``issued_at`` so repeated refreshes never create a sliding
+        expiry window.
+        """
+
+        if record.token_kind != "refresh" or record.binding_sha256 != self._binding_sha256:
+            return record
+        if record.expires_at != record.family_expires_at:
+            raise CandidateOAuthTokenStoreUnavailable("project refresh family differs")
+        target_expiry = record.issued_at + self._refresh_family_seconds
+        if target_expiry <= record.family_expires_at:
+            return record
+        extended = self._record(
+            digest=record.token_digest,
+            kind="refresh",
+            scopes=record.scopes,
+            issued_at=record.issued_at,
+            expires_at=target_expiry,
+            family=record.rotation_family_id,
+            family_expires_at=target_expiry,
+            related_access_digest=record.related_access_digest,
+            token_id=None,
+            used_at=record.used_at,
+            revoked_at=record.revoked_at,
+        )
+        changed = connection.execute(
+            f"UPDATE {_TOKEN_TABLE} "
+            "SET expires_at = ?, family_expires_at = ?, record_sha256 = ? "
+            "WHERE token_digest = ? AND expires_at = ? AND family_expires_at = ? "
+            "AND record_sha256 = ? AND binding_sha256 = ?",
+            (
+                extended.expires_at,
+                extended.family_expires_at,
+                extended.record_sha256,
+                record.token_digest,
+                record.expires_at,
+                record.family_expires_at,
+                record.record_sha256,
+                self._binding_sha256,
+            ),
+        )
+        if changed.rowcount != 1:
+            raise CandidateOAuthTokenStoreUnavailable("project refresh family migration failed")
+        return extended
+
     def _legacy_immediate_predecessor_replay_eligible(
         self, connection: sqlite3.Connection, record: _TokenRecord
     ) -> bool:
@@ -1192,6 +1244,8 @@ class CandidatePersistentDownstreamTokenStore:
                     or now >= prior.family_expires_at
                 ):
                     raise CandidateOAuthTokenGrantInvalid("refresh_ineligible")
+                if current_binding:
+                    prior = self._extend_current_project_refresh_family(connection, prior)
                 access_expiry = min(now + self._access_seconds, prior.family_expires_at)
                 if access_expiry <= now:
                     raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
