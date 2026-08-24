@@ -3855,3 +3855,33 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## 2026-08-25 sealed sixth-predecessor legacy refresh bridge
+
+- The existing LineTest conversation still failed after stable project refresh
+  semantics were deployed. Public OAuth audit again showed a refresh attempt
+  with no success event, proving rejection remained inside refresh validation.
+- Read-only database classification mapped the only non-project token binding
+  exactly to Candidate-Final `26fe4a9` task
+  `1427f1bd-b12b-4c29-8de8-6c91b3d873f0`. That family has the same exact six
+  business scopes, 175 consumed records, and one unconsumed record.
+- A new successor reaches `26fe4a9` at sealed predecessor depth six. The
+  verified lineage window therefore increases from four to six; every admitted
+  task still requires canonical predecessor metadata, exact handoff binding,
+  and deployed-workspace verification. The token store rejects a seventh ID.
+- Used legacy refresh credentials remain invalid. Only the remaining unused
+  sealed legacy credential can migrate once into the project binding. Project
+  refresh credentials retain the stable bounded behavior from `00918cb`.
+- Focused suites remain 37/37 green, plus compileall and `git diff --check`.
+  Production Coding Tools MCP remains unchanged.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: sealed-sixth-predecessor-legacy-refresh-bridge
+legacy_lineage_bound: 6
+legacy_used_replay: denied
+focused_regressions: 37/37-pass
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

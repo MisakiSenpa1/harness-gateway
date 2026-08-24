@@ -3025,3 +3025,55 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## Sealed sixth-predecessor legacy refresh bridge (2026-08-25)
+
+After stable project refresh release `00918cb6534d0bf168f2052b02037865596d5bea`
+was promoted, the pre-existing LineTest conversation still reached the public
+token endpoint as `grant_type=refresh_token` but did not produce a
+`token_success` audit. Read-only token-store evidence showed exactly two binding
+families. The current project-bound v2 digest is
+`03a314ea8b8622819276e20fb831708711f04cd8d05addd6356cd3031874455a`.
+The second digest,
+`648358fab193bdc4348eee2cfc47719589fb4b2bb4bc5e7789c8aa93ce2e9dfe`,
+maps exactly to historical task `1427f1bd-b12b-4c29-8de8-6c91b3d873f0`, whose
+sealed deployment is Candidate-Final `26fe4a9`.
+
+That historical family has the same exact six business scopes as the current
+connector family and remains inside its original bounded refresh-family expiry.
+It contains 175 already-consumed refresh records and exactly one unconsumed
+record. Consumed legacy records remain terminal and are not revived. The only
+compatibility change is to extend the fully verified predecessor-lineage bound
+from four to six generations, which is the exact depth needed for a new
+successor to reach `26fe4a9` after accounting for `00918cb`, `0436059`,
+`f45995f`, `efe5993`, and `bfd5e8f` ahead of it.
+
+Every legacy task admitted by that bound is still derived from canonical
+`predecessor.json`, checked against the predecessor Candidate's sealed
+`handoff-binding.json`, and verified against its deployed workspace before the
+task ID enters the migration allow-set. The token store independently rejects
+more than six legacy task IDs. Legacy refresh remains one-time migration only;
+project-bound refresh remains stable until its existing family expiry.
+
+Focused verification remains green: OAuth scope 8/8, refresh/generation
+continuity 3/3, Candidate controller 13/13, wrapper registry 13/13, compileall,
+and `git diff --check`.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: sealed-sixth-predecessor-legacy-refresh-bridge
+historical_candidate: candidate-final-26fe4a9
+historical_task_id: 1427f1bd-b12b-4c29-8de8-6c91b3d873f0
+historical_refresh_scopes: exact-six-scope
+historical_unused_refresh_records: 1
+historical_used_refresh_records: 175-terminal
+legacy_lineage_bound: 6
+legacy_used_replay: denied
+oauth_scope_tests: 8/8-pass
+oauth_generation_continuity_tests: 3/3-pass
+candidate_controller_tests: 13/13-pass
+wrapper_registry_tests: 13/13-pass
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

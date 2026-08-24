@@ -605,7 +605,7 @@ class CandidatePersistentDownstreamTokenStore:
         self._subject = self._text(subject, 256)
         if (
             not isinstance(legacy_task_ids, tuple)
-            or len(legacy_task_ids) > 4
+            or len(legacy_task_ids) > 6
             or len(set(legacy_task_ids)) != len(legacy_task_ids)
         ):
             raise CandidateOAuthTokenStoreUnavailable("legacy token binding is invalid")

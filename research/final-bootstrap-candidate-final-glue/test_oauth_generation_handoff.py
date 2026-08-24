@@ -11,6 +11,7 @@ from pathlib import Path
 
 from candidate_oauth_reauth import (
     CandidateOAuthTokenGrantInvalid,
+    CandidateOAuthTokenStoreUnavailable,
     CandidatePersistentDownstreamTokenStore,
 )
 
@@ -132,7 +133,14 @@ class OAuthGenerationHandoffTests(unittest.TestCase):
             successor = CandidatePersistentDownstreamTokenStore(
                 database,
                 task_id=successor_task,
-                legacy_task_ids=(legacy_task,),
+                legacy_task_ids=(
+                    "lineage-1",
+                    "lineage-2",
+                    "lineage-3",
+                    "lineage-4",
+                    "lineage-5",
+                    legacy_task,
+                ),
                 **common,
             )
             self.assertEqual({"active": False}, successor.introspect(issued["access_token"]))
@@ -166,6 +174,22 @@ class OAuthGenerationHandoffTests(unittest.TestCase):
                 migrated["refresh_token"], ("coding.read", "harness.read")
             )
             self.assertEqual(migrated["refresh_token"], reused["refresh_token"])
+
+            with self.assertRaises(CandidateOAuthTokenStoreUnavailable):
+                CandidatePersistentDownstreamTokenStore(
+                    database,
+                    task_id=future_task,
+                    legacy_task_ids=(
+                        "lineage-1",
+                        "lineage-2",
+                        "lineage-3",
+                        "lineage-4",
+                        "lineage-5",
+                        legacy_task,
+                        "lineage-overflow",
+                    ),
+                    **common,
+                )
 
     def test_historical_used_project_refresh_remains_usable_for_old_window(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

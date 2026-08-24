@@ -190,7 +190,7 @@ def _candidate_legacy_oauth_task_ids() -> tuple[str, ...]:
     result: list[str] = []
     descriptor = PREDECESSOR_PATH
     seen_candidates: set[str] = set()
-    for _depth in range(4):
+    for _depth in range(6):
         if not descriptor.is_file():
             break
         try:
