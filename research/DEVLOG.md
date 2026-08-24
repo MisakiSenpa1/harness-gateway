@@ -3917,3 +3917,31 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## 2026-08-25 refresh empty-scope compatibility
+
+- Public `9898dfe` audit showed the stale LineTest request reached
+  `grant_type=refresh_token` but never entered token-store failure/success
+  logging. The remaining branch is the explicit refresh `scope` parser.
+- Refresh requests with a present but empty `scope` now inherit the exact scope
+  tuple already stored on the presented refresh credential, the same authority
+  result as omitting the optional parameter. New authorization requests still
+  reject empty scope, and nonempty refresh scopes remain closed-set parsed and
+  exact-grant checked.
+- Parser failures emit only shape metadata (counts/markers), never the raw scope
+  value. Successful parsing emits only `omitted`, `empty_as_omitted`, or
+  `explicit` mode.
+- Focused verification is 40/40: OAuth scope 10/10, refresh/generation 4/4,
+  Candidate controller 13/13, wrapper registry 13/13, plus compileall and
+  `git diff --check`. Production Coding Tools MCP remains unchanged.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: refresh-empty-scope-compatibility
+focused_regressions: 40/40-pass
+empty_refresh_scope: inherit-exact-stored-grant
+scope_failure_audit: non-secret-shape-only
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

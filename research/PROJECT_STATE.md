@@ -3125,3 +3125,46 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## Refresh endpoint empty-scope compatibility and parser audit (2026-08-25)
+
+After `9898dfe6ee98a59e027341c58eb729fbadb75270` was promoted, the existing
+LineTest conversation still returned account-connect 400. The public audit
+contained `token_attempt` for `grant_type=refresh_token` but neither
+`token_failure` from the token store nor `token_success`. The only remaining
+branch between those events is refresh-request scope parsing, proving the
+request fails before the stored refresh credential is inspected.
+
+Refresh endpoint semantics now treat an explicitly present empty `scope`
+parameter exactly like an omitted refresh scope: the server reloads the exact
+scope tuple already bound to the presented refresh credential. This cannot
+expand or narrow authority and does not change authorization-endpoint parsing;
+an empty scope remains invalid for a new authorization request. Any nonempty
+refresh scope still uses the closed six-business-scope plus `offline_access`
+parser and is still required to equal the stored grant at rotation time.
+
+For nonempty parser failures, Candidate-Final emits only non-secret shape facts:
+token count, duplicate count, recognized count, empty-part presence, and the
+`offline_access` marker. The raw scope value is never logged. Successful
+refresh parsing emits only mode `omitted`, `empty_as_omitted`, or `explicit`.
+
+Focused verification passes OAuth scope semantics 10/10, refresh/generation
+continuity 4/4, Candidate controller 13/13, wrapper registry 13/13, compileall,
+and `git diff --check`.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: refresh-empty-scope-compatibility
+empty_refresh_scope: inherit-exact-stored-grant
+empty_authorization_scope: still-invalid
+nonempty_refresh_scope: closed-set-plus-exact-grant
+scope_failure_audit: non-secret-shape-only
+oauth_scope_tests: 10/10-pass
+oauth_generation_continuity_tests: 4/4-pass
+candidate_controller_tests: 13/13-pass
+wrapper_registry_tests: 13/13-pass
+focused_regressions: 40/40-pass
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

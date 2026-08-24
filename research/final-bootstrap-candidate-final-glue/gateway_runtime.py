@@ -811,11 +811,47 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
         if not isinstance(self._downstream_tokens, _CandidateDownstreamTokenStore):
             raise RuntimeError("Candidate-Final token store differs")
         if "scope" in values:
-            scopes, _refresh_marker = _candidate_scope_request(
-                _RUNTIME._single(values, "scope", required=False)
-            )
+            raw_scope = _RUNTIME._single(values, "scope", required=False)
+            if raw_scope == "":
+                scopes = self._downstream_tokens.refresh_scopes(refresh)
+                _candidate_oauth_audit(
+                    "refresh_scope",
+                    grant_type=grant_type,
+                    mode="empty_as_omitted",
+                )
+            else:
+                scope_parts = raw_scope.split(" ")
+                try:
+                    scopes, _refresh_marker = _candidate_scope_request(raw_scope)
+                except _RUNTIME.OAuthError as exc:
+                    _candidate_oauth_audit(
+                        "token_failure",
+                        duplicate_count=len(scope_parts) - len(set(scope_parts)),
+                        empty_part=any(part == "" for part in scope_parts),
+                        grant_type=grant_type,
+                        offline_access_present="offline_access" in scope_parts,
+                        reason=exc.code,
+                        recognized_count=sum(
+                            part in _CANDIDATE_OAUTH_SCOPES for part in scope_parts
+                        ),
+                        stage="scope_parse",
+                        token_count=len(scope_parts),
+                    )
+                    raise
+                _candidate_oauth_audit(
+                    "refresh_scope",
+                    grant_type=grant_type,
+                    mode="explicit",
+                    offline_access_present="offline_access" in scope_parts,
+                    token_count=len(scope_parts),
+                )
         else:
             scopes = self._downstream_tokens.refresh_scopes(refresh)
+            _candidate_oauth_audit(
+                "refresh_scope",
+                grant_type=grant_type,
+                mode="omitted",
+            )
         result = self._downstream_tokens.rotate(refresh, scopes)
         _candidate_oauth_audit(
             "token_success",

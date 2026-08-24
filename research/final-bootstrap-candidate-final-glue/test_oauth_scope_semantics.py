@@ -327,6 +327,52 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
         self.assertEqual("coding.read harness.read", rotated["scope"])
         self.assertEqual(refresh, rotated["refresh_token"])
 
+    def test_refresh_endpoint_treats_explicit_empty_scope_as_omitted(self) -> None:
+        issued = self.tokens.issue(("coding.read", "harness.read"))
+        refresh = issued["refresh_token"]
+        broker = self.module._CandidateOAuthBroker(self.config, object(), self.tokens)
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            rotated = broker.token(
+                {
+                    "client_id": [self.module._RUNTIME.DOWNSTREAM_CLIENT_ID],
+                    "grant_type": ["refresh_token"],
+                    "refresh_token": [refresh],
+                    "scope": [""],
+                }
+            )
+        audit = captured.getvalue()
+        self.assertIn('"event":"refresh_scope"', audit)
+        self.assertIn('"mode":"empty_as_omitted"', audit)
+        self.assertNotIn(refresh, audit)
+        self.assertEqual("coding.read harness.read", rotated["scope"])
+        self.assertEqual(refresh, rotated["refresh_token"])
+
+    def test_refresh_scope_parse_failure_audit_exposes_shape_not_value(self) -> None:
+        issued = self.tokens.issue(("coding.read", "harness.read"))
+        refresh = issued["refresh_token"]
+        broker = self.module._CandidateOAuthBroker(self.config, object(), self.tokens)
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            self._assert_oauth_error(
+                lambda: broker.token(
+                    {
+                        "client_id": [self.module._RUNTIME.DOWNSTREAM_CLIENT_ID],
+                        "grant_type": ["refresh_token"],
+                        "refresh_token": [refresh],
+                        "scope": ["private-unknown-scope"],
+                    }
+                ),
+                "invalid_scope",
+            )
+        audit = captured.getvalue()
+        self.assertIn('"stage":"scope_parse"', audit)
+        self.assertIn('"reason":"invalid_scope"', audit)
+        self.assertIn('"recognized_count":0', audit)
+        self.assertIn('"token_count":1', audit)
+        self.assertNotIn("private-unknown-scope", audit)
+        self.assertNotIn(refresh, audit)
+
     def test_temporary_diagnostic_is_absent(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")
         self.assertNotIn("OAUTH_INVALID_SCOPE_DIAGNOSTIC", source)
