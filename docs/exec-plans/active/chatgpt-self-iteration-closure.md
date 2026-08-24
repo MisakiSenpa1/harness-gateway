@@ -1,0 +1,72 @@
+# ChatGPT Web Self-Iteration Closure
+
+Status: accepted by current user instruction
+
+Date: 2026-08-24
+
+## Goal
+
+Close the current ChatGPT Web development loop without adding a second model
+loop or changing the production Coding Tools MCP service:
+
+`Harness edit -> deterministic tests -> Git commit/push -> isolated Candidate
+-> dependency-complete acceptance -> promote or rollback`.
+
+## Frozen architecture
+
+- ChatGPT Web remains the sole reasoning/decision Agent.
+- Harness Gateway remains the sole positive runtime policy authority.
+- Coding Tools MCP remains the sole coding execution backend.
+- Direct Coding Tools remains the ADR-0001 rescue/release-executor channel and
+  is not used for ordinary source-file writes.
+- V4 delegation remains disabled.
+
+## Source and Git closure
+
+- Tracked source-file changes use only Harness `coding_apply_patch`.
+- The existing E4 `coding_exec_command` may execute a bounded Git metadata
+  closure (`git add`, `git commit`, `git push`) for the exact task worktree.
+  This does not add a Gateway Git implementation; Git remains executed by
+  Coding Tools MCP under the existing process capability and workspace fence.
+- No shell redirection, generated source rewrite, `sed`, `perl -pi`, or other
+  source-file mutation is permitted in the Git closure command.
+- Commit and push must occur only after focused tests, compile checks,
+  `git diff --check`, complete diff review, and status review pass.
+
+## Test closure
+
+- `research/self_iteration_test_runner.py` is the canonical repository test
+  entry. It uses only the standard library and forces the candidate worktree's
+  `src/` ahead of any interpreter-installed Harness package while preserving
+  the repository root for test helper imports.
+- The task-local system Python is the mandatory pre-commit deterministic
+  environment for tests whose accepted dependency surface is available there.
+- Missing third-party packages are an environment limitation, never silently
+  repaired through unreviewed task workload network access.
+- Dependency-complete tests execute at the isolated Candidate acceptance gate
+  using the already reviewed E5 runtime environment. A Candidate cannot be
+  promoted unless those tests pass.
+
+## Candidate and release closure
+
+- A release is identified by one full Git commit SHA on
+  `task/chatgpt-self-iteration-handoff` and the matching pushed bare-repository
+  ref. No dirty worktree is a release input.
+- Candidate materialization uses an isolated `candidate-final-<sha>` / matching
+  worktree identity and does not modify the production Coding Tools MCP.
+- Acceptance must include source preflight, storage integrity, mTLS validity,
+  OAuth discovery, unauthenticated MCP behavior, dependency-complete focused
+  regressions, canary health, and public-route rollback evidence.
+- Promotion is fail-closed: a failed Candidate restores the prior known-good
+  public route. No permanent ref is moved by deployment control.
+- For this closure bootstrap, ChatGPT Web may use the retained direct Coding
+  Tools channel to execute the deployment-only Candidate controller outside
+  the task workspace. This is an explicit ADR-0001 rescue/release operation,
+  not a source-development path and not a Codex dependency.
+
+## Completion condition
+
+The loop is complete when one commit produced from the Harness-owned worktree
+is pushed, its Candidate passes the complete acceptance gate, the public route
+is healthy after promotion (or the prior route is proven restored on failure),
+and the same ChatGPT Harness connection can read the resulting project state.

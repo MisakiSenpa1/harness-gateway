@@ -27,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from mtls_lifecycle import MTLSLifecycleError, active_bundle, restore_generation, rotate_bundle
+
 
 ROOT = Path(__file__).resolve().parent
 E5_ROOT = ROOT.parent
@@ -56,6 +58,12 @@ EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d
 EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
 KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256 = "219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd"
 OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS = 20
+
+
+def _mtls_root() -> Path:
+    """Return Candidate-Final-owned mTLS state, never Candidate-B material."""
+
+    return ROOT / "data" / "mtls"
 
 
 def _source_paths() -> tuple[Path, Path, Path]:
@@ -269,6 +277,7 @@ def _assert_final_health(report: dict[str, object]) -> None:
         "database_reachable": True,
         "database_schema_version": 9,
         "enable_e4": True,
+        "introspection_mtls_state": "valid",
         "journal_mode": "wal",
         "status": "ok",
         "task_id": binding.task_id,
@@ -276,6 +285,13 @@ def _assert_final_health(report: dict[str, object]) -> None:
     observed = {key: report.get(key) for key in expected}
     if observed != expected:
         raise RuntimeError("candidate final health fingerprint differs")
+    expires_in = report.get("introspection_mtls_expires_in_seconds")
+    if (
+        isinstance(expires_in, bool)
+        or not isinstance(expires_in, int)
+        or not 1 <= expires_in <= 367 * 24 * 60 * 60
+    ):
+        raise RuntimeError("candidate final mTLS health differs")
 
 
 def _port_free(host: str, port: int) -> None:
@@ -338,6 +354,10 @@ def stop(*, require_healthy: bool = True) -> None:
 
 def start(*, gateway_port: int, introspection_port: int) -> dict[str, object]:
     binding = _assert_materialized()
+    # Validate the one atomically selected Candidate-Final generation before a
+    # serving child is spawned.  This keeps expired or mixed credentials from
+    # presenting a superficially healthy Gateway that fails all bearer calls.
+    active_bundle(_mtls_root())
     ROOT.joinpath("run").mkdir(mode=0o700, exist_ok=True)
     ROOT.joinpath("logs").mkdir(mode=0o700, exist_ok=True)
     prior = _pid()
@@ -397,6 +417,60 @@ def start(*, gateway_port: int, introspection_port: int) -> dict[str, object]:
     except Exception:
         pass
     raise RuntimeError("candidate final health timed out")
+
+
+def rotate_mtls() -> None:
+    """Rotate only Candidate-Final's complete mTLS generation and restart it.
+
+    The controller first stages and atomically publishes a fully validated
+    generation while the already-loaded process remains intact, then restarts
+    Candidate-Final on the same ports.  A failed replacement restores a prior
+    valid pointer; a first-generation failure after stop uses the existing
+    Candidate-B rollback route.  It never changes SQLite, OAuth registrations,
+    or Coding Tools MCP.
+    """
+
+    if _pid() is None:
+        rotate_bundle(_mtls_root())
+        return
+    metadata = _run_metadata()
+    gateway_port = int(metadata["gateway_port"])
+    introspection_port = int(metadata["introspection_port"])
+    prior_generation: str | None = None
+    try:
+        prior_generation = active_bundle(_mtls_root()).generation
+    except MTLSLifecycleError:
+        pass
+    stopped = False
+    try:
+        rotate_bundle(_mtls_root())
+        stop(require_healthy=False)
+        stopped = True
+        report = start(
+            gateway_port=gateway_port,
+            introspection_port=introspection_port,
+        )
+        _assert_final_health(report)
+    except Exception as exc:
+        restored = False
+        if stopped and prior_generation is not None:
+            try:
+                restore_generation(_mtls_root(), prior_generation)
+                restored_report = start(
+                    gateway_port=gateway_port,
+                    introspection_port=introspection_port,
+                )
+                _assert_final_health(restored_report)
+                restored = True
+            except Exception:
+                pass
+        if stopped and not restored and gateway_port == PUBLIC_GATEWAY_PORT:
+            try:
+                _candidate_b_control("start-public")
+                _candidate_b_health()
+            except Exception:
+                pass
+        raise RuntimeError("candidate final mTLS rotation failed") from exc
 
 
 def stage_database() -> None:
@@ -588,7 +662,7 @@ def cors_and_discovery() -> None:
     )
     authorization = json.loads(authorization_body.decode("utf-8"))
     protected = json.loads(protected_body.decode("utf-8"))
-    scopes = [
+    resource_scopes = [
         "coding.mutate",
         "coding.read",
         "coding.session",
@@ -596,14 +670,19 @@ def cors_and_discovery() -> None:
         "harness.task.create",
         "harness.write",
     ]
+    authorization_scopes = resource_scopes + ["offline_access"]
     if (
         authorization_status != 200
         or protected_status != 200
-        or authorization.get("scopes_supported") != scopes
-        or protected.get("scopes_supported") != scopes
+        or authorization.get("scopes_supported") != authorization_scopes
+        or protected.get("scopes_supported") != resource_scopes
     ):
         raise RuntimeError("candidate final OAuth discovery differs")
-    print("CANDIDATE_FINAL_CORS_DISCOVERY_OK scopes=" + ",".join(scopes))
+    print(
+        "CANDIDATE_FINAL_CORS_DISCOVERY_OK resource_scopes="
+        + ",".join(resource_scopes)
+        + " oauth_marker=offline_access"
+    )
 
 
 def unauthenticated_mcp() -> None:
@@ -894,6 +973,7 @@ def main() -> int:
             "failure-isolation",
             "promote",
             "rollback",
+            "rotate-mtls",
         ),
     )
     args = parser.parse_args()
@@ -937,6 +1017,9 @@ def main() -> int:
         promote()
     elif args.command == "rollback":
         rollback()
+    elif args.command == "rotate-mtls":
+        rotate_mtls()
+        print("CANDIDATE_FINAL_MTLS_ROTATED=1")
     return 0
 
 

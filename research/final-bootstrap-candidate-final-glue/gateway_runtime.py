@@ -18,6 +18,8 @@ the finite provisioner.  It is not a public Gateway input.
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import hmac
 import importlib.util
@@ -27,11 +29,14 @@ import re
 import secrets
 import sys
 import threading
+import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable
-from uuid import uuid4
+from typing import Any, Callable, Mapping
+from urllib.parse import parse_qs, urlsplit
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from handoff_binding import (
     HandoffBinding,
@@ -44,16 +49,35 @@ from candidate_loopback_backend import (
     candidate_manifest_client_factory,
     install_candidate_loopback_route,
 )
+from ctm_http_session_lifecycle import (
+    CandidateSessionOwningAdapterMixin,
+    CandidateSessionRuntimeRegistry,
+    cleanup_guarded_client_factory,
+    install_cleanup_atexit,
+    install_transport_cleanup,
+)
+from candidate_oauth_reauth import (
+    CandidateOAuthTokenGrantInvalid,
+    CandidateOAuthTokenStoreUnavailable,
+    CandidateOAuthTransportError,
+    CandidateOAuthUpstreamTransport,
+    CandidatePersistentDownstreamTokenStore,
+    OAUTH_WHOLE_OPERATION_TIMEOUT_SECONDS,
+)
 
 from harness_gateway.authority import AuthorityEvaluation, AuthorityService, OfflineTrustedAuthorityProvider
 from harness_gateway.core.contracts import (
     AuthorityAction,
+    AuthorityHeadKind,
+    AuthorityReceipt,
     AuthorityResourceKind,
     ProjectAuthorityBinding,
     TaskCapability,
     TaskCapabilityGrant,
     TaskNotFoundError,
     TaskStatus,
+    ToolAuthorizationBlock,
+    ToolAuthorizationInternalReason,
     authority_evidence_id_sha256,
     compute_project_task_create_grant_evidence_id_sha256,
     execution_target_resource_sha256,
@@ -66,6 +90,8 @@ from harness_gateway.ingress import (
     DownstreamOAuthRegistryStorageError,
     DownstreamOAuthRegistryValidationError,
 )
+import harness_gateway.ingress as _INGRESS
+import harness_gateway.ingress.service as _INGRESS_SERVICE
 from harness_gateway.ingress import mcp_sdk as _MCP_SDK
 from harness_gateway.storage import SQLiteStorage
 
@@ -85,6 +111,52 @@ EXPECTED_RUNTIME_GRANTS_COUNT = 8
 PUBLIC_ORIGIN = "https://harness.oceanode.space"
 HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
 
+CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS = 300
+CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS = 900
+CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS = 3300
+INTROSPECTION_MTLS_EXPIRING_SOON_SECONDS = 7 * 24 * 60 * 60
+INTROSPECTION_MTLS_MAX_VALIDITY_SECONDS = 367 * 24 * 60 * 60
+
+if not (
+    0
+    < CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS
+    < CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS
+    < CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS
+    < 3600
+):
+    raise RuntimeError("candidate authority renewal bounds are invalid")
+
+
+def _candidate_mtls_remaining_seconds() -> int:
+    raw = os.environ.get("INTROSPECTION_MTLS_NOT_AFTER_EPOCH")
+    if raw is None or not raw.isascii() or not raw.isdecimal():
+        raise RuntimeError("Candidate-Final mTLS expiry is unavailable")
+    expires_at = int(raw)
+    remaining = expires_at - int(time.time())
+    if expires_at <= 0 or remaining > INTROSPECTION_MTLS_MAX_VALIDITY_SECONDS:
+        raise RuntimeError("Candidate-Final mTLS expiry is invalid")
+    return max(0, remaining)
+
+
+def _candidate_mtls_health() -> dict[str, int | str]:
+    try:
+        remaining = _candidate_mtls_remaining_seconds()
+    except RuntimeError:
+        return {
+            "introspection_mtls_state": "invalid",
+            "introspection_mtls_expires_in_seconds": 0,
+        }
+    if remaining == 0:
+        state = "expired"
+    elif remaining <= INTROSPECTION_MTLS_EXPIRING_SOON_SECONDS:
+        state = "expiring_soon"
+    else:
+        state = "valid"
+    return {
+        "introspection_mtls_state": state,
+        "introspection_mtls_expires_in_seconds": remaining,
+    }
+
 _CANDIDATE_SUPPORTED_SCOPES = (
     "coding.mutate",
     "coding.read",
@@ -93,25 +165,32 @@ _CANDIDATE_SUPPORTED_SCOPES = (
     "harness.task.create",
     "harness.write",
 )
+_CANDIDATE_OAUTH_SCOPES = _CANDIDATE_SUPPORTED_SCOPES + ("offline_access",)
 
 
-def _candidate_scope_tuple(value: str) -> tuple[str, ...]:
+def _candidate_scope_request(value: str) -> tuple[tuple[str, ...], bool]:
     """Parse one explicit Candidate-Final OAuth scope set fail-closed.
 
-    These six names are the exact union already published by the frozen E4
-    descriptors: the Coding Tools scopes plus the two Gateway-local write
-    scopes.  OAuth scopes remain ingress claims only; they neither create nor
-    expand task capability authority.
+    The six business names remain the exact E4 union. offline_access is only
+    an OAuth refreshability marker and is never passed to MCP ingress, tool
+    descriptors, or task capability authority.
     """
 
     scopes = tuple(sorted(value.split(" ")))
     if (
         not scopes
         or len(set(scopes)) != len(scopes)
-        or not set(scopes).issubset(_CANDIDATE_SUPPORTED_SCOPES)
+        or not set(scopes).issubset(_CANDIDATE_OAUTH_SCOPES)
     ):
         raise _RUNTIME.OAuthError("invalid_scope", 400)
-    return scopes
+    business = tuple(scope for scope in scopes if scope != "offline_access")
+    if not business:
+        raise _RUNTIME.OAuthError("invalid_scope", 400)
+    return business, "offline_access" in scopes
+
+
+def _candidate_scope_tuple(value: str) -> tuple[str, ...]:
+    return _candidate_scope_request(value)[0]
 
 
 def _load_preserved_runtime() -> Any:
@@ -135,17 +214,79 @@ _LOOPBACK_RESTORER: Callable[[], None] | None = None
 
 
 class _CandidateDownstreamTokenStore(_RUNTIME.DownstreamTokenStore):
-    """Read the original scope tuple of one still-valid refresh grant."""
+    """Candidate-only durable tokens; the sealed source's memory store is unused."""
+
+    def __init__(self, config: object) -> None:
+        self._config = config
+        try:
+            self._persistent = CandidatePersistentDownstreamTokenStore(
+                config.database_path,
+                client_id=_RUNTIME.DOWNSTREAM_CLIENT_ID,
+                issuer=config.public_origin,
+                audience=config.audience,
+                project_id=config.project_id,
+                task_id=config.task_id,
+                subject=config.oauth_subject,
+                opaque=_RUNTIME._opaque,
+                token_digest=_RUNTIME._token_digest,
+            )
+        except CandidateOAuthTokenStoreUnavailable as exc:
+            raise RuntimeError("Candidate-Final OAuth persistence is unavailable") from exc
+
+    def issue(
+        self, scopes: tuple[str, ...], *, refreshable: bool = True
+    ) -> dict[str, object]:
+        try:
+            return self._persistent.issue(scopes, refreshable=refreshable)
+        except CandidateOAuthTokenStoreUnavailable as exc:
+            raise _RUNTIME.OAuthError("temporarily_unavailable", 503) from exc
+        except CandidateOAuthTokenGrantInvalid as exc:
+            raise _RUNTIME.OAuthError("invalid_grant", 400) from exc
 
     def refresh_scopes(self, refresh: str) -> tuple[str, ...]:
-        digest = _RUNTIME._token_digest(refresh)
-        now = int(_RUNTIME.time.time())
-        with self._lock:
-            self._prune(now)
-            record = self._refresh.get(digest)
-            if record is None:
-                raise _RUNTIME.OAuthError("invalid_grant", 400)
-            return record.scopes
+        try:
+            return self._persistent.refresh_scopes(refresh)
+        except CandidateOAuthTokenStoreUnavailable as exc:
+            raise _RUNTIME.OAuthError("temporarily_unavailable", 503) from exc
+        except CandidateOAuthTokenGrantInvalid as exc:
+            raise _RUNTIME.OAuthError("downstream_refresh_invalid", 400) from exc
+
+    def rotate(self, refresh: str, scopes: tuple[str, ...]) -> dict[str, object]:
+        try:
+            return self._persistent.rotate(refresh, scopes)
+        except CandidateOAuthTokenStoreUnavailable as exc:
+            raise _RUNTIME.OAuthError("temporarily_unavailable", 503) from exc
+        except CandidateOAuthTokenGrantInvalid as exc:
+            raise _RUNTIME.OAuthError("downstream_refresh_invalid", 400) from exc
+
+    def introspect(self, token: str) -> dict[str, object]:
+        return self._persistent.introspect(token)
+
+
+@dataclass(slots=True)
+class _CandidatePendingFederation:
+    redirect_uri: str
+    downstream_state: str
+    downstream_code_challenge: str
+    scopes: tuple[str, ...]
+    upstream_code_verifier: str | None
+    expires_at: float
+    refreshable: bool
+    phase: str = "pending"
+    outcome: str | None = None
+    reservation: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _CandidateAuthorizationCode:
+    redirect_uri: str
+    code_challenge: str
+    scopes: tuple[str, ...]
+    expires_at: float
+    refreshable: bool
+
+
+_CANDIDATE_UPSTREAM_TRANSPORT = CandidateOAuthUpstreamTransport()
 
 
 def _source_commit() -> str:
@@ -309,11 +450,123 @@ def _runtime_grants(
 
 
 class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
-    """Persist only durable downstream DCR metadata in the copied SQLite DB."""
+    """Candidate-only DCR, federation retry, and downstream refresh closure."""
 
     def __init__(self, config: object, outbound_bearer: object, downstream_tokens: object) -> None:
         super().__init__(config, outbound_bearer, downstream_tokens)
         self._registrations = DownstreamOAuthRegistry(config.database_path)
+        self._candidate_completion_key = secrets.token_bytes(32)
+        self._candidate_code_reservations = 0
+
+    @property
+    def metadata(self) -> dict[str, object]:
+        result = dict(super().metadata)
+        result["scopes_supported"] = list(_CANDIDATE_OAUTH_SCOPES)
+        return result
+
+    @staticmethod
+    def _safe_upstream_error(error: CandidateOAuthTransportError) -> BaseException:
+        if error.safe_reason == "upstream_oauth_token_rejected":
+            return _RUNTIME.OAuthError(error.safe_reason, 400)
+        return _RUNTIME.OAuthError(error.safe_reason, 503)
+
+    def _upstream_client(self) -> str:
+        with self._lock:
+            cached = self._upstream_client_id
+        if cached is not None:
+            return cached
+        if not self._upstream_network_lock.acquire(
+            timeout=OAUTH_WHOLE_OPERATION_TIMEOUT_SECONDS
+        ):
+            raise _RUNTIME.OAuthError("upstream_oauth_connect_timeout", 503)
+        try:
+            with self._lock:
+                cached = self._upstream_client_id
+            if cached is not None:
+                return cached
+            try:
+                registration = _CANDIDATE_UPSTREAM_TRANSPORT.post_json(
+                    _RUNTIME.UPSTREAM_REGISTER_ENDPOINT,
+                    {
+                        "client_name": "Harness Gateway Candidate-Final isolated broker",
+                        "grant_types": ["authorization_code"],
+                        "redirect_uris": [self._config.upstream_callback_uri],
+                        "response_types": ["code"],
+                        "token_endpoint_auth_method": "none",
+                    },
+                )
+            except CandidateOAuthTransportError as exc:
+                raise self._safe_upstream_error(exc) from None
+            except Exception:
+                raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503) from None
+            client_id = registration.get("client_id")
+            if not isinstance(client_id, str) or not client_id:
+                raise _RUNTIME.OAuthError("upstream_oauth_registration_rejected", 503)
+            with self._lock:
+                self._upstream_client_id = client_id
+            return client_id
+        finally:
+            self._upstream_network_lock.release()
+
+    def _install_upstream_token(self, token: Mapping[str, object]) -> None:
+        access_token = token.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise RuntimeError("upstream token response omitted access_token")
+        with self._lock:
+            self._upstream_refresh_token = None
+            self._upstream_scopes = ()
+            self._upstream_expires_at = 0.0
+
+    def _ensure_upstream_fresh(self) -> None:
+        return None
+
+    def _completion_code(self, state: str) -> str:
+        if not state.isascii() or not state:
+            raise RuntimeError("Candidate-Final OAuth state is invalid")
+        mac = hmac.new(
+            self._candidate_completion_key,
+            b"harness.gateway.candidate.oauth.continuation.v1:" + state.encode("ascii"),
+            hashlib.sha256,
+        ).digest()
+        return "hg_code_" + base64.urlsafe_b64encode(mac).decode("ascii").rstrip("=")
+
+    def _completion_location(
+        self, state: str, pending: _CandidatePendingFederation
+    ) -> str:
+        if pending.outcome == "access_denied":
+            return self._oauth_redirect(
+                pending.redirect_uri,
+                state=pending.downstream_state,
+                error="access_denied",
+            )
+        if pending.outcome != "success":
+            raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503)
+        return self._oauth_redirect(
+            pending.redirect_uri,
+            state=pending.downstream_state,
+            code=self._completion_code(state),
+        )
+
+    def _release_claim(self, state: str) -> None:
+        with self._lock:
+            pending = self._pending.get(state)
+            if isinstance(pending, _CandidatePendingFederation) and pending.phase == "claimed":
+                if pending.reservation:
+                    self._candidate_code_reservations -= 1
+                    pending.reservation = False
+                pending.phase = "pending"
+
+    def _terminal_claim(self, state: str, phase: str, outcome: str | None = None) -> None:
+        with self._lock:
+            pending = self._pending.get(state)
+            if not isinstance(pending, _CandidatePendingFederation):
+                return
+            if pending.reservation:
+                self._candidate_code_reservations -= 1
+                pending.reservation = False
+            pending.upstream_code_verifier = None
+            pending.phase = phase
+            pending.outcome = outcome
 
     def register(self, value: dict[str, object]) -> dict[str, object]:
         with self._lock:
@@ -380,12 +633,38 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
             prior_redirects = self._registered_redirects
             self._registered_redirects = {redirect_uri}
             try:
-                if "scope" in values:
-                    scopes = _candidate_scope_tuple(
-                        _RUNTIME._single(values, "scope", required=False)
-                    )
-                    values = {**values, "scope": [" ".join(scopes)]}
-                return super().begin_authorization(values)
+                raw_scope = (
+                    _RUNTIME._single(values, "scope", required=False)
+                    if "scope" in values
+                    else " ".join(_CANDIDATE_OAUTH_SCOPES)
+                )
+                scopes, refreshable = _candidate_scope_request(raw_scope)
+                location = super().begin_authorization(
+                    {**values, "scope": [" ".join(scopes)]}
+                )
+                parsed = parse_qs(
+                    urlsplit(location).query,
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                    max_num_fields=16,
+                )
+                state_values = parsed.get("state")
+                if not isinstance(state_values, list) or len(state_values) != 1:
+                    raise RuntimeError("upstream authorization state is unavailable")
+                state = state_values[0]
+                pending = self._pending.get(state)
+                if pending is None:
+                    raise RuntimeError("upstream authorization pending state is unavailable")
+                self._pending[state] = _CandidatePendingFederation(
+                    redirect_uri=pending.redirect_uri,
+                    downstream_state=pending.downstream_state,
+                    downstream_code_challenge=pending.downstream_code_challenge,
+                    scopes=pending.scopes,
+                    upstream_code_verifier=pending.upstream_code_verifier,
+                    expires_at=pending.expires_at,
+                    refreshable=refreshable,
+                )
+                return location
             finally:
                 self._registered_redirects = prior_redirects
 
@@ -395,26 +674,182 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
         resource = _RUNTIME._single(values, "resource", required=False)
         if resource and resource != self._config.audience:
             raise _RUNTIME.OAuthError("invalid_target", 400)
-        if _RUNTIME._single(values, "grant_type") != "refresh_token":
-            return super().token(values)
+        grant_type = _RUNTIME._single(values, "grant_type")
+        if grant_type == "authorization_code":
+            code = _RUNTIME._single(values, "code")
+            verifier = _RUNTIME._single(values, "code_verifier")
+            redirect_uri = _RUNTIME._single(values, "redirect_uri")
+            with self._lock:
+                self._prune_locked()
+                record = self._codes.pop(_RUNTIME._token_digest(code), None)
+            if (
+                not isinstance(record, _CandidateAuthorizationCode)
+                or redirect_uri != record.redirect_uri
+                or _RUNTIME._PKCE_VERIFIER.fullmatch(verifier) is None
+                or not hmac.compare_digest(
+                    _RUNTIME._pkce_challenge(verifier), record.code_challenge
+                )
+            ):
+                raise _RUNTIME.OAuthError("invalid_grant", 400)
+            if not isinstance(self._downstream_tokens, _CandidateDownstreamTokenStore):
+                raise RuntimeError("Candidate-Final token store differs")
+            return self._downstream_tokens.issue(
+                record.scopes, refreshable=record.refreshable
+            )
+        if grant_type != "refresh_token":
+            raise _RUNTIME.OAuthError("unsupported_grant_type", 400)
         refresh = _RUNTIME._single(values, "refresh_token")
+        if not isinstance(self._downstream_tokens, _CandidateDownstreamTokenStore):
+            raise RuntimeError("Candidate-Final token store differs")
         if "scope" in values:
-            scopes = _candidate_scope_tuple(
+            scopes, _refresh_marker = _candidate_scope_request(
                 _RUNTIME._single(values, "scope", required=False)
             )
         else:
-            if not isinstance(self._downstream_tokens, _CandidateDownstreamTokenStore):
-                raise RuntimeError("Candidate-Final refresh token store differs")
             scopes = self._downstream_tokens.refresh_scopes(refresh)
-        self._ensure_upstream_fresh()
         return self._downstream_tokens.rotate(refresh, scopes)
 
+    def finish_upstream(self, values: dict[str, list[str]]) -> str:
+        state = _RUNTIME._single(values, "state")
+        with self._lock:
+            self._prune_locked()
+            pending = self._pending.get(state)
+            if not isinstance(pending, _CandidatePendingFederation):
+                raise _RUNTIME.OAuthError("oauth_state_expired", 400)
+            if pending.phase == "completed":
+                return self._completion_location(state, pending)
+            if pending.phase == "unknown":
+                raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503)
+            if pending.phase == "rejected":
+                raise _RUNTIME.OAuthError("upstream_oauth_token_rejected", 400)
+            if pending.phase != "pending":
+                raise _RUNTIME.OAuthError("temporarily_unavailable", 503)
+            if (
+                len(self._codes) + self._candidate_code_reservations
+                >= _RUNTIME.MAX_OAUTH_STATE_ENTRIES
+            ):
+                raise _RUNTIME.OAuthError("temporarily_unavailable", 503)
+            pending.phase = "claimed"
+            pending.reservation = True
+            self._candidate_code_reservations += 1
 
-class _CandidateCodingToolsAdapter(_RUNTIME.CodingToolsAdapter):
-    """Force the sealed loopback factory at the one candidate composition seam."""
+        try:
+            upstream_error = _RUNTIME._single(values, "error", required=False)
+        except _RUNTIME.OAuthError:
+            self._release_claim(state)
+            raise
+        if upstream_error:
+            self._terminal_claim(state, "completed", "access_denied")
+            with self._lock:
+                completed = self._pending.get(state)
+                if not isinstance(completed, _CandidatePendingFederation):
+                    raise _RUNTIME.OAuthError("oauth_state_expired", 400)
+                return self._completion_location(state, completed)
+        try:
+            code = _RUNTIME._single(values, "code")
+            client_id = self._upstream_client()
+        except _RUNTIME.OAuthError:
+            self._release_claim(state)
+            raise
+        if not self._upstream_network_lock.acquire(
+            timeout=OAUTH_WHOLE_OPERATION_TIMEOUT_SECONDS
+        ):
+            self._release_claim(state)
+            raise _RUNTIME.OAuthError("upstream_oauth_connect_timeout", 503)
+        try:
+            try:
+                verifier = pending.upstream_code_verifier
+                if not isinstance(verifier, str) or not verifier:
+                    self._terminal_claim(state, "unknown")
+                    raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503)
+                token = _CANDIDATE_UPSTREAM_TRANSPORT.post_form(
+                    _RUNTIME.UPSTREAM_TOKEN_ENDPOINT,
+                    {
+                        "client_id": client_id,
+                        "code": code,
+                        "code_verifier": verifier,
+                        "grant_type": "authorization_code",
+                        "redirect_uri": self._config.upstream_callback_uri,
+                        "resource": _RUNTIME.UPSTREAM_ISSUER,
+                    },
+                )
+            except CandidateOAuthTransportError as exc:
+                if not exc.request_sent and exc.retryable:
+                    self._release_claim(state)
+                elif exc.safe_reason == "upstream_oauth_token_rejected":
+                    self._terminal_claim(state, "rejected")
+                else:
+                    self._terminal_claim(state, "unknown")
+                raise self._safe_upstream_error(exc) from None
+            except BaseException as exc:
+                self._terminal_claim(state, "unknown")
+                if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+                    raise
+                raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503) from None
+        finally:
+            self._upstream_network_lock.release()
+        try:
+            self._install_upstream_token(token)
+        except Exception:
+            self._terminal_claim(state, "unknown")
+            raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503) from None
+
+        try:
+            downstream_code = self._completion_code(state)
+        except Exception:
+            self._terminal_claim(state, "unknown")
+            raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503) from None
+        with self._lock:
+            current = self._pending.get(state)
+            if current is not pending or not pending.reservation:
+                raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503)
+            self._candidate_code_reservations -= 1
+            pending.reservation = False
+            pending.upstream_code_verifier = None
+            self._codes[_RUNTIME._token_digest(downstream_code)] = (
+                _CandidateAuthorizationCode(
+                    redirect_uri=pending.redirect_uri,
+                    code_challenge=pending.downstream_code_challenge,
+                    scopes=pending.scopes,
+                    expires_at=time.monotonic() + _RUNTIME.AUTHORIZATION_CODE_SECONDS,
+                    refreshable=pending.refreshable,
+                )
+            )
+            pending.phase = "completed"
+            pending.outcome = "success"
+            return self._completion_location(state, pending)
+
+
+_CANDIDATE_SESSION_RUNTIME_LOCK = threading.RLock()
+_CANDIDATE_SESSION_RUNTIME: CandidateSessionRuntimeRegistry | None = None
+
+
+def _candidate_session_runtime() -> CandidateSessionRuntimeRegistry | None:
+    with _CANDIDATE_SESSION_RUNTIME_LOCK:
+        return _CANDIDATE_SESSION_RUNTIME
+
+
+class _CandidateGatewayBrokerFactory(_INGRESS.DefaultGatewayBrokerFactory):
+    """Install Candidate-only private CTM ownership for this worker only."""
 
     def __init__(self, *args: object, **kwargs: object) -> None:
-        kwargs["client_factory"] = candidate_manifest_client_factory
+        super().__init__(*args, **kwargs)
+        runtime = CandidateSessionRuntimeRegistry()
+        self._session_runtime = runtime
+        global _CANDIDATE_SESSION_RUNTIME
+        with _CANDIDATE_SESSION_RUNTIME_LOCK:
+            _CANDIDATE_SESSION_RUNTIME = runtime
+
+
+class _CandidateCodingToolsAdapter(
+    CandidateSessionOwningAdapterMixin, _RUNTIME.CodingToolsAdapter
+):
+    """Use the sealed loopback route and retain only owned E4 runtimes."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        kwargs["client_factory"] = cleanup_guarded_client_factory(
+            candidate_manifest_client_factory
+        )
         kwargs["enable_e4_apply_patch"] = True
         kwargs["enable_e4_session_tools"] = True
         super().__init__(*args, **kwargs)
@@ -468,64 +903,502 @@ def _candidate_initialize_task(self: object) -> None:
         raise RuntimeError("preprovisioned handoff task differs")
 
 
-def _candidate_verify_authority(self: object) -> None:
-    """Read-only verification of the restricted eight-grant authority head."""
+def _candidate_assert_plan_matches_binding(plan: object, binding: HandoffBinding) -> None:
+    pairs = (
+        (getattr(plan, "candidate_id", None), binding.candidate_id),
+        (getattr(plan, "gateway_source_commit", None), binding.gateway_source_commit),
+        (getattr(plan, "backend_source_commit", None), binding.backend_source_commit),
+        (getattr(plan, "backend_endpoint", None), binding.backend_endpoint),
+        (getattr(plan, "backend_mode", None), binding.backend_mode),
+        (getattr(plan, "backend_workspace_path", None), binding.backend_workspace_path),
+        (getattr(plan, "backend_workspace_root", None), binding.backend_workspace_root),
+        (getattr(plan, "catalog_lock_sha256", None), binding.catalog_lock_sha256),
+        (getattr(plan, "catalog_sha256", None), binding.catalog_sha256),
+        (getattr(plan, "policy_sha256", None), binding.policy_sha256),
+        (getattr(plan, "execution_target_id", None), binding.execution_target_id),
+        (getattr(plan, "gateway_project_id", None), binding.gateway_project_id),
+        (getattr(plan, "workspace_root_id", None), binding.workspace_root_id),
+        (getattr(plan, "workspace_root", None), binding.workspace_root),
+        (getattr(plan, "worktree_branch", None), binding.worktree_branch),
+        (getattr(plan, "worktree_commit", None), binding.worktree_commit),
+        (getattr(plan, "server_name", None), binding.server_name),
+        (getattr(plan, "server_version", None), binding.server_version),
+        (getattr(plan, "protocol_version", None), binding.protocol_version),
+        (getattr(plan, "public_tool_count", None), binding.public_tool_count),
+    )
+    if any(observed != expected for observed, expected in pairs):
+        raise RuntimeError("sealed handoff plan differs from runtime binding")
 
-    binding = _binding()
-    with self._authority_lock:
-        with SQLiteStorage(self.config.database_path) as storage:
-            storage.initialize()
-            provider = OfflineTrustedAuthorityProvider(
-                self._authority_provider_id,
-                {self._authority_provider_key_id: self._authority_key},
-            )
-            authority = AuthorityService(
-                storage,
-                clock=_RUNTIME.utc_timestamp,
-                authority_provider=provider,
-                project_id=binding.gateway_project_id,
-                principal_binding_resolver=self._principal_provider.binding_for,
-            )
-            evaluation = authority.evaluate_current_grants(
-                operation_task_id=binding.task_id,
-                required_grants=self.grants,
-            )
-    if not isinstance(evaluation, AuthorityEvaluation):
-        raise RuntimeError("preprovisioned runtime authority is not effective")
-    _canonical, _json, digest, count = task_capability_grant_facts(
-        evaluation.lease.grants, require_nonempty=True
+
+def _candidate_sealed_family_id(plan: object, binding: HandoffBinding) -> str:
+    plan_sha256 = getattr(plan, "plan_sha256", None)
+    if not isinstance(plan_sha256, str) or len(plan_sha256) != 64:
+        raise RuntimeError("sealed handoff plan digest is unavailable")
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            "harness.gateway.final-handoff.bootstrap-family.v1:"
+            + plan_sha256
+            + ":"
+            + binding.task_id,
+        )
+    )
+
+
+def _candidate_sealed_runtime_context(self: object) -> SimpleNamespace:
+    handoff_binding = _binding()
+    plan = _handoff_plan()
+    _candidate_assert_plan_matches_binding(plan, handoff_binding)
+    project, project_binding, binding_for_task = _handoff_identity(plan)
+    sealed_binding = binding_for_task(handoff_binding.task_id)
+    if (
+        sealed_binding.project_id != handoff_binding.gateway_project_id
+        or sealed_binding.operation_task_id != handoff_binding.task_id
+        or sealed_binding.execution_target_id != handoff_binding.execution_target_id
+        or sealed_binding.workspace_root_sha256 != handoff_binding.workspace_root_sha256
+        or project_binding.project_id != sealed_binding.project_id
+        or project_binding.stable_principal_binding_id
+        != sealed_binding.stable_principal_binding_id
+        or project_binding.principal_binding_hmac_key_id
+        != sealed_binding.principal_binding_hmac_key_id
+        or project_binding.execution_target_id != sealed_binding.execution_target_id
+        or project_binding.workspace_root_sha256 != sealed_binding.workspace_root_sha256
+    ):
+        raise RuntimeError("sealed authority binding differs")
+    configuration = getattr(self, "config", None)
+    runtime_project = getattr(self, "project", None)
+    resolver = getattr(getattr(self, "_principal_provider", None), "binding_for", None)
+    if (
+        getattr(configuration, "project_id", None) != handoff_binding.gateway_project_id
+        or getattr(configuration, "task_id", None) != handoff_binding.task_id
+        or getattr(configuration, "workspace_root_id", None) != handoff_binding.workspace_root_id
+        or getattr(configuration, "workspace_root", None) != Path(handoff_binding.workspace_root)
+        or getattr(runtime_project, "project_id", None) != handoff_binding.gateway_project_id
+        or getattr(runtime_project, "execution_target_id", None) != handoff_binding.execution_target_id
+        or getattr(runtime_project, "workspace_root_id", None) != handoff_binding.workspace_root_id
+        or getattr(runtime_project, "workspace_root", None) != handoff_binding.workspace_root
+        or getattr(runtime_project, "workspace_root_sha256", None) != handoff_binding.workspace_root_sha256
+        or not callable(resolver)
+        or resolver(handoff_binding.task_id) != sealed_binding
+        or getattr(self, "binding", None) != sealed_binding
+    ):
+        raise RuntimeError("runtime authority binding differs from sealed handoff")
+    sealed_grants = _runtime_grants(task_id=handoff_binding.task_id, project=project)
+    _canonical, _json, grants_sha256, grants_count = task_capability_grant_facts(
+        sealed_grants, require_nonempty=True
     )
     if (
-        evaluation.binding != self.binding
-        or evaluation.lease.binding != self.binding
-        or evaluation.lease.grants != self.grants
-        or digest != binding.runtime_required_grants_sha256
-        or count != binding.runtime_required_grants_count
+        getattr(self, "grants", None) != sealed_grants
+        or grants_sha256 != handoff_binding.runtime_required_grants_sha256
+        or grants_count != EXPECTED_RUNTIME_GRANTS_COUNT
+        or grants_count != handoff_binding.runtime_required_grants_count
     ):
-        raise RuntimeError("preprovisioned runtime authority differs")
-    self._authority_ready = True
-    self._authority_last_result = "preprovisioned_verified"
+        raise RuntimeError("runtime grant tuple differs from sealed handoff")
+    return SimpleNamespace(
+        handoff_binding=handoff_binding,
+        plan=plan,
+        project_binding=project_binding,
+        binding=sealed_binding,
+        grants=sealed_grants,
+        grants_sha256=grants_sha256,
+        grants_count=grants_count,
+        family_id=_candidate_sealed_family_id(plan, handoff_binding),
+    )
 
 
-def _candidate_no_authority_renewal(self: object) -> None:
-    """The candidate has no lifecycle writer or background authority renewal."""
+def _candidate_validate_current_authority(
+    context: SimpleNamespace, lease: object, head: object
+) -> None:
+    _canonical, _json, grants_sha256, grants_count = task_capability_grant_facts(
+        getattr(lease, "grants", ()), require_nonempty=True
+    )
+    if (
+        getattr(lease, "binding", None) != context.binding
+        or getattr(lease, "lease_family_id", None) != context.family_id
+        or getattr(lease, "grants", None) != context.grants
+        or grants_sha256 != context.grants_sha256
+        or grants_count != context.grants_count
+        or getattr(head, "head_kind", None)
+        not in {AuthorityHeadKind.ACTIVE, AuthorityHeadKind.EXPIRED_OBSERVED}
+        or getattr(head, "selected_lease_version_id", None) != getattr(lease, "lease_version_id", None)
+        or getattr(head, "selected_lease_sha256", None) != getattr(lease, "lease_sha256", None)
+        or getattr(head, "selected_lease_version", None) != getattr(lease, "lease_version", None)
+    ):
+        raise RuntimeError("current authority differs from sealed renewal inputs")
 
-    return None
+
+def _candidate_authority_service(self: object, context: SimpleNamespace, storage: object) -> object:
+    provider = OfflineTrustedAuthorityProvider(
+        self._authority_provider_id,
+        {self._authority_provider_key_id: self._authority_key},
+    )
+    return AuthorityService(
+        storage,
+        clock=_RUNTIME.utc_timestamp,
+        authority_provider=provider,
+        project_id=context.handoff_binding.gateway_project_id,
+        principal_binding_resolver=self._principal_provider.binding_for,
+    )
+
+
+def _candidate_read_authority(
+    authority: object, storage: object, context: SimpleNamespace
+) -> tuple[object, object, AuthorityEvaluation | ToolAuthorizationBlock]:
+    current = storage.read_current_task_authority(context.binding)
+    if current is None:
+        raise RuntimeError("sealed runtime authority head is unavailable")
+    lease, head = current
+    _candidate_validate_current_authority(context, lease, head)
+    evaluation = authority.evaluate_current_grants(
+        operation_task_id=context.handoff_binding.task_id,
+        required_grants=context.grants,
+    )
+    if isinstance(evaluation, AuthorityEvaluation):
+        _candidate_validate_current_authority(context, evaluation.lease, evaluation.head)
+        if (
+            evaluation.binding != context.binding
+            or evaluation.required_grants != context.grants
+            or evaluation.effective_grants != context.grants
+        ):
+            raise RuntimeError("effective authority differs from sealed runtime grants")
+    elif not isinstance(evaluation, ToolAuthorizationBlock):
+        raise RuntimeError("sealed runtime authority evaluation is invalid")
+    return lease, head, evaluation
+
+
+def _candidate_requested_lease_expiry() -> str:
+    now = _parse_timestamp(_RUNTIME.utc_timestamp(), "trusted renewal clock")
+    return _canonical_timestamp(now + timedelta(seconds=CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS))
+
+
+def _candidate_renewal_trace_id(
+    context: SimpleNamespace, action: AuthorityAction, head: object
+) -> str:
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            "harness.gateway.final-handoff.renewal.v1:"
+            + context.plan.plan_sha256
+            + ":"
+            + context.handoff_binding.task_id
+            + ":"
+            + action.value
+            + ":"
+            + str(getattr(head, "head_transition_sha256", "")),
+        )
+    )
+
+
+def _candidate_sealed_presentation(
+    self: object,
+    context: SimpleNamespace,
+    action: AuthorityAction,
+    lease: object,
+    head: object,
+) -> tuple[bytes, str]:
+    if action not in {AuthorityAction.RENEW, AuthorityAction.REISSUE}:
+        raise RuntimeError("candidate renewal action is invalid")
+    _candidate_validate_current_authority(context, lease, head)
+    requested_expiry = _candidate_requested_lease_expiry()
+    presenter = _CandidateHandoffPresentationProducer(
+        candidate_id=context.plan.candidate_id,
+        plan_sha256=context.plan.plan_sha256,
+        provider_id=self._authority_provider_id,
+        provider_key_id=self._authority_provider_key_id,
+        signing_key=self._authority_key,
+        project_binding=context.project_binding,
+        trusted_clock=_RUNTIME.utc_timestamp,
+    )
+    intent = SimpleNamespace(
+        candidate_id=context.plan.candidate_id,
+        plan_sha256=context.plan.plan_sha256,
+        task_id=context.handoff_binding.task_id,
+        binding=context.binding,
+        action=action,
+        lease_family_id=context.family_id,
+        expected_head_transition_sha256=getattr(head, "head_transition_sha256", None),
+        proposed_grants=context.grants,
+        proposed_grants_sha256=context.grants_sha256,
+        proposed_grants_count=context.grants_count,
+        requested_lease_expires_at=requested_expiry,
+    )
+    presentation = presenter.present_authority_change(intent)
+    if not isinstance(presentation, bytes) or not 1 <= len(presentation) <= 32 * 1024:
+        raise RuntimeError("sealed renewal presentation is invalid")
+    return presentation, requested_expiry
+
+
+def _candidate_validate_renewal_receipt(
+    context: SimpleNamespace,
+    action: AuthorityAction,
+    lease: object,
+    head: object,
+    receipt: AuthorityReceipt,
+) -> None:
+    expected_prior_effective = context.grants if action is AuthorityAction.RENEW else ()
+    if (
+        receipt.action is not action
+        or receipt.lease_family_id != context.family_id
+        or receipt.expected_head_transition_sha256 != getattr(head, "head_transition_sha256", None)
+        or receipt.binding != context.binding
+        or receipt.prior_selected_grants != context.grants
+        or receipt.prior_effective_grants != expected_prior_effective
+        or receipt.result_selected_grants != context.grants
+        or receipt.result_effective_grants != context.grants
+        or receipt.proposed_grants != context.grants
+        or receipt.old_lease_sha256 != getattr(lease, "lease_sha256", None)
+        or not isinstance(receipt.new_lease_sha256, str)
+        or receipt.result_selected_lease_sha256 != receipt.new_lease_sha256
+    ):
+        raise RuntimeError("sealed renewal receipt differs from exact runtime grants")
+
+
+def _candidate_observe_expired_head(
+    context: SimpleNamespace,
+    authority: object,
+    storage: object,
+    lease: object,
+    head: object,
+) -> tuple[object, object]:
+    _candidate_validate_current_authority(context, lease, head)
+    if head.head_kind is AuthorityHeadKind.ACTIVE:
+        observed = authority.observe_authority_expiry(
+            context.binding,
+            actor="deployment:" + context.plan.candidate_id,
+            trace_id=_candidate_renewal_trace_id(context, AuthorityAction.OBSERVE_EXPIRY, head),
+        )
+        if (
+            getattr(observed, "lease_family_id", None) != context.family_id
+            or getattr(observed, "expected_head", None) != head
+            or getattr(observed, "expired_lease_sha256", None) != getattr(lease, "lease_sha256", None)
+        ):
+            raise RuntimeError("sealed expiry observation differs from current authority")
+    elif head.head_kind is not AuthorityHeadKind.EXPIRED_OBSERVED:
+        raise RuntimeError("sealed runtime authority is not recoverable")
+    renewed_lease, renewed_head, _renewed_evaluation = _candidate_read_authority(
+        authority, storage, context
+    )
+    if (
+        renewed_head.head_kind is not AuthorityHeadKind.EXPIRED_OBSERVED
+        or renewed_head.selected_lease_version_id != getattr(lease, "lease_version_id", None)
+        or renewed_head.selected_lease_sha256 != getattr(lease, "lease_sha256", None)
+        or renewed_head.selected_lease_version != getattr(lease, "lease_version", None)
+    ):
+        raise RuntimeError("sealed expiry observation did not produce an expired head")
+    return renewed_lease, renewed_head
+
+
+def _candidate_apply_sealed_transition(
+    self: object,
+    context: SimpleNamespace,
+    authority: object,
+    storage: object,
+    lease: object,
+    head: object,
+    action: AuthorityAction,
+    *,
+    allow_expiry_retry: bool = True,
+) -> AuthorityReceipt:
+    presentation, requested_expiry = _candidate_sealed_presentation(
+        self, context, action, lease, head
+    )
+    result = authority.apply_authority_change(
+        presentation,
+        requested_lease_expires_at=requested_expiry,
+        actor="deployment:" + context.plan.candidate_id,
+        trace_id=_candidate_renewal_trace_id(context, action, head),
+    )
+    if isinstance(result, ToolAuthorizationBlock):
+        if (
+            allow_expiry_retry
+            and action is AuthorityAction.RENEW
+            and result.internal_reason is ToolAuthorizationInternalReason.EXPIRED
+        ):
+            retry_lease, retry_head, _evaluation = _candidate_read_authority(
+                authority, storage, context
+            )
+            retry_lease, retry_head = _candidate_observe_expired_head(
+                context, authority, storage, retry_lease, retry_head
+            )
+            return _candidate_apply_sealed_transition(
+                self,
+                context,
+                authority,
+                storage,
+                retry_lease,
+                retry_head,
+                AuthorityAction.REISSUE,
+                allow_expiry_retry=False,
+            )
+        raise RuntimeError("sealed renewal lifecycle transition was rejected")
+    if not isinstance(result, AuthorityReceipt):
+        raise RuntimeError("sealed renewal lifecycle result is invalid")
+    _candidate_validate_renewal_receipt(context, action, lease, head, result)
+    return result
+
+
+def _candidate_mark_authority_state(
+    self: object, *, ready: bool, result: str, renewal_state: str
+) -> None:
+    self._authority_ready = ready
+    self._authority_last_result = result
+    self._authority_renewal_state = renewal_state
+
+
+def _candidate_verify_authority(self: object) -> None:
+    with self._authority_lock:
+        context = _candidate_sealed_runtime_context(self)
+        with SQLiteStorage(self.config.database_path) as storage:
+            storage.initialize()
+            authority = _candidate_authority_service(self, context, storage)
+            _lease, _head, evaluation = _candidate_read_authority(authority, storage, context)
+        if not isinstance(evaluation, AuthorityEvaluation):
+            raise RuntimeError("sealed runtime authority is not effective")
+        _candidate_mark_authority_state(
+            self,
+            ready=True,
+            result="sealed_verified",
+            renewal_state="verified",
+        )
+
+
+def _candidate_ensure_authority(self: object) -> None:
+    with self._authority_lock:
+        context = _candidate_sealed_runtime_context(self)
+        with SQLiteStorage(self.config.database_path) as storage:
+            storage.initialize()
+            authority = _candidate_authority_service(self, context, storage)
+            lease, head, evaluation = _candidate_read_authority(authority, storage, context)
+            if isinstance(evaluation, AuthorityEvaluation):
+                expires_at = _parse_timestamp(lease.expires_at, "sealed lease expiry")
+                effective_at = _parse_timestamp(
+                    evaluation.authority_time.effective_authority_at,
+                    "effective authority time",
+                )
+                if (expires_at - effective_at).total_seconds() > CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS:
+                    _candidate_mark_authority_state(
+                        self,
+                        ready=True,
+                        result="sealed_verified",
+                        renewal_state="verified",
+                    )
+                    return
+                action = AuthorityAction.RENEW
+            else:
+                lease, head = _candidate_observe_expired_head(
+                    context, authority, storage, lease, head
+                )
+                action = AuthorityAction.REISSUE
+            receipt = _candidate_apply_sealed_transition(
+                self, context, authority, storage, lease, head, action
+            )
+            current = storage.read_current_task_authority(context.binding)
+            if current is None:
+                raise RuntimeError("renewed sealed runtime authority is unavailable")
+            renewed_lease, renewed_head = current
+            _candidate_validate_current_authority(context, renewed_lease, renewed_head)
+            if renewed_lease.lease_sha256 != receipt.new_lease_sha256:
+                raise RuntimeError("renewed sealed runtime lease differs from receipt")
+            renewed = authority.evaluate_current_grants(
+                operation_task_id=context.handoff_binding.task_id,
+                required_grants=context.grants,
+            )
+            if not isinstance(renewed, AuthorityEvaluation):
+                raise RuntimeError("renewed sealed runtime authority is not effective")
+            _candidate_validate_current_authority(context, renewed.lease, renewed.head)
+        _candidate_mark_authority_state(
+            self,
+            ready=True,
+            result=("sealed_renewed" if action is AuthorityAction.RENEW else "sealed_reissued"),
+            renewal_state=("renewed" if action is AuthorityAction.RENEW else "reissued"),
+        )
+
+
+def _candidate_authority_renewal_loop(self: object) -> None:
+    while True:
+        _RUNTIME.time.sleep(CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS)
+        try:
+            _candidate_ensure_authority(self)
+        except Exception:
+            with self._authority_lock:
+                _candidate_mark_authority_state(
+                    self,
+                    ready=False,
+                    result="sealed_renewal_failed",
+                    renewal_state="failed",
+                )
+
+
+_original_start_introspection_sidecar = getattr(_RUNTIME, "_start_introspection_sidecar", None)
+
+
+def _candidate_start_introspection_sidecar(
+    config: object, tokens: object
+) -> tuple[object, object]:
+    if not callable(_original_start_introspection_sidecar):
+        raise RuntimeError("preserved introspection sidecar is unavailable")
+    server, introspector = _original_start_introspection_sidecar(config, tokens)
+    try:
+        remaining = _candidate_mtls_remaining_seconds()
+        if remaining <= 0:
+            raise RuntimeError("Candidate-Final mTLS credentials are expired")
+        provider = getattr(introspector, "_credential_provider", None)
+        getter = getattr(provider, "get_snapshot", None)
+        replacer = getattr(provider, "replace", None)
+        if not callable(getter) or not callable(replacer):
+            raise RuntimeError("preserved introspection credential provider differs")
+        snapshot = getter()
+        replacement = type(snapshot)(
+            ssl_context=snapshot.ssl_context,
+            generation=snapshot.generation + 1,
+            certificate_sha256=snapshot.certificate_sha256,
+            expires_at_monotonic=time.monotonic() + remaining,
+        )
+        replacer(replacement)
+        return server, introspector
+    except Exception:
+        try:
+            shutdown = getattr(server, "shutdown", None)
+            if callable(shutdown):
+                shutdown()
+            close = getattr(server, "server_close", None)
+            if callable(close):
+                close()
+        except Exception:
+            pass
+        raise RuntimeError("Candidate-Final mTLS sidecar initialization failed") from None
 
 
 _original_health = _RUNTIME.Runtime.health.fget
 
 
 def _candidate_health(self: object) -> dict[str, object]:
-    try:
-        _candidate_verify_authority(self)
-    except Exception:
-        with self._authority_lock:
-            self._authority_ready = False
-            self._authority_last_result = "preprovisioned_verification_failed"
+    with self._authority_lock:
+        ready = bool(getattr(self, "_authority_ready", False))
+    if ready:
+        try:
+            _candidate_verify_authority(self)
+        except Exception:
+            with self._authority_lock:
+                _candidate_mark_authority_state(
+                    self,
+                    ready=False,
+                    result="sealed_verification_failed",
+                    renewal_state="failed",
+                )
     assert _original_health is not None
     health = _original_health(self)
     health["enable_e4"] = True
+    mtls_health = _candidate_mtls_health()
+    health.update(mtls_health)
+    if mtls_health["introspection_mtls_state"] != "valid":
+        health["status"] = "degraded"
+    with self._authority_lock:
+        health["authority_renewal_state"] = getattr(
+            self, "_authority_renewal_state", "uninitialized"
+        )
+    health["authority_renewal_interval_seconds"] = CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS
+    health["authority_renewal_threshold_seconds"] = CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS
     return health
 
 
@@ -833,6 +1706,65 @@ def _candidate_create_gateway_app(**kwargs: object) -> object:
     return _original_create_gateway_app(**kwargs)
 
 
+def _candidate_close_ctm_owners() -> None:
+    registry = _candidate_session_runtime()
+    if registry is not None:
+        registry.abandon_all()
+
+
+_original_root_asgi_call = _RUNTIME.RootASGI.__call__
+_original_gateway_transition_task = _INGRESS_SERVICE.GatewayService._transition_task
+
+
+def _candidate_transition_task(
+    self: object,
+    repository: object,
+    authentication: object,
+    task: object,
+    call: object,
+) -> object:
+    result = _original_gateway_transition_task(
+        self, repository, authentication, task, call
+    )
+    if getattr(result, "is_error", True):
+        return result
+    encoded = getattr(result, "structured_content_json", None)
+    task_id = getattr(task, "task_id", None)
+    try:
+        decoded = json.loads(encoded) if isinstance(encoded, str) else None
+        data = decoded.get("data") if isinstance(decoded, dict) else None
+        terminal = (
+            isinstance(data, dict)
+            and data.get("task_status") in {"completed", "cancelled", "failed"}
+        )
+    except (TypeError, ValueError, json.JSONDecodeError):
+        terminal = False
+    if terminal and isinstance(task_id, str):
+        registry = _candidate_session_runtime()
+        if registry is not None:
+            registry.release_task(task_id)
+    return result
+
+
+async def _candidate_root_asgi_call(
+    self: object,
+    scope: object,
+    receive: Callable[[], object],
+    send: Callable[[object], object],
+) -> None:
+    if not isinstance(scope, Mapping) or scope.get("type") != "lifespan":
+        await _original_root_asgi_call(self, scope, receive, send)
+        return
+
+    async def observed_receive() -> object:
+        message = await receive()
+        if isinstance(message, dict) and message.get("type") == "lifespan.shutdown":
+            await asyncio.to_thread(_candidate_close_ctm_owners)
+        return message
+
+    await _original_root_asgi_call(self, scope, observed_receive, send)
+
+
 # Patch only the isolated module object.  No ordinary Gateway import receives
 # any of these composition changes.
 _RUNTIME.SUPPORTED_SCOPES = _CANDIDATE_SUPPORTED_SCOPES
@@ -841,13 +1773,21 @@ _RUNTIME._scope_tuple = _candidate_scope_tuple
 _RUNTIME.DownstreamTokenStore = _CandidateDownstreamTokenStore
 _RUNTIME.OAuthBroker = _CandidateOAuthBroker
 _RUNTIME.CodingToolsAdapter = _CandidateCodingToolsAdapter
+_INGRESS.DefaultGatewayBrokerFactory = _CandidateGatewayBrokerFactory
 _RUNTIME._desired_grants = _runtime_grants
 _RUNTIME.RuntimeConfig.from_env = classmethod(_candidate_runtime_config_from_env)
 _RUNTIME.Runtime._initialize_task = _candidate_initialize_task
-_RUNTIME.Runtime._ensure_authority = _candidate_verify_authority
-_RUNTIME.Runtime._authority_renewal_loop = _candidate_no_authority_renewal
+_RUNTIME.Runtime._ensure_authority = _candidate_ensure_authority
+_RUNTIME.Runtime._authority_renewal_loop = _candidate_authority_renewal_loop
+if callable(_original_start_introspection_sidecar):
+    _RUNTIME._start_introspection_sidecar = _candidate_start_introspection_sidecar
 _RUNTIME.Runtime.health = property(_candidate_health)
 _RUNTIME.create_gateway_app = _candidate_create_gateway_app
+_RUNTIME.RootASGI.__call__ = _candidate_root_asgi_call
+_INGRESS_SERVICE.GatewayService._transition_task = _candidate_transition_task
+
+install_transport_cleanup()
+install_cleanup_atexit(_candidate_session_runtime)
 
 app = _RUNTIME.app
 get_runtime = _RUNTIME.get_runtime

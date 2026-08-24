@@ -80,10 +80,23 @@ class LaunchGatewayTests(unittest.TestCase):
             catalog_lock = root / "catalog" / "lock.json"
             catalog_lock.parent.mkdir()
             catalog_lock.touch()
-            for name in ("ca.pem", "client.pem", "client.key", "server.pem", "server.key"):
-                certificate = e5_root / "data" / "mtls" / name
+            certificate_paths = {}
+            for environment_name, name in (
+                ("INTROSPECTION_CA_CERT", "ca.pem"),
+                ("INTROSPECTION_CLIENT_CERT", "client.pem"),
+                ("INTROSPECTION_CLIENT_KEY", "client.key"),
+                ("INTROSPECTION_SERVER_CERT", "server.pem"),
+                ("INTROSPECTION_SERVER_KEY", "server.key"),
+            ):
+                certificate = root / "data" / "mtls-test" / name
                 certificate.parent.mkdir(parents=True, exist_ok=True)
                 certificate.touch()
+                certificate_paths[environment_name] = str(certificate)
+            bundle = SimpleNamespace(
+                generation="mtls-test",
+                expires_at_epoch=2_000_000_000,
+                certificate_environment=lambda: certificate_paths,
+            )
             source_paths = (root / "source-a", root / "source-b", root / "source-c")
             binding = SimpleNamespace(
                 gateway_project_id="project",
@@ -99,6 +112,7 @@ class LaunchGatewayTests(unittest.TestCase):
                 mock.patch.object(launcher, "PRESERVED_RUNTIME_PATH", preserved_runtime),
                 mock.patch.object(launcher, "PYTHON", interpreter),
                 mock.patch.object(launcher, "_load_binding", return_value=binding),
+                mock.patch.object(launcher, "active_bundle", return_value=bundle),
                 mock.patch.object(
                     launcher,
                     "protected_secret_environment",

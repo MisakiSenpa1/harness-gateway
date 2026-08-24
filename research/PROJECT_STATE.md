@@ -2648,3 +2648,116 @@ implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 v4_enabled: false
 ~~~
+
+## ChatGPT Harness line bring-up and Candidate-Final baseline normalization (2026-08-24)
+
+The real ChatGPT client path is now proven end to end with the fresh
+`Harness Gateway LineTest` connection. A fresh OAuth flow completed discovery,
+durable DCR, authorization, upstream callback, downstream token issuance, and
+MCP ingress. `harness_health` and Harness-mediated `coding_git_status` both
+succeeded; the same connection remained valid after Candidate-Final restart,
+and a separate new ChatGPT conversation also completed `harness_health`
+without reauthorization. The prior `Harness Gateway new` connection remains an
+obsolete account binding and is not a release baseline.
+
+The stale-connection failure was isolated to OAuth continuation state rather
+than Coding Tools MCP or Gateway permission mode. The old connection went
+directly to `/oauth/token` with pre-persistence continuation state while the
+new Candidate-Final token table had no matching family. The replacement
+connection created restart-stable digest-only access/refresh records. The
+authorization-server metadata contains the six E4 business scopes plus the
+OAuth-only `offline_access` refreshability marker; protected-resource metadata
+and MCP ingress retain exactly the six business scopes. `offline_access` never
+becomes a Tool, task capability, or authority grant.
+
+The self-iteration worktree is normalized toward the already proven runtime
+through Harness itself. Tracked Candidate-Final composition now contains the
+runtime mTLS lifecycle, durable downstream OAuth token store/direct fixed-host
+OAuth transport, CTM HTTP Runtime/session ownership and cleanup, sealed
+authority renewal/reissue loop, updated launcher/control behavior, and updated
+OAuth/launcher regressions. All tracked file writes in this normalization were
+performed through `Harness Gateway LineTest -> coding_apply_patch`; direct
+Coding Tools was used only as a rescue/read-only comparison and dependency-
+complete test environment.
+
+Verification at this checkpoint:
+
+- Harness-mediated `git diff --check`: pass.
+- Harness-mediated `python3 -m compileall -q research/final-bootstrap-candidate-final-glue`: pass.
+- dependency-complete Candidate runtime venv OAuth regression: 7/7 pass.
+- dependency-complete Candidate runtime venv launcher/control regression: 7/7 pass.
+- real temporary mTLS rotate -> active validation -> health projection: pass.
+- CTM session-ownership module import and bounded registry lifecycle: pass.
+- read-only source/runtime comparison: `launch_gateway.py` byte-identical;
+  `candidate_control.py`, OAuth, CTM, mTLS, and Gateway composition differ only
+  in comments/formatting after closing the one observed expired-head
+  selected-lease validation gap.
+
+The worktree remains intentionally uncommitted during this normalization and
+the deployed Candidate-Final remains the already proven runtime. No permanent
+reference moved, no V4/delegation behavior was enabled, and production Coding
+Tools MCP was neither modified nor restarted. The Harness execution sandbox's
+system Python lacks project dependency `anyio`, and Landlock correctly blocks
+borrowing the deployment venv outside the task workspace; therefore full
+dependency-complete tests currently require the retained direct Coding Tools
+rescue channel until a task-local test runtime is provided.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+branch: task/chatgpt-self-iteration-handoff
+implementation_scope: candidate-final-line-bringup-and-tracked-baseline-normalization
+line_bringup_status: passed-real-chatgpt-e2e-restart-and-new-session
+primary_connector: Harness Gateway LineTest
+legacy_connector_status: obsolete-stale-oauth-binding
+database_schema_changed: false
+coding_tools_mcp_modified: false
+production_candidate_changed_by_normalization: false
+tracked_normalization_status: verified-uncommitted
+permanent_refs_moved: false
+v4_enabled: false
+~~~
+
+## ChatGPT self-iteration closure pre-commit gate (2026-08-24)
+
+The accepted closure plan is tracked at
+`docs/exec-plans/active/chatgpt-self-iteration-closure.md`. It preserves the
+frozen architecture: source writes remain Harness `coding_apply_patch`, Git
+metadata closure uses the existing Harness-authorized `coding_exec_command`,
+Coding Tools MCP remains the sole execution backend, and the direct Coding
+Tools connection is retained only as the ADR-0001 rescue/release executor.
+
+`research/self_iteration_test_runner.py` is now the canonical deterministic
+repository test entry. It forces the current worktree `src/` ahead of any
+interpreter-installed Harness package while retaining the repository root for
+namespace-style test helper imports. This closed the false-old-source failure
+seen when the deployment venv initially imported its installed schema-8
+package instead of the candidate schema-9 source.
+
+Pre-commit verification is green:
+
+- Main repository suite: 691 discovered tests, 652 executed/passed and 39
+  explicit environment skips. Every skip is an existing fixture requiring
+  exact CPython 3.11.15 for code graph/context/impact parsing; no skip is caused
+  by missing Harness/MCP dependencies or a candidate failure.
+- Candidate-Final OAuth regression: 7/7 pass.
+- Candidate-Final launcher/control regression: 7/7 pass.
+- Candidate-Final and `src` compile checks passed before this documentation
+  update; a final compile and staged `git diff --check` remain mandatory commit
+  gates.
+
+No production route, Coding Tools MCP service, permanent ref, or V4/delegation
+setting changed during this pre-commit acceptance.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+branch: task/chatgpt-self-iteration-handoff
+implementation_scope: self-iteration-closure-precommit-gate
+main_suite_discovered: 691
+main_suite_passed: 652
+main_suite_environment_skipped: 39
+candidate_oauth_tests: 7/7-pass
+candidate_launcher_control_tests: 7/7-pass
+coding_tools_mcp_modified: false
+production_route_changed: false
+v4_enabled: false
+~~~

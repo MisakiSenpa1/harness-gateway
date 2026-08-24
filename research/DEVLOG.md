@@ -3582,3 +3582,90 @@ review_status: local-development-continuing-to-e4
 implementation_review_status: local-development-continuing-to-e4
 experiment_eligible: false
 ~~~
+
+## 2026-08-24 real ChatGPT line bring-up and tracked Candidate-Final normalization
+
+- A fresh ChatGPT Developer Mode connection named `Harness Gateway LineTest`
+  completed the actual OAuth/MCP path and returned `harness_health`. The same
+  connection then invoked Harness `coding_git_status`, proving the complete
+  `ChatGPT -> Harness -> Coding Tools MCP -> Git -> Harness -> ChatGPT` route.
+  The connection survived Candidate-Final restart and worked again from a new
+  ChatGPT conversation without reauthorization.
+- The legacy `Harness Gateway new` connection remained 400-failing while the
+  new connection was healthy. Bounded method/path-only observation showed the
+  old binding entering `/oauth/token` directly. Before the fresh authorization,
+  the Candidate-Final persistent token table had no matching token records;
+  the new authorization populated restart-stable access/refresh families. This
+  isolates the legacy failure to stale OAuth/account continuation state rather
+  than Gateway permissions, Cloudflare routing, or Coding Tools MCP.
+- During diagnosis the Candidate-Final `cors-discovery` verifier was corrected
+  to distinguish authorization-server metadata (six business scopes plus
+  `offline_access`) from protected-resource metadata (six business scopes).
+  `offline_access` remains only a refreshability marker and is stripped before
+  MCP ingress and task authority.
+- Baseline normalization then began through the newly working Harness itself.
+  Every tracked source write used Harness `coding_apply_patch`. The worktree
+  now tracks Candidate-Final mTLS generation/rotation, durable digest-only
+  downstream OAuth storage and direct upstream OAuth transport, CTM HTTP
+  session ownership/cleanup, sealed authority renewal/reissue, matching
+  launcher/control behavior, and refreshed regression fixtures.
+- Verification passed: Harness `git diff --check`; Harness compileall for the
+  Candidate-Final glue; OAuth regression 7/7; launcher/control regression 7/7;
+  real temporary mTLS rotate/validate/health; and CTM ownership import/registry
+  lifecycle. Read-only comparison against the deployed proven overlay found
+  `launch_gateway.py` byte-identical and only comment/format differences in
+  control/OAuth/CTM/mTLS/core composition after one selected-lease fail-closed
+  check was synchronized.
+- Full dependency-complete tests cannot yet run inside the Harness execution
+  sandbox because its system Python lacks `anyio`, while Landlock correctly
+  refuses the deployment venv outside the task workspace. The direct Coding
+  Tools rescue path was therefore used only to execute those tests and compare
+  deployment files; it did not write the normalization worktree.
+- The normalization is intentionally uncommitted at this checkpoint. It did
+  not deploy a new Candidate, move permanent refs, enable V4/delegation, or
+  modify/restart production Coding Tools MCP.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+branch: task/chatgpt-self-iteration-handoff
+implementation_scope: candidate-final-line-bringup-and-tracked-baseline-normalization
+line_bringup_status: passed-real-chatgpt-e2e-restart-and-new-session
+tracked_normalization_status: verified-uncommitted
+coding_tools_mcp_modified: false
+deployment_changed: false
+permanent_refs_moved: false
+v4_enabled: false
+~~~
+
+## 2026-08-24 ChatGPT self-iteration closure pre-commit gate
+
+- Added the accepted self-iteration closure plan without introducing a second
+  Git implementation or model loop. Tracked source edits continue to use
+  Harness `coding_apply_patch`; the existing E4 `coding_exec_command` is the
+  bounded Git metadata closure because ADR-0001 requires Git execution to stay
+  in Coding Tools MCP.
+- Added `research/self_iteration_test_runner.py`, a standard-library-only test
+  entry that deterministically places the current worktree `src/` and repo root
+  ahead of an interpreter-installed Harness package. This prevented the
+  deployment venv from accidentally testing its older installed schema-8 code.
+- The main suite discovered 691 tests. 652 executed and passed; 39 were
+  explicit existing skips requiring exact CPython 3.11.15 for code graph,
+  context, and impact fixture parity. The available isolated dependency-complete
+  venv is CPython 3.12 and no 3.11.15 venv exists inside the Harness workspace.
+- Candidate-Final OAuth regression passed 7/7 and launcher/control regression
+  passed 7/7 against the normalized worktree.
+- No production route, production Coding Tools MCP service, permanent ref, or
+  V4/delegation behavior changed in this gate.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+branch: task/chatgpt-self-iteration-handoff
+implementation_scope: self-iteration-closure-precommit-gate
+main_suite_discovered: 691
+main_suite_passed: 652
+main_suite_environment_skipped: 39
+candidate_regressions: 14/14-pass
+coding_tools_mcp_modified: false
+deployment_changed: false
+v4_enabled: false
+~~~

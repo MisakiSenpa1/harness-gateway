@@ -16,6 +16,7 @@ SOURCE = ROOT / "research" / "final-bootstrap-candidate-final-glue" / "gateway_r
 
 
 _STUB_RUNTIME = r'''
+import hashlib
 import threading
 import time
 from types import SimpleNamespace
@@ -40,8 +41,13 @@ def _single(values, name, required=True):
         raise OAuthError("invalid_request", 400)
     return value[0]
 
+_opaque_counter = 0
 def _token_digest(value):
-    return value
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+def _opaque(prefix):
+    global _opaque_counter
+    _opaque_counter += 1
+    return prefix + str(_opaque_counter)
 
 def _scope_tuple(value):
     scopes = tuple(sorted(value.split()))
@@ -122,6 +128,10 @@ class RuntimeConfig:
 class Runtime:
     health = property(lambda self: {})
 
+class RootASGI:
+    async def __call__(self, scope, receive, send):
+        return None
+
 def create_gateway_app(**kwargs):
     return kwargs
 
@@ -159,8 +169,13 @@ def _load_candidate() -> object:
             if spec is None or spec.loader is None:
                 raise RuntimeError("candidate scope module is unavailable")
             module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            return module
+            sys.modules[spec.name] = module
+            try:
+                spec.loader.exec_module(module)
+                return module
+            except BaseException:
+                sys.modules.pop(spec.name, None)
+                raise
         finally:
             for _path in source_paths:
                 sys.path.pop(0)
@@ -186,109 +201,96 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
         )
 
     def setUp(self) -> None:
-        self.config = SimpleNamespace(audience="https://harness.example/mcp")
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.config = SimpleNamespace(
+            audience="https://harness.example/mcp",
+            database_path=Path(temporary.name) / "oauth.sqlite3",
+            oauth_subject="chatgpt-developer-mode",
+            project_id="project",
+            public_origin="https://harness.example",
+            task_id="task",
+        )
         self.tokens = self.module._CandidateDownstreamTokenStore(self.config)
-        self.broker = object.__new__(self.module._CandidateOAuthBroker)
-        self.broker._config = self.config
-        self.broker._downstream_tokens = self.tokens
-        self.broker._lock = threading.RLock()
-        self.broker._registered_redirects = set()
-        self.broker._registrations = _Registry()
-
-    def _authorization(self, scope: str | None) -> dict[str, list[str]]:
-        values = {
-            "client_id": ["fixed-downstream-client"],
-            "code_challenge": ["A" * 43],
-            "code_challenge_method": ["S256"],
-            "redirect_uri": ["http://127.0.0.1:38461/candidate-final"],
-            "response_type": ["code"],
-            "state": ["state"],
-        }
-        if scope is not None:
-            values["scope"] = [scope]
-        return values
-
-    def _refresh(self, refresh: str, scope: str | None) -> dict[str, list[str]]:
-        values = {
-            "client_id": ["fixed-downstream-client"],
-            "grant_type": ["refresh_token"],
-            "refresh_token": [refresh],
-        }
-        if scope is not None:
-            values["scope"] = [scope]
-        return values
 
     def _assert_oauth_error(self, callable_: object, code: str) -> None:
         with self.assertRaises(self.module._RUNTIME.OAuthError) as captured:
             callable_()
         self.assertEqual(code, captured.exception.code)
 
-    def test_real_chatgpt_scope_set_and_metadata_are_exact_six_scope_contract(self) -> None:
+    def test_real_chatgpt_business_scope_set_and_ingress_are_exact_six_scope_contract(self) -> None:
         self.assertEqual(self.expected, self.module._RUNTIME.SUPPORTED_SCOPES)
-        self.broker.begin_authorization(
-            self._authorization(
-                "coding.session coding.read harness.task.create coding.mutate "
-                "harness.read harness.write"
-            )
+        scopes, refreshable = self.module._candidate_scope_request(
+            "coding.session coding.read harness.task.create coding.mutate "
+            "harness.read harness.write"
         )
-        self.assertEqual(self.expected, self.broker.issued_authorization_scopes)
-        issued = self.tokens.issue(self.broker.issued_authorization_scopes)
+        self.assertEqual(self.expected, scopes)
+        self.assertFalse(refreshable)
+        issued = self.tokens.issue(scopes)
         self.assertEqual(" ".join(self.expected), issued["scope"])
         self.module._candidate_create_gateway_app()
         self.assertEqual(frozenset(self.expected), self.module._MCP_SDK._PUBLIC_INGRESS_SCOPES)
+        self.assertEqual(self.expected + ("offline_access",), self.module._CANDIDATE_OAUTH_SCOPES)
 
-    def test_authorization_accepts_supported_subsets_and_canonicalizes_order(self) -> None:
-        self.broker.begin_authorization(self._authorization("harness.read coding.read"))
-        self.assertEqual(("coding.read", "harness.read"), self.broker.issued_authorization_scopes)
-        self.broker.begin_authorization(self._authorization(None))
-        self.assertEqual(self.expected, self.broker.issued_authorization_scopes)
+    def test_scope_parser_accepts_subsets_offline_marker_and_canonicalizes_order(self) -> None:
+        scopes, refreshable = self.module._candidate_scope_request(
+            "harness.read offline_access coding.read"
+        )
+        self.assertEqual(("coding.read", "harness.read"), scopes)
+        self.assertTrue(refreshable)
 
-    def test_authorization_rejects_empty_duplicate_and_unknown_scope(self) -> None:
-        for scope in ("", "coding.read coding.read", "coding.read unknown.scope"):
+    def test_scope_parser_rejects_empty_duplicate_unknown_and_marker_only(self) -> None:
+        for scope in (
+            "",
+            "coding.read coding.read",
+            "coding.read unknown.scope",
+            "offline_access",
+        ):
             with self.subTest(scope=scope):
                 self._assert_oauth_error(
-                    lambda scope=scope: self.broker.begin_authorization(
-                        self._authorization(scope)
-                    ),
+                    lambda scope=scope: self.module._candidate_scope_request(scope),
                     "invalid_scope",
                 )
 
     def test_tokens_keep_exact_granted_scopes(self) -> None:
         issued = self.tokens.issue(("coding.read", "harness.read"))
         self.assertEqual("coding.read harness.read", issued["scope"])
-        retained = self.broker.token(self._refresh(issued["refresh_token"], None))
+        retained = self.tokens.rotate(
+            issued["refresh_token"], ("coding.read", "harness.read")
+        )
         self.assertEqual("coding.read harness.read", retained["scope"])
 
     def test_refresh_accepts_same_set_in_any_order_but_not_narrower_or_broader(self) -> None:
         granted = ("coding.read", "harness.read")
         same = self.tokens.issue(granted)
-        refreshed = self.broker.token(
-            self._refresh(same["refresh_token"], "harness.read coding.read")
+        parsed, _refreshable = self.module._candidate_scope_request(
+            "harness.read coding.read"
         )
+        refreshed = self.tokens.rotate(same["refresh_token"], parsed)
         self.assertEqual("coding.read harness.read", refreshed["scope"])
 
         narrower = self.tokens.issue(granted)
         self._assert_oauth_error(
-            lambda: self.broker.token(self._refresh(narrower["refresh_token"], "coding.read")),
-            "invalid_grant",
+            lambda: self.tokens.rotate(
+                narrower["refresh_token"], ("coding.read",)
+            ),
+            "downstream_refresh_invalid",
         )
 
         broader = self.tokens.issue(granted)
         self._assert_oauth_error(
-            lambda: self.broker.token(
-                self._refresh(broader["refresh_token"], "coding.mutate coding.read harness.read")
+            lambda: self.tokens.rotate(
+                broader["refresh_token"],
+                ("coding.mutate", "coding.read", "harness.read"),
             ),
-            "invalid_grant",
+            "downstream_refresh_invalid",
         )
 
     def test_refresh_rejects_explicit_empty_duplicate_and_unknown_scope(self) -> None:
         for scope in ("", "coding.read coding.read", "unknown.scope"):
             with self.subTest(scope=scope):
-                issued = self.tokens.issue(("coding.read", "harness.read"))
                 self._assert_oauth_error(
-                    lambda scope=scope, issued=issued: self.broker.token(
-                        self._refresh(issued["refresh_token"], scope)
-                    ),
+                    lambda scope=scope: self.module._candidate_scope_request(scope),
                     "invalid_scope",
                 )
 

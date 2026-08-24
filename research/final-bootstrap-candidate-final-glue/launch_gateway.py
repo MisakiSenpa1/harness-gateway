@@ -23,6 +23,8 @@ import stat
 import sys
 from pathlib import Path
 
+from mtls_lifecycle import active_bundle
+
 
 ROOT = Path(__file__).resolve().parent
 E5_ROOT = ROOT.parent
@@ -204,13 +206,13 @@ def launch_environment() -> dict[str, str]:
         raise RuntimeError("preprovisioned Candidate-B database copy is unavailable")
     _required_file(PRESERVED_RUNTIME_PATH, "preserved Gateway runtime")
     _required_file(PYTHON, "isolated Python runtime")
-    shared_data = E5_ROOT / "data"
+    # Candidate-Final owns its complete mTLS generation.  The active pointer is
+    # atomically published only after the CA, server and client material has
+    # been validated as one generation, so a serving child never sees a mixed
+    # certificate set or relies on Candidate-B's expired compatibility files.
+    bundle = active_bundle(ROOT / "data" / "mtls", expected_host=INTROSPECTION_HOST)
     certificate_paths = {
-        "INTROSPECTION_CA_CERT": shared_data / "mtls" / "ca.pem",
-        "INTROSPECTION_CLIENT_CERT": shared_data / "mtls" / "client.pem",
-        "INTROSPECTION_CLIENT_KEY": shared_data / "mtls" / "client.key",
-        "INTROSPECTION_SERVER_CERT": shared_data / "mtls" / "server.pem",
-        "INTROSPECTION_SERVER_KEY": shared_data / "mtls" / "server.key",
+        name: Path(value) for name, value in bundle.certificate_environment().items()
     }
     for name, path in certificate_paths.items():
         _required_file(path, name)
@@ -238,6 +240,8 @@ def launch_environment() -> dict[str, str]:
         "INTROSPECTION_BIND_HOST": "0.0.0.0",
         "INTROSPECTION_BIND_PORT": introspection_port,
         "INTROSPECTION_URI": f"https://{INTROSPECTION_HOST}:{introspection_port}/introspect",
+        "INTROSPECTION_MTLS_NOT_AFTER_EPOCH": str(bundle.expires_at_epoch),
+        "INTROSPECTION_MTLS_GENERATION": bundle.generation,
         "MCP_PATH": "/mcp",
         "OAUTH_ALLOWED_REDIRECT_HOSTS": "127.0.0.1,chat.openai.com,chatgpt.com,localhost",
         "PUBLIC_ORIGIN": PUBLIC_ORIGIN,
