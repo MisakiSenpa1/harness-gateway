@@ -2888,3 +2888,41 @@ oauth_scope_tests: 7/7-pass
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## Candidate integrated CTM HOME correction (2026-08-25)
+
+The first real `promote-successor` attempt for `b4baa40` reached the new
+integrated CTM generation switch and exposed one process-environment omission:
+the controller intentionally constructs a sealed child environment but did not
+define `HOME`. Coding Tools telemetry calls `Path.home()` during startup and
+the CTM therefore exited before health verification. Predecessor recovery was
+affected by the same launch omission; Candidate-B's second-level disaster
+recovery retained the public HTTP route.
+
+Candidate-B predates the six-scope OAuth correction and advertises only
+`coding.mutate`, `coding.read`, `coding.session`, and `harness.read`. Current
+ChatGPT reconnect requests additionally require `harness.task.create` and
+`harness.write`, so a LineTest reconnect while Candidate-B owns the public
+route deterministically returns `invalid_scope`. This is a rollback-version
+compatibility limitation, not a new ChatGPT-side failure; successor source
+continues to contain the six-scope fix.
+
+The minimal tracked correction sets child `HOME` to the exact
+generation-specific 0700 CTM runtime root. It does not inherit shell `HOME`,
+does not change the workspace binding, and does not modify production Coding
+Tools MCP. A regression captures the child `Popen` environment and proves the
+exact runtime-root binding plus 0700 mode. Focused verification is green:
+controller 13/13, OAuth generation 1/1, OAuth scope semantics 7/7.
+
+~~~text
+change_origin: chatgpt-web-adr0001-release-rescue
+implementation_scope: candidate-integrated-ctm-home-correction
+base_release: b4baa40bc708f4470e1b76e5a4423f8b62453878
+candidate_controller_tests: 13/13-pass
+oauth_generation_handoff_test: 1/1-pass
+oauth_scope_tests: 7/7-pass
+public_disaster_recovery_route: candidate-b-healthy
+line_test_reconnect_before_successor: invalid_scope-expected
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

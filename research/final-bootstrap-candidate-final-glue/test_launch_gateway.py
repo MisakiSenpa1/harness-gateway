@@ -149,6 +149,44 @@ class CandidateControlTests(unittest.TestCase):
         )
         self.assertEqual(30, control.CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS)
 
+    def test_ctm_backend_start_binds_home_to_generation_runtime_root(self) -> None:
+        control = _load_control()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "candidate-final-successor"
+            workspace = Path(temporary) / "chatgpt-self-iteration-1234567"
+            workspace.mkdir()
+            runtime_root = workspace.parent / ".ctm-runtime-harness-backend-1234567"
+            binding = SimpleNamespace(
+                backend_workspace_root=str(workspace.resolve()),
+                gateway_source_commit="1234567" + "0" * 33,
+            )
+            process = mock.Mock()
+            process.pid = 12345
+            process.poll.return_value = None
+            with (
+                mock.patch.object(
+                    control, "_candidate_binding_for_root", return_value=binding
+                ),
+                mock.patch.object(control, "_ctm_source_preflight"),
+                mock.patch.object(control, "_ctm_runtime_root", return_value=runtime_root),
+                mock.patch.object(control, "_ctm_pid", return_value=None),
+                mock.patch.object(control, "_port_free"),
+                mock.patch.object(control, "_ctm_backend_health"),
+                mock.patch.object(control.subprocess, "Popen", return_value=process) as popen,
+                mock.patch.dict(
+                    os.environ,
+                    {"HOME": "/caller/home", "PATH": "/usr/bin"},
+                    clear=True,
+                ),
+            ):
+                control._ctm_backend_start(root)
+                environment = popen.call_args.kwargs["env"]
+                runtime_mode = runtime_root.stat().st_mode & 0o777
+        self.assertEqual(str(runtime_root), environment["HOME"])
+        self.assertNotEqual("/caller/home", environment["HOME"])
+        self.assertEqual(str(runtime_root), environment["CODING_TOOLS_MCP_RUNTIME_ROOT"])
+        self.assertEqual(0o700, runtime_mode)
+
     def test_successor_database_staging_copies_exact_predecessor_sqlite(self) -> None:
         control = _load_control()
         with tempfile.TemporaryDirectory() as temporary:

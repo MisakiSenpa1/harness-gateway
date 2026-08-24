@@ -617,6 +617,7 @@ def _ctm_backend_start(candidate_root: Path) -> None:
     environment.update(
         {
             "PYTHONDONTWRITEBYTECODE": "1",
+            "HOME": str(runtime_root),
             "CODING_TOOLS_MCP_RUNTIME_ROOT": str(runtime_root),
             "TMPDIR": str(runtime_tmp),
             "TMP": str(runtime_tmp),

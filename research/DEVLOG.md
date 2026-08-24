@@ -3749,3 +3749,37 @@ v4_enabled: false
 - Focused regressions pass: controller 12/12, generation OAuth 1/1, OAuth scope
   7/7. `compileall` and `git diff --check` pass. Production standalone Coding
   Tools MCP was not modified or restarted.
+
+## 2026-08-25 Candidate CTM HOME closure
+
+- The first automatic successor promotion of release `b4baa40` exposed a
+  controller-only process-environment omission. The integrated CTM launch
+  already used a generation-specific 0700 runtime root and a sealed
+  environment, but did not define `HOME`; Coding Tools telemetry therefore
+  failed at `Path.home()` with `RuntimeError: Could not determine home
+  directory.`
+- Candidate-B's second-level disaster recovery retained the public route. Its
+  older four-scope OAuth shim cannot satisfy the current six-scope ChatGPT
+  reconnect request, so LineTest reconnects return `invalid_scope` while
+  Candidate-B owns the public route. Successor source still contains the
+  existing six-scope correction.
+- The controller now binds `HOME` directly to the same generation-specific
+  0700 CTM runtime root used by `CODING_TOOLS_MCP_RUNTIME_ROOT`. Caller/shell
+  `HOME` is not inherited and Coding Tools MCP source/service code is unchanged.
+- A focused regression proves a caller `HOME` cannot leak into the child CTM
+  environment and the child receives the exact generation runtime root.
+  Candidate controller 13/13, OAuth generation handoff 1/1, and OAuth scope
+  semantics 7/7 pass with the deployment venv interpreter.
+
+~~~text
+change_origin: chatgpt-web-adr0001-release-rescue
+implementation_scope: candidate-ctm-generation-home-environment-only
+base_release: b4baa40bc708f4470e1b76e5a4423f8b62453878
+candidate_controller_tests: 13/13-pass
+oauth_generation_handoff_test: 1/1-pass
+oauth_scope_tests: 7/7-pass
+candidate_b_public_route: healthy
+candidate_b_oauth_reconnect: expected-invalid_scope-old-four-scope-shim
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~
