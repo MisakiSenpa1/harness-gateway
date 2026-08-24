@@ -3945,3 +3945,35 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## 2026-08-25 OAuth token-capacity lifecycle correction
+
+- Public `63835a4` audit proved the failing LineTest refresh omitted scope and
+  successfully passed `refresh_scopes()`, leaving the write phase as the only
+  remaining failure location.
+- Read-only database evidence found the token table exactly full at 512/512:
+  256 access records (all expired) plus 256 refresh records (254 historical
+  used records). This is the accumulated lifecycle defect behind repeated
+  refresh/reconnect failures.
+- The 512 hard limit is unchanged. Write transactions now prune access records
+  immediately once expired or revoked, which is equivalent to their existing
+  inactive introspection state. Refresh retention remains unchanged so legacy
+  migration/replay semantics are preserved.
+- Regression fills the store to exactly 512, advances beyond access expiry,
+  then proves refresh can write after pruning while retaining all live refresh
+  records. Focused verification is 41/41: OAuth scope 10/10,
+  refresh/generation 5/5, Candidate controller 13/13, wrapper registry 13/13,
+  plus compileall and `git diff --check`.
+- Production Coding Tools MCP remains unchanged.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: oauth-token-capacity-lifecycle-correction
+observed_capacity: 512/512
+expired_access_records_reclaimable: 256
+token_capacity_limit_changed: false
+focused_regressions: 41/41-pass
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

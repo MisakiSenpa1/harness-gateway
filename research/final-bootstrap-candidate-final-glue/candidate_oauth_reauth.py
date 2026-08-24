@@ -1012,7 +1012,10 @@ class CandidatePersistentDownstreamTokenStore:
     @staticmethod
     def _prune(connection: sqlite3.Connection, now: int) -> None:
         connection.execute(
-            f"DELETE FROM {_TOKEN_TABLE} WHERE expires_at < ?", (now - 86_400,)
+            f"DELETE FROM {_TOKEN_TABLE} "
+            "WHERE (token_kind = 'access' AND (expires_at <= ? OR revoked_at IS NOT NULL)) "
+            "OR (token_kind = 'refresh' AND expires_at < ?)",
+            (now, now - 86_400),
         )
 
     @staticmethod

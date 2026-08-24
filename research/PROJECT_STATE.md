@@ -3168,3 +3168,53 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## OAuth token-capacity lifecycle correction (2026-08-25)
+
+Public release `63835a4217101e36616b42b70c90175809fa322b` proved that the
+existing LineTest refresh request omits `scope`, and `refresh_scopes()` returns
+successfully. The request still failed before `token_success`, narrowing the
+failure to the write phase in `rotate()`. A read-only capacity probe then found
+the exact root cause: the Candidate-Final downstream token table was at its
+hard limit of 512/512 records. It contained 256 access records, all 256 already
+expired, and 256 refresh records, of which 254 were historical `used` records.
+
+The store previously retained every token until `expires_at < now - 86400`.
+That retention rule is unnecessary for access-token authorization: introspection
+already treats an access token as inactive at `now >= expires_at`, and revoked
+access tokens are inactive immediately. Expired/revoked access records now
+prune at the start of the next write transaction, before the existing 512-entry
+capacity check. Refresh records retain the previous long-lived pruning rule so
+legacy refresh migration/replay evidence is not discarded by this change.
+
+The hard capacity remains 512; no authority or resource limit is widened. A new
+regression fills the table to exactly 512 entries with 255 active refresh
+records and 257 access records, advances the clock beyond access expiry, and
+proves a project refresh succeeds because expired access rows are pruned before
+the write. The test verifies zero expired access records remain and all 255
+refresh records are preserved.
+
+Focused verification passes OAuth scope semantics 10/10, refresh/generation
+continuity 5/5, Candidate controller 13/13, wrapper registry 13/13, compileall,
+and `git diff --check`.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: oauth-token-capacity-lifecycle-correction
+observed_token_capacity: 512/512
+observed_access_records: 256
+observed_expired_access_records: 256
+observed_refresh_records: 256
+observed_used_refresh_records: 254
+token_capacity_limit_changed: false
+expired_access_pruning: immediate-before-write
+refresh_pruning: retained-existing-policy
+oauth_scope_tests: 10/10-pass
+oauth_generation_continuity_tests: 5/5-pass
+candidate_controller_tests: 13/13-pass
+wrapper_registry_tests: 13/13-pass
+focused_regressions: 41/41-pass
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

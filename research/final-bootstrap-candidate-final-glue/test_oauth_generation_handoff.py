@@ -378,6 +378,72 @@ class OAuthGenerationHandoffTests(unittest.TestCase):
                     issued["refresh_token"], ("coding.read", "harness.read")
                 )
 
+    def test_capacity_prunes_expired_access_before_refresh_write(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "gateway.sqlite3"
+            counter = 0
+            now = 1_800_000_000
+
+            def opaque(prefix: str) -> str:
+                nonlocal counter
+                counter += 1
+                return prefix + f"{counter:064x}"
+
+            def digest(value: str) -> str:
+                return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+            def clock() -> float:
+                return float(now)
+
+            store = CandidatePersistentDownstreamTokenStore(
+                database,
+                client_id="fixed-client",
+                issuer="https://harness.example",
+                audience="https://harness.example/mcp",
+                project_id="project-a",
+                task_id="capacity-task",
+                subject="chatgpt",
+                opaque=opaque,
+                token_digest=digest,
+                clock=clock,
+                access_seconds=600,
+            )
+            first = None
+            for _index in range(255):
+                issued = store.issue(("coding.read",), refreshable=True)
+                if first is None:
+                    first = issued
+            store.issue(("coding.read",), refreshable=False)
+            store.issue(("coding.read",), refreshable=False)
+            with sqlite3.connect(database) as connection:
+                self.assertEqual(
+                    512,
+                    connection.execute(
+                        "SELECT COUNT(*) FROM gateway_candidate_final_downstream_oauth_tokens"
+                    ).fetchone()[0],
+                )
+
+            assert first is not None
+            now += 601
+            rotated = store.rotate(first["refresh_token"], ("coding.read",))
+            self.assertEqual(first["refresh_token"], rotated["refresh_token"])
+            with sqlite3.connect(database) as connection:
+                total = connection.execute(
+                    "SELECT COUNT(*) FROM gateway_candidate_final_downstream_oauth_tokens"
+                ).fetchone()[0]
+                expired_access = connection.execute(
+                    "SELECT COUNT(*) FROM gateway_candidate_final_downstream_oauth_tokens "
+                    "WHERE token_kind = 'access' AND expires_at <= ?",
+                    (now,),
+                ).fetchone()[0]
+                refresh_count = connection.execute(
+                    "SELECT COUNT(*) FROM gateway_candidate_final_downstream_oauth_tokens "
+                    "WHERE token_kind = 'refresh'"
+                ).fetchone()[0]
+            self.assertLess(total, 512)
+            self.assertEqual(0, expired_access)
+            self.assertEqual(255, refresh_count)
+
 
 if __name__ == "__main__":
     unittest.main()
