@@ -564,14 +564,24 @@ def rotate_mtls() -> None:
 
 
 def stage_database() -> None:
-    """Take one consistent read-only SQLite backup of Candidate B into Final."""
+    """Take one consistent read-only SQLite backup into this Candidate.
+
+    Bootstrap candidates copy the retained Candidate-B database. Successor
+    candidates with a sealed predecessor descriptor copy that exact verified
+    Candidate-Final instead, preserving the newest durable task, DCR, OAuth,
+    and authority history without opening either source database for writes.
+    """
 
     if _pid() is not None:
         raise RuntimeError("candidate final must be stopped before database staging")
     _assert_staged_for_handoff()
-    source = CANDIDATE_B_ROOT / "data" / "gateway.sqlite3"
+    if PREDECESSOR_PATH.is_file():
+        predecessor_root, _metadata = _predecessor()
+        source = predecessor_root / "data" / "gateway.sqlite3"
+    else:
+        source = CANDIDATE_B_ROOT / "data" / "gateway.sqlite3"
     if not source.is_file():
-        raise RuntimeError("known-good Candidate-B database is unavailable")
+        raise RuntimeError("candidate database source is unavailable")
     if DATABASE_PATH.exists():
         raise RuntimeError("candidate final database copy already exists")
     DATABASE_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -591,7 +601,7 @@ def stage_database() -> None:
         source_connection.close()
     if quick_check != ("ok",) or foreign_keys or version != (9,):
         temporary.unlink(missing_ok=True)
-        raise RuntimeError("Candidate-B database backup verification failed")
+        raise RuntimeError("candidate database backup verification failed")
     os.chmod(temporary, 0o600)
     os.replace(temporary, DATABASE_PATH)
     print("CANDIDATE_FINAL_DATABASE_STAGED schema=9 quick_check=ok foreign_key_rows=0")

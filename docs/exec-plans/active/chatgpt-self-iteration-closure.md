@@ -57,6 +57,10 @@ loop or changing the production Coding Tools MCP service:
   never creates, moves, force-updates, or otherwise repairs a differing ref.
 - Candidate materialization uses an isolated `candidate-final-<sha>` / matching
   worktree identity and does not modify the production Coding Tools MCP.
+- Bootstrap database staging reads Candidate-B; successor staging reads the
+  exact sealed predecessor Candidate-Final database, preserving the newest
+  durable task/DCR/OAuth/authority history through SQLite backup while never
+  writing the predecessor database.
 - Acceptance must include source preflight, storage integrity, mTLS validity,
   OAuth discovery, unauthenticated MCP behavior, dependency-complete focused
   regressions, canary health, and public-route rollback evidence.

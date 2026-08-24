@@ -3696,3 +3696,8 @@ handoff_provisioner_tests: 13/13-pass
 deployment_changed: false
 v4_enabled: false
 ~~~
+
+- Successor database staging now copies the sealed predecessor Candidate-Final
+  through SQLite's backup API; Candidate-B remains the bootstrap-only source.
+  A real temporary schema-9 predecessor backup regression brings the focused
+  Candidate controller suite to 10/10.

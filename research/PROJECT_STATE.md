@@ -2791,3 +2791,10 @@ coding_tools_mcp_modified: false
 production_route_changed: false
 v4_enabled: false
 ~~~
+
+Successor database staging is also predecessor-aware: when the sealed
+`predecessor.json` exists, staging performs a read-only SQLite backup from that
+exact verified Candidate-Final rather than Candidate-B, preserving the newest
+durable task/DCR/OAuth/authority history. Bootstrap without a predecessor keeps
+the Candidate-B source. The focused Candidate controller suite is now 10/10,
+including a real temporary schema-9 predecessor backup.

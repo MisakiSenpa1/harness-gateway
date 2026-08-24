@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -134,6 +135,44 @@ class LaunchGatewayTests(unittest.TestCase):
 
 
 class CandidateControlTests(unittest.TestCase):
+    def test_successor_database_staging_copies_exact_predecessor_sqlite(self) -> None:
+        control = _load_control()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "candidate-final-successor"
+            predecessor = Path(temporary) / "candidate-final-predecessor"
+            source = predecessor / "data" / "gateway.sqlite3"
+            source.parent.mkdir(parents=True)
+            with sqlite3.connect(source) as connection:
+                connection.execute(
+                    "CREATE TABLE schema_migrations (version INTEGER NOT NULL)"
+                )
+                connection.execute("INSERT INTO schema_migrations (version) VALUES (9)")
+            predecessor_descriptor = root / "predecessor.json"
+            predecessor_descriptor.parent.mkdir(parents=True)
+            predecessor_descriptor.write_text("{}\n", encoding="ascii")
+            database = root / "data" / "gateway.sqlite3"
+            with (
+                mock.patch.object(control, "ROOT", root),
+                mock.patch.object(control, "DATABASE_PATH", database),
+                mock.patch.object(control, "PREDECESSOR_PATH", predecessor_descriptor),
+                mock.patch.object(control, "_pid", return_value=None),
+                mock.patch.object(control, "_assert_staged_for_handoff"),
+                mock.patch.object(
+                    control,
+                    "_predecessor",
+                    return_value=(predecessor, {"candidate_id": predecessor.name}),
+                ) as predecessor_lookup,
+            ):
+                control.stage_database()
+            predecessor_lookup.assert_called_once_with()
+            with sqlite3.connect(database) as connection:
+                self.assertEqual(
+                    (9,),
+                    connection.execute(
+                        "SELECT MAX(version) FROM schema_migrations"
+                    ).fetchone(),
+                )
+
     def test_handoff_environment_seals_sqlite_tmpdir_and_rejects_a_conflict(self) -> None:
         control = _load_control()
         import launch_gateway as launcher
