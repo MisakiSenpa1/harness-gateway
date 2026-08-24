@@ -3977,3 +3977,67 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## 2026-08-25 Candidate-B six-scope disaster-recovery compatibility
+
+- Candidate-B's retained deployment overlay now publishes the same six OAuth
+  business scopes used by current ChatGPT LineTest. Overlay preflight passes
+  with 21 descriptors / 16 Coding Tools wrappers and Candidate storage passes
+  quick-check, foreign-key, and DCR-table verification.
+- The old canary owner on 28666/28665 is still alive but returns bounded 503.
+  Its fail-closed controller refuses to overwrite a live unhealthy owner, and
+  the current direct Coding Tools client cannot grant the one-shot destructive
+  permission required for the reviewed bounded SIGTERM rescue, so it was not
+  forced.
+- The identical Candidate-B code was verified instead on isolated loopback
+  ports 28766/28765 without touching public Candidate-Final. Health is 200 with
+  Authority ready, schema 9, and E4 enabled. CORS/discovery advertises exactly
+  six scopes, invalid-bearer MCP is 401, DCR is 201, the real six-scope
+  authorize request is 302 to the reviewed upstream, and an unregistered
+  redirect remains 400.
+- This closes Candidate-B's historical four-scope `invalid_scope` defect at
+  the code/contract layer. Restoring the degraded 28666 standby process remains
+  a separate bounded runtime-recovery action.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: candidate-b-six-scope-disaster-recovery-compatibility
+candidate_b_scope_compatibility: verified
+candidate_b_standby_runtime: degraded-old-owner-pending-safe-restart
+isolated_canary_health: pass
+isolated_canary_discovery: exact-six-scope
+isolated_canary_authorize: 302
+public_candidate_final_changed: false
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~
+
+## 2026-08-25 Candidate-B degraded-owner recovery control
+
+- Candidate-Final recovery now recognizes only Candidate-B's fixed canary or
+  public PID/run/log ownership. Healthy canaries still use the normal
+  Candidate-B `stop` command.
+- A live degraded owner may be replaced only when health is exactly 503
+  `temporarily_unavailable` and both OAuth discovery documents still match the
+  exact Harness public identity plus the six-scope contract. Unknown ports,
+  metadata, log ownership, health, or discovery fail closed before a signal.
+- The rescue action is one SIGTERM with no escalation. Both Gateway and
+  introspection listeners must close before PID/run metadata is removed, then
+  the existing Candidate-B `start-public` path is used and its known-good health
+  fingerprint is rechecked.
+- All Candidate-Final fallback sites now share this helper. Task-local controller
+  tests pass 17/17 with compileall and `git diff --check`; dependency-complete
+  E5 verification passes 17/17 controller, 10/10 OAuth scope, 5/5 generation
+  continuity, and 13/13 wrapper registry tests (45/45 focused total).
+- Production Coding Tools MCP is unchanged.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: candidate-b-degraded-owner-recovery-control
+candidate_b_rescue_identity: pid-run-log-fixed-ports-plus-six-scope-discovery
+candidate_b_rescue_signal: single-SIGTERM-no-SIGKILL
+candidate_b_unknown_state: fail-closed
+focused_regressions: 45/45-pass
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

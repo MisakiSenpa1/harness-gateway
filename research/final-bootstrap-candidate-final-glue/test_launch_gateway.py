@@ -434,6 +434,113 @@ class CandidateControlTests(unittest.TestCase):
             events,
         )
 
+    def test_candidate_b_degraded_owner_stop_is_exact_and_bounded(self) -> None:
+        control = _load_control()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "candidate-b"
+            run = root / "run"
+            logs = root / "logs"
+            run.mkdir(parents=True)
+            logs.mkdir()
+            pid_file = run / "gateway.pid"
+            run_file = run / "gateway.json"
+            log_file = logs / "gateway.log"
+            pid_file.write_text("12345\n", encoding="ascii")
+            run_file.write_text(
+                '{"gateway_port":28666,"introspection_port":28665}\n',
+                encoding="utf-8",
+            )
+            log_file.write_text(
+                "INFO: Started server process [12345]\n"
+                "INFO: Uvicorn running on http://127.0.0.1:28666\n",
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(control, "CANDIDATE_B_PID_FILE", pid_file),
+                mock.patch.object(control, "CANDIDATE_B_RUN_FILE", run_file),
+                mock.patch.object(control, "CANDIDATE_B_LOG_FILE", log_file),
+                mock.patch.object(control, "_pid_exists", return_value=True),
+                mock.patch.object(
+                    control,
+                    "_request",
+                    return_value=(503, {}, b'{"error":"temporarily_unavailable"}'),
+                ),
+                mock.patch.object(control, "_candidate_b_discovery") as discovery,
+                mock.patch.object(control, "_candidate_ports_closed", return_value=True),
+                mock.patch.object(control.os, "kill") as kill,
+            ):
+                owner = control._candidate_b_owner()
+                self.assertEqual((12345, 28666, 28665), owner)
+                control._candidate_b_stop_degraded_owner(owner)
+            discovery.assert_called_once_with(28666)
+            kill.assert_called_once_with(12345, control.signal.SIGTERM)
+            self.assertFalse(pid_file.exists())
+            self.assertFalse(run_file.exists())
+
+    def test_candidate_b_degraded_owner_stop_rejects_unknown_health(self) -> None:
+        control = _load_control()
+        owner = (12345, control.CANDIDATE_B_CANARY_GATEWAY_PORT, control.CANDIDATE_B_CANARY_INTROSPECTION_PORT)
+        with (
+            mock.patch.object(control, "_pid_exists", return_value=True),
+            mock.patch.object(control.os, "kill") as kill,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "not the exact degraded state"):
+                control._candidate_b_stop_degraded_owner(
+                    owner,
+                    response=(503, {}, b'{"error":"different"}'),
+                )
+        kill.assert_not_called()
+
+    def test_candidate_b_degraded_owner_stop_requires_discovery_fingerprint(self) -> None:
+        control = _load_control()
+        owner = (12345, control.CANDIDATE_B_CANARY_GATEWAY_PORT, control.CANDIDATE_B_CANARY_INTROSPECTION_PORT)
+        with (
+            mock.patch.object(control, "_pid_exists", return_value=True),
+            mock.patch.object(
+                control,
+                "_candidate_b_discovery",
+                side_effect=RuntimeError("Candidate-B OAuth discovery fingerprint differs"),
+            ),
+            mock.patch.object(control.os, "kill") as kill,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "discovery fingerprint"):
+                control._candidate_b_stop_degraded_owner(
+                    owner,
+                    response=(503, {}, b'{"error":"temporarily_unavailable"}'),
+                )
+        kill.assert_not_called()
+
+    def test_candidate_b_public_recovery_replaces_exact_degraded_canary(self) -> None:
+        control = _load_control()
+        owner = (12345, control.CANDIDATE_B_CANARY_GATEWAY_PORT, control.CANDIDATE_B_CANARY_INTROSPECTION_PORT)
+        events: list[str] = []
+        with (
+            mock.patch.object(control, "_candidate_b_owner", return_value=owner),
+            mock.patch.object(control, "_pid_exists", return_value=True),
+            mock.patch.object(
+                control,
+                "_request",
+                return_value=(503, {}, b'{"error":"temporarily_unavailable"}'),
+            ),
+            mock.patch.object(
+                control,
+                "_candidate_b_stop_degraded_owner",
+                side_effect=lambda _owner, **_kwargs: events.append("degraded-stop"),
+            ),
+            mock.patch.object(
+                control,
+                "_candidate_b_control",
+                side_effect=lambda command: events.append(command),
+            ),
+            mock.patch.object(
+                control,
+                "_candidate_b_health",
+                side_effect=lambda: events.append("public-health") or {},
+            ),
+        ):
+            control._candidate_b_start_public()
+        self.assertEqual(["degraded-stop", "start-public", "public-health"], events)
+
     def test_successor_promotion_failure_restores_exact_predecessor_first(self) -> None:
         control = _load_control()
         predecessor = Path("/srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-test/candidate-final-1111111")

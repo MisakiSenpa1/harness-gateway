@@ -3218,3 +3218,87 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## Candidate-B six-scope disaster-recovery compatibility verification (2026-08-25)
+
+Candidate-B's retained deployment overlay now advertises the same six business
+OAuth scopes required by current ChatGPT LineTest. Overlay preflight loads 21
+public descriptors and 16 Coding Tools wrappers; Candidate storage passes
+`quick_check`, foreign-key verification, and durable DCR-table presence.
+
+The old Candidate-B canary on `127.0.0.1:28666` is still a separate degraded
+runtime owner: its listeners are present but `/healthz` returns bounded 503, so
+the fail-closed controller correctly refuses to overwrite it. The current
+direct Coding Tools client cannot grant the one-shot destructive permission
+needed for the reviewed bounded SIGTERM rescue, so it was left untouched.
+
+The identical Candidate-B code was therefore verified on isolated loopback
+ports `28766/28765` without changing the public route. Health returned 200 with
+schema 9, E4 enabled, and Authority ready. CORS plus both OAuth discovery
+documents advertised the exact six-scope set; invalid-bearer MCP returned 401;
+DCR returned 201; a real six-scope authorize request returned 302 to the
+reviewed upstream; and an unregistered redirect remained rejected with 400.
+This closes the historical `invalid_scope` defect at the code/contract layer;
+restarting the degraded 28666 standby remains a separate runtime-recovery task.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: candidate-b-six-scope-disaster-recovery-compatibility
+candidate_b_preflight_descriptors: 21
+candidate_b_preflight_coding_wrappers: 16
+candidate_b_storage: quick-check-ok-foreign-keys-zero-dcr-present
+isolated_canary_ports: 28766/28765
+isolated_canary_health: 200-authority-ready-schema9-e4
+oauth_discovery_scopes: exact-six
+unauthenticated_mcp: 401
+dcr_registration: 201
+six_scope_authorize: 302
+unregistered_redirect: 400
+candidate_b_scope_compatibility: verified
+candidate_b_standby_runtime: degraded-old-owner-pending-safe-restart
+public_candidate_final_changed: false
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~
+
+## Candidate-B degraded-owner recovery control (2026-08-25)
+
+The Candidate-Final controller now owns one bounded recovery path for the
+remaining Candidate-B standby failure mode. Before starting Candidate-B on the
+public route it inspects only Candidate-B's deployment PID/run/log metadata and
+accepts only the fixed canary `28666/28665` or public `18765/28444` port pairs.
+A healthy Candidate-B canary is stopped through its normal controller. A live
+unhealthy owner is eligible for rescue only when `/healthz` is exactly bounded
+503 `temporarily_unavailable` and both OAuth discovery documents still match
+the exact Candidate-B public identity and six-scope contract. Only then is one
+SIGTERM sent; no SIGKILL is used, and both listeners must close before PID/run
+metadata is removed and `start-public` is attempted.
+
+This recovery helper now backs Candidate-Final mTLS-failure recovery, successor
+promotion recovery, successor rollback recovery, initial promotion recovery,
+and explicit rollback. It does not modify Candidate-B source/data or production
+Coding Tools MCP. Unknown health, unknown ports, incomplete metadata, log-owner
+drift, or OAuth discovery drift all fail closed before signaling a process.
+
+Task-local verification passes Candidate controller 17/17 plus compileall and
+`git diff --check`. Dependency-complete E5 verification passes controller
+17/17, OAuth scope semantics 10/10, OAuth generation continuity 5/5, and
+wrapper registry 13/13: 45/45 focused tests total.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: candidate-b-degraded-owner-recovery-control
+candidate_b_allowed_owner_ports: 28666/28665-or-18765/28444
+candidate_b_degraded_health_gate: exact-503-temporarily-unavailable
+candidate_b_discovery_gate: exact-public-identity-and-six-scopes
+candidate_b_rescue_signal: single-SIGTERM-no-SIGKILL
+candidate_b_listener_closure_required: true
+candidate_b_unknown_state: fail-closed
+candidate_controller_tests: 17/17-pass
+oauth_scope_tests: 10/10-pass
+oauth_generation_continuity_tests: 5/5-pass
+wrapper_registry_tests: 13/13-pass
+focused_regressions: 45/45-pass
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

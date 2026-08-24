@@ -1,10 +1,12 @@
 """Bounded control plane for an isolated Candidate-Final deployment.
 
-This module acts only on its sibling ``candidate-final-<sha>`` directory.  It
-never edits the retained Candidate-B directory, the direct Coding Tools MCP
-service, or Stable A.  Promotion stops the known-good Candidate-B process only
-after the final canary is healthy; rollback restarts that same Candidate-B
-process without copying or downgrading SQLite.
+This module acts on its sibling ``candidate-final-<sha>`` directory and the
+retained Candidate-B process lifecycle only through bounded deployment
+metadata. It never edits Candidate-B source/data, the direct Coding Tools MCP
+service, or Stable A. Promotion stops the known-good Candidate-B process only
+after the final canary is healthy; rollback can replace an exactly witnessed
+degraded Candidate-B owner before restarting the same Candidate-B deployment,
+without copying or downgrading SQLite.
 """
 
 from __future__ import annotations
@@ -50,6 +52,8 @@ LOG_FILE = ROOT / "logs" / "gateway.log"
 
 CANARY_GATEWAY_PORT = 28667
 CANARY_INTROSPECTION_PORT = 28544
+CANDIDATE_B_CANARY_GATEWAY_PORT = 28666
+CANDIDATE_B_CANARY_INTROSPECTION_PORT = 28665
 PUBLIC_GATEWAY_PORT = 18765
 PUBLIC_INTROSPECTION_PORT = 28444
 PUBLIC_ORIGIN = "https://harness.oceanode.space"
@@ -58,6 +62,17 @@ EXPECTED_POLICY_SHA256 = "e90990495c17e7a460b42b03285baef6e1e5651181b5d44477df30
 EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d286721c2dc15cab3"
 EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
 KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256 = "219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd"
+CANDIDATE_B_PID_FILE = CANDIDATE_B_ROOT / "run" / "gateway.pid"
+CANDIDATE_B_RUN_FILE = CANDIDATE_B_ROOT / "run" / "gateway.json"
+CANDIDATE_B_LOG_FILE = CANDIDATE_B_ROOT / "logs" / "gateway.log"
+CANDIDATE_B_SCOPES = (
+    "coding.mutate",
+    "coding.read",
+    "coding.session",
+    "harness.read",
+    "harness.task.create",
+    "harness.write",
+)
 OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS = 20
 PREDECESSOR_SCHEMA_VERSION = 1
 CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS = 30
@@ -834,8 +849,7 @@ def rotate_mtls() -> None:
                 pass
         if stopped and not restored and gateway_port == PUBLIC_GATEWAY_PORT:
             try:
-                _candidate_b_control("start-public")
-                _candidate_b_health()
+                _candidate_b_start_public()
             except Exception:
                 pass
         raise RuntimeError("candidate final mTLS rotation failed") from exc
@@ -1251,8 +1265,7 @@ def failure_isolation() -> None:
     print("CANDIDATE_FINAL_FAILURE_ISOLATION_OK candidate=failed_closed public_route=candidate-b")
 
 
-def _candidate_b_health() -> dict[str, object]:
-    report = health(PUBLIC_GATEWAY_PORT)
+def _assert_candidate_b_health(report: dict[str, object]) -> None:
     expected = {
         "authority_ready": True,
         "catalog_lock_sha256": KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256,
@@ -1263,7 +1276,156 @@ def _candidate_b_health() -> dict[str, object]:
     }
     if {key: report.get(key) for key in expected} != expected:
         raise RuntimeError("known-good Candidate-B health fingerprint differs")
+
+
+def _candidate_b_health(port: int = PUBLIC_GATEWAY_PORT) -> dict[str, object]:
+    report = health(port)
+    _assert_candidate_b_health(report)
     return report
+
+
+def _candidate_b_owner() -> tuple[int, int, int] | None:
+    """Return one exactly witnessed Candidate-B process owner, if recorded."""
+
+    pid_present = CANDIDATE_B_PID_FILE.is_file()
+    run_present = CANDIDATE_B_RUN_FILE.is_file()
+    if not pid_present and not run_present:
+        return None
+    if pid_present != run_present:
+        raise RuntimeError("Candidate-B owner metadata is incomplete")
+    try:
+        pid_text = CANDIDATE_B_PID_FILE.read_text(encoding="ascii").strip()
+        run = json.loads(CANDIDATE_B_RUN_FILE.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("Candidate-B owner metadata is invalid") from exc
+    if not pid_text.isdecimal() or not isinstance(run, dict) or set(run) != {
+        "gateway_port",
+        "introspection_port",
+    }:
+        raise RuntimeError("Candidate-B owner metadata differs")
+    gateway_port = run.get("gateway_port")
+    introspection_port = run.get("introspection_port")
+    if (
+        isinstance(gateway_port, bool)
+        or not isinstance(gateway_port, int)
+        or isinstance(introspection_port, bool)
+        or not isinstance(introspection_port, int)
+        or (gateway_port, introspection_port)
+        not in {
+            (CANDIDATE_B_CANARY_GATEWAY_PORT, CANDIDATE_B_CANARY_INTROSPECTION_PORT),
+            (PUBLIC_GATEWAY_PORT, PUBLIC_INTROSPECTION_PORT),
+        }
+    ):
+        raise RuntimeError("Candidate-B owner ports differ")
+    pid = int(pid_text)
+    try:
+        log = CANDIDATE_B_LOG_FILE.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RuntimeError("Candidate-B owner log is unavailable") from exc
+    if (
+        f"Started server process [{pid}]" not in log
+        or f"Uvicorn running on http://127.0.0.1:{gateway_port}" not in log
+    ):
+        raise RuntimeError("Candidate-B owner log witness differs")
+    return pid, gateway_port, introspection_port
+
+
+def _candidate_b_stop_degraded_owner(
+    owner: tuple[int, int, int], *, response: tuple[int, dict[str, str], bytes] | None = None
+) -> None:
+    """Stop only an exactly witnessed Candidate-B owner returning bounded 503."""
+
+    pid, gateway_port, introspection_port = owner
+    if not _pid_exists(pid):
+        return
+    if response is None:
+        response = _request(
+            f"http://127.0.0.1:{gateway_port}/healthz",
+            timeout=CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS,
+        )
+    status, _headers, body = response
+    try:
+        value = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("Candidate-B degraded health is malformed") from exc
+    if status != 503 or value != {"error": "temporarily_unavailable"}:
+        raise RuntimeError("Candidate-B owner is not the exact degraded state")
+    _candidate_b_discovery(gateway_port)
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if _candidate_ports_closed(
+            gateway_port=gateway_port,
+            introspection_port=introspection_port,
+        ):
+            CANDIDATE_B_PID_FILE.unlink(missing_ok=True)
+            CANDIDATE_B_RUN_FILE.unlink(missing_ok=True)
+            return
+        time.sleep(0.1)
+    raise RuntimeError("degraded Candidate-B listeners did not close")
+
+
+def _candidate_b_discovery(port: int) -> None:
+    """Require the exact non-secret Candidate-B OAuth identity before rescue."""
+
+    authorization_status, _headers, authorization_body = _request(
+        f"http://127.0.0.1:{port}/.well-known/oauth-authorization-server"
+    )
+    protected_status, _headers, protected_body = _request(
+        f"http://127.0.0.1:{port}/.well-known/oauth-protected-resource/mcp"
+    )
+    try:
+        authorization = json.loads(authorization_body.decode("utf-8"))
+        protected = json.loads(protected_body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("Candidate-B OAuth discovery is malformed") from exc
+    scopes = list(CANDIDATE_B_SCOPES)
+    if (
+        authorization_status != 200
+        or protected_status != 200
+        or not isinstance(authorization, dict)
+        or not isinstance(protected, dict)
+        or authorization.get("issuer") != PUBLIC_ORIGIN
+        or authorization.get("authorization_endpoint")
+        != f"{PUBLIC_ORIGIN}/oauth/authorize"
+        or authorization.get("registration_endpoint")
+        != f"{PUBLIC_ORIGIN}/oauth/register"
+        or authorization.get("token_endpoint") != f"{PUBLIC_ORIGIN}/oauth/token"
+        or authorization.get("scopes_supported") != scopes
+        or protected.get("resource") != f"{PUBLIC_ORIGIN}/mcp"
+        or protected.get("authorization_servers") != [PUBLIC_ORIGIN]
+        or protected.get("scopes_supported") != scopes
+    ):
+        raise RuntimeError("Candidate-B OAuth discovery fingerprint differs")
+
+
+def _candidate_b_start_public() -> None:
+    """Ensure Candidate-B owns the public route, replacing only exact degraded state."""
+
+    owner = _candidate_b_owner()
+    if owner is not None:
+        pid, gateway_port, _introspection_port = owner
+        if _pid_exists(pid):
+            response = _request(
+                f"http://127.0.0.1:{gateway_port}/healthz",
+                timeout=CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS,
+            )
+            status, _headers, body = response
+            if status == 200:
+                try:
+                    report = json.loads(body.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise RuntimeError("Candidate-B health is malformed") from exc
+                if not isinstance(report, dict):
+                    raise RuntimeError("Candidate-B health is malformed")
+                _assert_candidate_b_health(report)
+                if gateway_port == PUBLIC_GATEWAY_PORT:
+                    return
+                _candidate_b_control("stop")
+            else:
+                _candidate_b_stop_degraded_owner(owner, response=response)
+    _candidate_b_control("start-public")
+    _candidate_b_health()
 
 
 def _candidate_b_control(command: str) -> None:
@@ -1367,8 +1529,7 @@ def promote_successor() -> None:
             _predecessor_control(predecessor_root, "health")
         except Exception:
             try:
-                _candidate_b_control("start-public")
-                _candidate_b_health()
+                _candidate_b_start_public()
             except Exception:
                 pass
         raise RuntimeError("candidate successor promotion failed; predecessor recovery attempted") from exc
@@ -1409,8 +1570,7 @@ def rollback_successor() -> None:
             except Exception:
                 pass
         try:
-            _candidate_b_control("start-public")
-            _candidate_b_health()
+            _candidate_b_start_public()
         except Exception:
             pass
         raise RuntimeError("candidate successor rollback failed; Candidate-B recovery attempted") from exc
@@ -1439,8 +1599,7 @@ def promote() -> None:
             stop(require_healthy=False)
         except Exception:
             pass
-        _candidate_b_control("start-public")
-        _candidate_b_health()
+        _candidate_b_start_public()
         raise RuntimeError("candidate final promotion failed; Candidate-B restored") from exc
     print("CANDIDATE_FINAL_PROMOTED schema=9 enable_e4=true")
 
@@ -1460,8 +1619,7 @@ def rollback() -> None:
     if _pid() is None or _gateway_port() != PUBLIC_GATEWAY_PORT:
         raise RuntimeError("rollback requires the promoted Candidate-Final route")
     stop(require_healthy=False)
-    _candidate_b_control("start-public")
-    _candidate_b_health()
+    _candidate_b_start_public()
     print("CANDIDATE_FINAL_ROLLBACK_OK route=candidate-b")
 
 
