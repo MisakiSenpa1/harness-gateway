@@ -13,6 +13,47 @@ from candidate_oauth_reauth import CandidatePersistentDownstreamTokenStore
 
 
 class OAuthGenerationHandoffTests(unittest.TestCase):
+    def test_refresh_rotation_keeps_prior_access_until_its_bounded_expiry(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "gateway.sqlite3"
+            counter = 0
+            now = 1_800_000_000
+
+            def opaque(prefix: str) -> str:
+                nonlocal counter
+                counter += 1
+                return prefix + ("x" * 48) + str(counter)
+
+            def digest(value: str) -> str:
+                return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+            def clock() -> float:
+                return float(now)
+
+            store = CandidatePersistentDownstreamTokenStore(
+                database,
+                client_id="fixed-client",
+                issuer="https://harness.example",
+                audience="https://harness.example/mcp",
+                project_id="project-a",
+                task_id="11111111-1111-4111-8111-111111111111",
+                subject="chatgpt",
+                opaque=opaque,
+                token_digest=digest,
+                clock=clock,
+                access_seconds=60,
+            )
+            issued = store.issue(("coding.read", "harness.read"), refreshable=True)
+            rotated = store.rotate(
+                issued["refresh_token"], ("coding.read", "harness.read")
+            )
+
+            self.assertTrue(store.introspect(issued["access_token"])["active"])
+            self.assertTrue(store.introspect(rotated["access_token"])["active"])
+
+            now += 61
+            self.assertEqual({"active": False}, store.introspect(issued["access_token"]))
+
     def test_legacy_refresh_migrates_to_project_binding_across_future_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "gateway.sqlite3"

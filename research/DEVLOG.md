@@ -3783,3 +3783,38 @@ candidate_b_oauth_reconnect: expected-invalid_scope-old-four-scope-shim
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## 2026-08-25 OAuth concurrent-refresh access continuity
+
+- Cross-window diagnosis identified a Candidate-Final amplification path:
+  successful refresh-token rotation immediately revoked the access token paired
+  with the consumed refresh token. A second ChatGPT conversation still using
+  that bounded token would then fail introspection even though refresh itself
+  does not require immediate access-token revocation.
+- Rotation remains strict single-use for refresh tokens. The only behavior
+  change is that the prior access token now remains active until its existing
+  expiry while the newly issued access token is also active. No token lifetime,
+  scope vocabulary, issuer/audience/client/project binding, schema, or tool
+  descriptor changed.
+- Regression proves prior/new access overlap, refresh replay rejection, and
+  expiry closure. Focused verification passes OAuth scope 8/8, OAuth generation
+  continuity 2/2, Candidate controller 13/13, compileall, and `git diff --check`.
+- Candidate-Final now emits a bounded `CANDIDATE_OAUTH_AUDIT` lifecycle event
+  for authorization attempts and token grant type. The event deliberately
+  excludes tokens, authorization codes, redirect URIs, and raw scope strings;
+  regression proves a real refresh secret is absent from the audit output.
+- Candidate-B's old four-scope disaster-recovery OAuth surface is intentionally
+  left for a separate compatibility increment rather than coupling it to this
+  token-lifecycle release.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: concurrent-refresh-access-continuity
+focused_regressions: 23/23-pass
+oauth_contract_changed: false
+database_schema_changed: false
+deployment_changed: false
+coding_tools_mcp_modified: false
+oauth_audit: non-secret-grant-type-only
+v4_enabled: false
+~~~

@@ -12,6 +12,7 @@ build/
 dist/
 runtime/
 reports/
+verification/.harness-tool-smoke-*
 *.db
 *.db-*
 *.sqlite

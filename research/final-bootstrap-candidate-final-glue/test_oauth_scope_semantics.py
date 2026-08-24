@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import sys
 import tempfile
 import threading
@@ -255,10 +257,19 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
     def test_tokens_keep_exact_granted_scopes(self) -> None:
         issued = self.tokens.issue(("coding.read", "harness.read"))
         self.assertEqual("coding.read harness.read", issued["scope"])
+        prior_access = issued["access_token"]
         retained = self.tokens.rotate(
             issued["refresh_token"], ("coding.read", "harness.read")
         )
         self.assertEqual("coding.read harness.read", retained["scope"])
+        self.assertTrue(self.tokens.introspect(prior_access)["active"])
+        self.assertTrue(self.tokens.introspect(retained["access_token"])["active"])
+        self._assert_oauth_error(
+            lambda: self.tokens.rotate(
+                issued["refresh_token"], ("coding.read", "harness.read")
+            ),
+            "downstream_refresh_invalid",
+        )
 
     def test_refresh_accepts_same_set_in_any_order_but_not_narrower_or_broader(self) -> None:
         granted = ("coding.read", "harness.read")
@@ -293,6 +304,25 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
                     lambda scope=scope: self.module._candidate_scope_request(scope),
                     "invalid_scope",
                 )
+
+    def test_token_attempt_audit_records_grant_type_without_refresh_secret(self) -> None:
+        issued = self.tokens.issue(("coding.read", "harness.read"))
+        refresh = issued["refresh_token"]
+        broker = self.module._CandidateOAuthBroker(self.config, object(), self.tokens)
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            rotated = broker.token(
+                {
+                    "client_id": [self.module._RUNTIME.DOWNSTREAM_CLIENT_ID],
+                    "grant_type": ["refresh_token"],
+                    "refresh_token": [refresh],
+                }
+            )
+        audit = captured.getvalue()
+        self.assertIn('"event":"token_attempt"', audit)
+        self.assertIn('"grant_type":"refresh_token"', audit)
+        self.assertNotIn(refresh, audit)
+        self.assertEqual("coding.read harness.read", rotated["scope"])
 
     def test_temporary_diagnostic_is_absent(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")

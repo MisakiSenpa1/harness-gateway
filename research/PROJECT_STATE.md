@@ -2926,3 +2926,49 @@ line_test_reconnect_before_successor: invalid_scope-expected
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## OAuth concurrent-refresh access continuity (2026-08-25)
+
+Two ChatGPT Web conversations can share one connector OAuth family. The
+Candidate-Final downstream token store previously treated refresh-token
+rotation as a reason to revoke the access token paired with the consumed
+refresh token immediately. That made an otherwise valid access token become
+inactive while another conversation could still be using it, amplifying a
+connector refresh/reconnect into an avoidable cross-conversation failure.
+
+Refresh tokens remain strict single-use rotation credentials, but successful
+rotation no longer revokes the previously issued access token. The prior and
+new access tokens may therefore overlap only for the prior token's already
+bounded lifetime (600 seconds in the deployed configuration); each token still
+fails closed at its own expiry and no OAuth scope, client, issuer, audience,
+project binding, task projection, database schema, or tool descriptor changes.
+
+Focused regression now proves both access tokens are active immediately after
+rotation, the consumed refresh token cannot be reused, and the prior access
+token becomes inactive after its configured bounded expiry. Candidate OAuth
+scope semantics pass 8/8, OAuth generation/continuity tests pass 2/2, and the
+Candidate controller suite passes 13/13 with the reviewed E5 runtime Python.
+Candidate-B's retired four-scope disaster-recovery shim remains a separate P0
+compatibility item; it is not modified in this increment.
+
+Candidate-Final also emits bounded non-secret OAuth lifecycle facts for future
+cross-window diagnosis. The audit records only whether authorization started
+and the token endpoint grant type; it never records access tokens, refresh
+tokens, authorization codes, redirect URIs, or raw scope strings. Regression
+proves the refresh secret is absent from the emitted `token_attempt` event.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: concurrent-refresh-access-continuity
+refresh_token_rotation: strict-single-use
+prior_access_on_refresh: retained-until-bounded-expiry
+oauth_scope_tests: 8/8-pass
+oauth_generation_continuity_tests: 2/2-pass
+candidate_controller_tests: 13/13-pass
+oauth_audit: non-secret-grant-type-only
+oauth_contract_changed: false
+database_schema_changed: false
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

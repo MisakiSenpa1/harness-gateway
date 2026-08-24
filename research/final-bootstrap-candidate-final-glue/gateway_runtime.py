@@ -169,6 +169,21 @@ _CANDIDATE_SUPPORTED_SCOPES = (
 _CANDIDATE_OAUTH_SCOPES = _CANDIDATE_SUPPORTED_SCOPES + ("offline_access",)
 
 
+def _candidate_oauth_audit(event: str, **fields: object) -> None:
+    """Emit one non-secret connector lifecycle fact for incident correlation."""
+
+    value = {
+        "event": event,
+        "fields": fields,
+        "timestamp": int(time.time()),
+    }
+    print(
+        "CANDIDATE_OAUTH_AUDIT "
+        + json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")),
+        flush=True,
+    )
+
+
 def _candidate_legacy_oauth_task_ids() -> tuple[str, ...]:
     """Return a bounded sealed predecessor lineage for refresh migration only."""
 
@@ -704,6 +719,10 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
             raise _RUNTIME.OAuthError("temporarily_unavailable", 503) from exc
         if not registered:
             raise _RUNTIME.OAuthError("invalid_request", 400)
+        _candidate_oauth_audit(
+            "authorization_attempt",
+            scope_supplied="scope" in values,
+        )
         with self._lock:
             prior_redirects = self._registered_redirects
             self._registered_redirects = {redirect_uri}
@@ -750,6 +769,7 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
         if resource and resource != self._config.audience:
             raise _RUNTIME.OAuthError("invalid_target", 400)
         grant_type = _RUNTIME._single(values, "grant_type")
+        _candidate_oauth_audit("token_attempt", grant_type=grant_type)
         if grant_type == "authorization_code":
             code = _RUNTIME._single(values, "code")
             verifier = _RUNTIME._single(values, "code_verifier")

@@ -68,6 +68,15 @@ class GatewayWrapperRegistryTests(unittest.TestCase):
             E4_WRAPPER_NAMES,
             tuple(item.name for item in enabled.descriptors),
         )
+        self.assertEqual(21, len(enabled.descriptors))
+        self.assertEqual(
+            16,
+            sum(item.name.startswith("coding_") for item in enabled.descriptors),
+        )
+        self.assertEqual(
+            5,
+            sum(item.name.startswith("harness_") for item in enabled.descriptors),
+        )
         for name in (
             "harness_task_create",
             "harness_task_transition",

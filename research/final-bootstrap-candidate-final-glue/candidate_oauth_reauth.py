@@ -1143,12 +1143,11 @@ class CandidatePersistentDownstreamTokenStore:
                 )
                 if used.rowcount != 1:
                     raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
-                if prior.related_access_digest:
-                    connection.execute(
-                        f"UPDATE {_TOKEN_TABLE} SET revoked_at = COALESCE(revoked_at, ?) "
-                        "WHERE token_digest = ? AND token_kind = 'access'",
-                        (now, prior.related_access_digest),
-                    )
+                # Refresh-token rotation remains single-use, but it must not
+                # invalidate an access token that may still be serving another
+                # concurrent ChatGPT conversation. OAuth refresh does not
+                # require revoking the previously issued access token; its
+                # existing bounded expiry remains the authority boundary.
                 self._insert(
                     connection,
                     self._record(
