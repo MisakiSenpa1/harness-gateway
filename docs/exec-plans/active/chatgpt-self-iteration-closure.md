@@ -71,6 +71,11 @@ loop or changing the production Coding Tools MCP service:
 - Acceptance must include source preflight, storage integrity, mTLS validity,
   OAuth discovery, unauthenticated MCP behavior, dependency-complete focused
   regressions, canary health, and public-route rollback evidence.
+- Candidate `/healthz` verification uses a 30-second read bound. The sealed
+  Authority health path is intentionally stronger than a shallow liveness
+  probe and may approach the former 10-second bound during first-generation
+  predecessor-lineage initialization; OAuth/DCR transport bounds remain
+  unchanged and independently bounded.
 - Promotion is fail-closed: a failed Candidate restores the prior known-good
   public route. A successor Candidate binds one canonical non-secret
   `predecessor.json` containing the prior Candidate-Final ID, source commit,

@@ -2834,3 +2834,11 @@ oauth_scope_tests: 7/7-pass
 successor_controller_tests: 10/10-pass
 coding_tools_mcp_modified: false
 ~~~
+
+The first bridge canary also exposed a verifier-only timing edge: the strong
+Candidate health projection can take roughly 28 seconds on first initialization
+when sealed Authority verification and predecessor-lineage setup coincide,
+while `candidate_control.health()` still used the old 10-second HTTP read bound.
+The same runtime passed immediately with a 30-second health read. The controller
+now gives only `/healthz` that 30-second bound; OAuth/DCR transport deadlines are
+unchanged. A focused regression verifies the exact health timeout contract.

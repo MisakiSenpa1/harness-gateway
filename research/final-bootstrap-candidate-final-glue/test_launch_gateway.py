@@ -135,6 +135,20 @@ class LaunchGatewayTests(unittest.TestCase):
 
 
 class CandidateControlTests(unittest.TestCase):
+    def test_health_uses_the_candidate_startup_response_bound(self) -> None:
+        control = _load_control()
+        with mock.patch.object(
+            control,
+            "_request",
+            return_value=(200, {}, b'{"status":"ok"}'),
+        ) as request:
+            self.assertEqual({"status": "ok"}, control.health(28667))
+        request.assert_called_once_with(
+            "http://127.0.0.1:28667/healthz",
+            timeout=control.CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(30, control.CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS)
+
     def test_successor_database_staging_copies_exact_predecessor_sqlite(self) -> None:
         control = _load_control()
         with tempfile.TemporaryDirectory() as temporary:

@@ -3720,3 +3720,8 @@ v4_enabled: false
   Candidate worktree stayed sealed and unchanged.
 - Regression: generation handoff 1/1, OAuth scope 7/7, successor/controller
   10/10.
+- The bridge canary proved healthy with a 30-second `/healthz` read but could
+  exceed the former 10-second verifier bound during first initialization. The
+  controller now uses a dedicated 30-second Candidate health response bound;
+  OAuth/DCR timeouts are unchanged. A focused controller test locks this
+  release-time behavior.

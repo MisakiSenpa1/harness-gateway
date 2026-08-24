@@ -60,6 +60,7 @@ EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae8
 KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256 = "219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd"
 OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS = 20
 PREDECESSOR_SCHEMA_VERSION = 1
+CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS = 30
 
 
 def _mtls_root() -> Path:
@@ -349,7 +350,10 @@ def _gateway_port() -> int:
 
 
 def health(port: int) -> dict[str, object]:
-    status, _headers, body = _request(f"http://127.0.0.1:{port}/healthz")
+    status, _headers, body = _request(
+        f"http://127.0.0.1:{port}/healthz",
+        timeout=CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS,
+    )
     try:
         value = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
