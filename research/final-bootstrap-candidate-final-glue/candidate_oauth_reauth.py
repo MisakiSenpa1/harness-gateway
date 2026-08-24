@@ -975,6 +975,40 @@ class CandidatePersistentDownstreamTokenStore:
             f"SELECT * FROM {_TOKEN_TABLE} WHERE token_digest = ?", (digest,)
         ).fetchone()
 
+    def _legacy_immediate_predecessor_replay_eligible(
+        self, connection: sqlite3.Connection, record: _TokenRecord
+    ) -> bool:
+        """Allow only the stale legacy RT immediately behind one live RT."""
+
+        if record.used_at is None or record.revoked_at is not None:
+            return False
+        rows = connection.execute(
+            f"SELECT * FROM {_TOKEN_TABLE} "
+            "WHERE token_kind = 'refresh' AND client_id = ? "
+            "AND binding_sha256 = ? AND rotation_family_id = ? "
+            "AND scopes_json = ? AND issued_at = ? AND not_before = ? "
+            "AND expires_at = ? AND family_expires_at = ? "
+            "AND used_at IS NULL AND revoked_at IS NULL",
+            (
+                record.client_id,
+                record.binding_sha256,
+                record.rotation_family_id,
+                _canonical_json(list(record.scopes)),
+                record.used_at,
+                record.used_at,
+                record.expires_at,
+                record.family_expires_at,
+            ),
+        ).fetchall()
+        if len(rows) != 1:
+            return False
+        successor = self._from_row(rows[0], allow_legacy=True)
+        return (
+            successor.token_kind == "refresh"
+            and successor.used_at is None
+            and successor.revoked_at is None
+        )
+
     @staticmethod
     def _prune(connection: sqlite3.Connection, now: int) -> None:
         connection.execute(
@@ -1088,17 +1122,28 @@ class CandidatePersistentDownstreamTokenStore:
                     self._assert_schema(connection)
                     row = self._load(connection, digest)
                     if row is None:
-                        raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
+                        raise CandidateOAuthTokenGrantInvalid("refresh_missing")
                     record = self._from_row(row, allow_legacy=True)
                     current_binding = record.binding_sha256 == self._binding_sha256
+                    legacy_replay = (
+                        not current_binding
+                        and record.used_at is not None
+                        and self._legacy_immediate_predecessor_replay_eligible(
+                            connection, record
+                        )
+                    )
                     if (
                         record.token_kind != "refresh"
                         or record.revoked_at is not None
-                        or (not current_binding and record.used_at is not None)
+                        or (
+                            not current_binding
+                            and record.used_at is not None
+                            and not legacy_replay
+                        )
                         or not record.not_before <= now < record.expires_at
                         or now >= record.family_expires_at
                     ):
-                        raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
+                        raise CandidateOAuthTokenGrantInvalid("refresh_ineligible")
                     return record.scopes
                 finally:
                     connection.close()
@@ -1121,18 +1166,29 @@ class CandidatePersistentDownstreamTokenStore:
                 connection, now = self._transaction()
                 row = self._load(connection, digest)
                 if row is None:
-                    raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
+                    raise CandidateOAuthTokenGrantInvalid("refresh_missing")
                 prior = self._from_row(row, allow_legacy=True)
                 current_binding = prior.binding_sha256 == self._binding_sha256
+                legacy_replay = (
+                    not current_binding
+                    and prior.used_at is not None
+                    and self._legacy_immediate_predecessor_replay_eligible(
+                        connection, prior
+                    )
+                )
                 if (
                     prior.token_kind != "refresh"
                     or prior.revoked_at is not None
-                    or (not current_binding and prior.used_at is not None)
+                    or (
+                        not current_binding
+                        and prior.used_at is not None
+                        and not legacy_replay
+                    )
                     or prior.scopes != scopes
                     or not prior.not_before <= now < prior.expires_at
                     or now >= prior.family_expires_at
                 ):
-                    raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
+                    raise CandidateOAuthTokenGrantInvalid("refresh_ineligible")
                 access_expiry = min(now + self._access_seconds, prior.family_expires_at)
                 if access_expiry <= now:
                     raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
@@ -1142,13 +1198,22 @@ class CandidatePersistentDownstreamTokenStore:
                 if not current_binding:
                     new_refresh = self._opaque("hg_rt_")
                     refresh_digest = self._digest(new_refresh)
-                    used = connection.execute(
-                        f"UPDATE {_TOKEN_TABLE} SET used_at = ? "
-                        "WHERE token_digest = ? AND used_at IS NULL AND revoked_at IS NULL",
-                        (now, prior.token_digest),
-                    )
-                    if used.rowcount != 1:
-                        raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
+                    if legacy_replay:
+                        consumed = connection.execute(
+                            f"UPDATE {_TOKEN_TABLE} SET revoked_at = ? "
+                            "WHERE token_digest = ? AND used_at = ? "
+                            "AND revoked_at IS NULL",
+                            (now, prior.token_digest, prior.used_at),
+                        )
+                    else:
+                        consumed = connection.execute(
+                            f"UPDATE {_TOKEN_TABLE} SET used_at = ? "
+                            "WHERE token_digest = ? AND used_at IS NULL "
+                            "AND revoked_at IS NULL",
+                            (now, prior.token_digest),
+                        )
+                    if consumed.rowcount != 1:
+                        raise CandidateOAuthTokenGrantInvalid("refresh_consumption_race")
                     returned_refresh = new_refresh
                 # Access continuity must not depend on which ChatGPT
                 # conversation refreshes first. Project-bound refresh tokens

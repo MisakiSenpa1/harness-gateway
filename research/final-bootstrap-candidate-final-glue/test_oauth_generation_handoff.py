@@ -233,6 +233,151 @@ class OAuthGenerationHandoffTests(unittest.TestCase):
             self.assertEqual(issued["refresh_token"], recovered["refresh_token"])
             self.assertTrue(store.introspect(recovered["access_token"])["active"])
 
+    def test_used_legacy_immediate_predecessor_replays_once_then_revokes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "gateway.sqlite3"
+            counter = 0
+            now = 1_800_000_000
+
+            def opaque(prefix: str) -> str:
+                nonlocal counter
+                counter += 1
+                return prefix + ("z" * 48) + str(counter)
+
+            def digest(value: str) -> str:
+                return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+            def clock() -> float:
+                return float(now)
+
+            common = {
+                "client_id": "fixed-client",
+                "issuer": "https://harness.example",
+                "audience": "https://harness.example/mcp",
+                "project_id": "project-a",
+                "subject": "chatgpt",
+                "opaque": opaque,
+                "token_digest": digest,
+                "clock": clock,
+            }
+            legacy_task = "legacy-window-task"
+            seed = CandidatePersistentDownstreamTokenStore(
+                database, task_id=legacy_task, **common
+            )
+            issued = seed.issue(("coding.read", "harness.read"), refreshable=True)
+            prior_digest = digest(issued["refresh_token"])
+            successor_refresh = "legacy-successor-refresh"
+            successor_digest = digest(successor_refresh)
+            legacy_binding = seed._legacy_binding_sha256(legacy_task)
+
+            with sqlite3.connect(database) as connection:
+                connection.row_factory = sqlite3.Row
+                prior = connection.execute(
+                    "SELECT * FROM gateway_candidate_final_downstream_oauth_tokens "
+                    "WHERE token_digest = ? AND token_kind = 'refresh'",
+                    (prior_digest,),
+                ).fetchone()
+                self.assertIsNotNone(prior)
+                assert prior is not None
+                scopes = tuple(json.loads(str(prior["scopes_json"])))
+                used_at = int(prior["issued_at"])
+                prior_record_sha256 = seed._record_digest(
+                    token_digest=prior_digest,
+                    token_kind="refresh",
+                    client_id=str(prior["client_id"]),
+                    scopes=scopes,
+                    issued_at=int(prior["issued_at"]),
+                    not_before=int(prior["not_before"]),
+                    expires_at=int(prior["expires_at"]),
+                    rotation_family_id=str(prior["rotation_family_id"]),
+                    family_expires_at=int(prior["family_expires_at"]),
+                    related_access_digest=(
+                        None
+                        if prior["related_access_digest"] is None
+                        else str(prior["related_access_digest"])
+                    ),
+                    token_id=None,
+                    binding_sha256=legacy_binding,
+                )
+                successor_record_sha256 = seed._record_digest(
+                    token_digest=successor_digest,
+                    token_kind="refresh",
+                    client_id=str(prior["client_id"]),
+                    scopes=scopes,
+                    issued_at=used_at,
+                    not_before=used_at,
+                    expires_at=int(prior["expires_at"]),
+                    rotation_family_id=str(prior["rotation_family_id"]),
+                    family_expires_at=int(prior["family_expires_at"]),
+                    related_access_digest=None,
+                    token_id=None,
+                    binding_sha256=legacy_binding,
+                )
+                connection.execute(
+                    "UPDATE gateway_candidate_final_downstream_oauth_tokens "
+                    "SET binding_sha256 = ?, record_sha256 = ?, used_at = ? "
+                    "WHERE token_digest = ?",
+                    (legacy_binding, prior_record_sha256, used_at, prior_digest),
+                )
+                connection.execute(
+                    "INSERT INTO gateway_candidate_final_downstream_oauth_tokens "
+                    "(token_schema_version, token_digest, token_kind, client_id, "
+                    "scopes_json, issued_at, not_before, expires_at, "
+                    "rotation_family_id, family_expires_at, related_access_digest, "
+                    "used_at, revoked_at, token_id, binding_sha256, record_sha256) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        1,
+                        successor_digest,
+                        "refresh",
+                        str(prior["client_id"]),
+                        str(prior["scopes_json"]),
+                        used_at,
+                        used_at,
+                        int(prior["expires_at"]),
+                        str(prior["rotation_family_id"]),
+                        int(prior["family_expires_at"]),
+                        None,
+                        None,
+                        None,
+                        None,
+                        legacy_binding,
+                        successor_record_sha256,
+                    ),
+                )
+
+            successor = CandidatePersistentDownstreamTokenStore(
+                database,
+                task_id="successor-task",
+                legacy_task_ids=(legacy_task,),
+                **common,
+            )
+            self.assertEqual(
+                ("coding.read", "harness.read"),
+                successor.refresh_scopes(issued["refresh_token"]),
+            )
+            migrated = successor.rotate(
+                issued["refresh_token"], ("coding.read", "harness.read")
+            )
+            self.assertNotEqual(issued["refresh_token"], migrated["refresh_token"])
+            with sqlite3.connect(database) as connection:
+                revoked_at = connection.execute(
+                    "SELECT revoked_at FROM gateway_candidate_final_downstream_oauth_tokens "
+                    "WHERE token_digest = ?",
+                    (prior_digest,),
+                ).fetchone()[0]
+                successor_used_at = connection.execute(
+                    "SELECT used_at FROM gateway_candidate_final_downstream_oauth_tokens "
+                    "WHERE token_digest = ?",
+                    (successor_digest,),
+                ).fetchone()[0]
+            self.assertIsNotNone(revoked_at)
+            self.assertIsNone(successor_used_at)
+            with self.assertRaises(CandidateOAuthTokenGrantInvalid):
+                successor.rotate(
+                    issued["refresh_token"], ("coding.read", "harness.read")
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

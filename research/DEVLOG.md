@@ -3885,3 +3885,35 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## 2026-08-25 one-step legacy refresh replay
+
+- Sixth-predecessor admission alone did not recover the existing LineTest
+  conversation. Read-only chain analysis found exactly one consumed `26fe4a9`
+  refresh record whose exact direct successor is still unconsumed, the database
+  shape expected from two conversation snapshots being one refresh step apart.
+- A used sealed legacy refresh may now replay only when exactly one unused,
+  unrevoked direct successor matches client, binding, family, scopes, expiry,
+  and was issued at the predecessor's `used_at` timestamp. Migration atomically
+  revokes the stale predecessor, so the compatibility replay is one-time.
+- All older used legacy records remain denied because their successors have
+  already advanced. There is no time grace and no arbitrary historical replay.
+- `token_failure` audit now records only grant type, validation stage, and a
+  bounded non-secret reason. It never records the presented credential or its
+  digest.
+- Focused verification is now 38/38: OAuth scope 8/8, refresh/generation 4/4,
+  Candidate controller 13/13, wrapper registry 13/13, plus compileall and
+  `git diff --check`. Production Coding Tools MCP remains unchanged.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: one-step-legacy-refresh-replay
+focused_regressions: 38/38-pass
+eligible_runtime_records_observed: 1
+legacy_replay_commit_action: revoke-predecessor
+second_legacy_replay: denied
+oauth_failure_audit: non-secret-bounded-reason
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

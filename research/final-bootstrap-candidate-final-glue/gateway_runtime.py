@@ -339,6 +339,12 @@ class _CandidateDownstreamTokenStore(_RUNTIME.DownstreamTokenStore):
         except CandidateOAuthTokenStoreUnavailable as exc:
             raise _RUNTIME.OAuthError("temporarily_unavailable", 503) from exc
         except CandidateOAuthTokenGrantInvalid as exc:
+            _candidate_oauth_audit(
+                "token_failure",
+                grant_type="refresh_token",
+                reason=str(exc),
+                stage="refresh_scopes",
+            )
             raise _RUNTIME.OAuthError("downstream_refresh_invalid", 400) from exc
 
     def rotate(self, refresh: str, scopes: tuple[str, ...]) -> dict[str, object]:
@@ -347,6 +353,12 @@ class _CandidateDownstreamTokenStore(_RUNTIME.DownstreamTokenStore):
         except CandidateOAuthTokenStoreUnavailable as exc:
             raise _RUNTIME.OAuthError("temporarily_unavailable", 503) from exc
         except CandidateOAuthTokenGrantInvalid as exc:
+            _candidate_oauth_audit(
+                "token_failure",
+                grant_type="refresh_token",
+                reason=str(exc),
+                stage="rotate",
+            )
             raise _RUNTIME.OAuthError("downstream_refresh_invalid", 400) from exc
 
     def introspect(self, token: str) -> dict[str, object]:

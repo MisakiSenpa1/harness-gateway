@@ -3077,3 +3077,51 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## One-step legacy refresh replay for concurrent window snapshots (2026-08-25)
+
+The sixth-predecessor release made the one unused `26fe4a9` refresh credential
+eligible for migration, but the existing LineTest conversation still failed.
+Read-only chain analysis then proved there is exactly one consumed legacy
+refresh record whose direct successor is still unconsumed. The pair has the
+same rotation family, binding, exact six-scope tuple, expiry, and the successor
+was issued at the exact timestamp the predecessor was consumed. This is the
+bounded database shape produced when one conversation advances a refresh chain
+while another conversation retains the immediately previous credential.
+
+Candidate-Final now accepts only that one-step stale shape for a used sealed
+legacy refresh credential. Eligibility requires exactly one unconsumed and
+unrevoked direct successor with matching client, binding, rotation family,
+scope tuple, expiry, and `successor.issued_at == predecessor.used_at`. During
+the migration transaction the stale predecessor is atomically marked revoked
+before the new project-bound refresh credential is committed. A second replay
+therefore fails. Older used legacy records remain ineligible because their
+successors are already used; no time-based grace or arbitrary replay window is
+introduced.
+
+Refresh failures now emit a non-secret `token_failure` audit carrying only the
+fixed grant type, stage, and bounded reason such as `refresh_missing`,
+`refresh_ineligible`, or `refresh_consumption_race`. No token, token digest,
+authorization code, redirect URI, or raw scope string is emitted.
+
+Focused verification passes OAuth scope 8/8, refresh/generation continuity
+4/4, Candidate controller 13/13, wrapper registry 13/13, compileall, and
+`git diff --check`.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: one-step-legacy-refresh-replay
+eligible_legacy_replay_shape: exact-immediate-predecessor-only
+eligible_runtime_records_observed: 1
+legacy_replay_commit_action: revoke-predecessor
+second_legacy_replay: denied
+older_used_legacy_records: denied
+oauth_failure_audit: non-secret-bounded-reason
+oauth_scope_tests: 8/8-pass
+oauth_generation_continuity_tests: 4/4-pass
+candidate_controller_tests: 13/13-pass
+wrapper_registry_tests: 13/13-pass
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~
