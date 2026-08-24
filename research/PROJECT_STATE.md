@@ -2842,3 +2842,49 @@ while `candidate_control.health()` still used the old 10-second HTTP read bound.
 The same runtime passed immediately with a 30-second health read. The controller
 now gives only `/healthz` that 30-second bound; OAuth/DCR transport deadlines are
 unchanged. A focused regression verifies the exact health timeout contract.
+
+## CTM workspace generation closure (2026-08-25)
+
+The post-reconnect release gate exposed one final independent generation
+resource. The final Harness task and handoff binding correctly named
+`chatgpt-self-iteration-efe5993`, but the private Coding Tools Harness Backend
+Mode listener on `127.0.0.1:28668` was still the PID-file-owned process started
+for `chatgpt-self-iteration-26fe4a9`. Harness therefore reached Coding Tools
+successfully while `pwd`, `git rev-parse HEAD`, and `coding_git_status` all
+observed the predecessor checkout.
+
+The live backend was switched with the existing bounded HBM controller model:
+old PID `2259187` closed its listener and new PID `2298514` started with
+`--workspace .../chatgpt-self-iteration-efe5993`, a generation-specific 0700
+runtime root, trusted Harness Backend Mode, and the same reviewed backend
+source commit. Immediately afterward the same reconnected ChatGPT Harness
+session proved `pwd=.../chatgpt-self-iteration-efe5993`, HEAD
+`efe59936f8396922f889d230ad089106f7c7d16d`, branch
+`task/chatgpt-self-iteration-handoff`, and `coding_git_status clean=true`.
+
+Tracked Candidate control now treats that private CTM listener as part of the
+Candidate generation. Successor promotion verifies the predecessor Gateway and
+CTM workspace, stops both predecessor resources, starts and verifies the
+successor CTM exact workspace, then starts the successor public Gateway. Failed
+promotion restores predecessor CTM before predecessor Gateway. Explicit
+rollback uses the same CTM-first restoration order. No mutable default-cwd
+operation is used and the standalone production Coding Tools MCP service is
+unchanged.
+
+Focused verification after the change: Candidate controller 12/12, OAuth
+generation handoff 1/1, OAuth scope semantics 7/7, compileall pass, and
+`git diff --check` pass.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: ctm-workspace-generation-closure
+live_harness_gate: efe59936-clean-pass
+ctm_predecessor_pid: 2259187-stopped
+ctm_current_pid: 2298514
+ctm_current_workspace: chatgpt-self-iteration-efe5993
+candidate_controller_tests: 12/12-pass
+oauth_generation_handoff_test: 1/1-pass
+oauth_scope_tests: 7/7-pass
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

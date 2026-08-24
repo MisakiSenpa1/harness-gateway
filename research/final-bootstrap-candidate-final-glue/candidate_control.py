@@ -61,6 +61,13 @@ KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256 = "219c3546786964bdd68c1930fa9e0e2640c760e430
 OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS = 20
 PREDECESSOR_SCHEMA_VERSION = 1
 CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS = 30
+CTM_BACKEND_PORT = 28668
+CTM_BACKEND_RESPONSE_TIMEOUT_SECONDS = 10
+CTM_BACKEND_START_TIMEOUT_SECONDS = 15
+CTM_BACKEND_SOURCE_ROOT = Path(
+    "/srv/chatgpt-mcp-workspace/research/coding-tools-mcp-harness-backend-mode"
+)
+CTM_BACKEND_PYTHON = Path("/usr/bin/python3")
 
 
 def _mtls_root() -> Path:
@@ -412,6 +419,272 @@ def _candidate_ports_closed(*, gateway_port: int, introspection_port: int) -> bo
     """
 
     return _port_closed(gateway_port) and _port_closed(introspection_port)
+
+
+def _candidate_binding_for_root(candidate_root: Path) -> object:
+    """Load one exact Candidate-Final binding for deployment-only CTM control."""
+
+    _install_source_paths()
+    from handoff_binding import HandoffBindingError, load_handoff_binding, verify_deployed_workspace
+
+    try:
+        root = candidate_root.resolve(strict=True)
+        binding = load_handoff_binding(root / "handoff-binding.json")
+        verify_deployed_workspace(binding)
+    except (OSError, HandoffBindingError) as exc:
+        raise RuntimeError("Candidate-Final CTM binding verification failed") from exc
+    if (
+        root.parent != E5_ROOT.resolve(strict=True)
+        or binding.candidate_id != root.name
+        or binding.backend_endpoint != f"http://127.0.0.1:{CTM_BACKEND_PORT}/mcp"
+        or binding.backend_mode != "harness_backend_mode"
+        or binding.backend_workspace_path != "."
+        or binding.backend_workspace_root != binding.workspace_root
+        or binding.worktree_commit != binding.gateway_source_commit
+    ):
+        raise RuntimeError("Candidate-Final CTM binding differs")
+    return binding
+
+
+def _ctm_pid_file(candidate_root: Path) -> Path:
+    return candidate_root / "run" / "ctm.pid"
+
+
+def _ctm_log_file(candidate_root: Path) -> Path:
+    return candidate_root / "logs" / "ctm.log"
+
+
+def _ctm_pid(candidate_root: Path) -> int | None:
+    path = _ctm_pid_file(candidate_root)
+    if not path.is_file():
+        return None
+    value = path.read_text(encoding="ascii").strip()
+    if not value.isdecimal():
+        raise RuntimeError("Candidate-Final CTM PID file is invalid")
+    return int(value)
+
+
+def _ctm_runtime_root(binding: object) -> Path:
+    try:
+        workspace = Path(binding.backend_workspace_root).resolve(strict=True)
+    except OSError as exc:
+        raise RuntimeError("Candidate-Final CTM workspace is unavailable") from exc
+    if str(workspace) != binding.backend_workspace_root or not workspace.is_dir():
+        raise RuntimeError("Candidate-Final CTM workspace differs")
+    return workspace.parent / (
+        ".ctm-runtime-harness-backend-" + binding.gateway_source_commit[:7]
+    )
+
+
+def _ctm_source_preflight(binding: object) -> None:
+    if not CTM_BACKEND_SOURCE_ROOT.is_dir() or not CTM_BACKEND_PYTHON.is_file():
+        raise RuntimeError("Candidate-Final CTM source runtime is unavailable")
+    for arguments, expected in (
+        (("rev-parse", "HEAD"), binding.backend_source_commit),
+        (("status", "--porcelain=v1"), ""),
+    ):
+        try:
+            completed = subprocess.run(
+                ["git", "-C", str(CTM_BACKEND_SOURCE_ROOT), *arguments],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError("Candidate-Final CTM source preflight failed") from exc
+        if completed.returncode != 0 or len(completed.stdout) > 8_192:
+            raise RuntimeError("Candidate-Final CTM source preflight failed")
+        try:
+            observed = completed.stdout.decode("utf-8", errors="strict").strip()
+        except UnicodeDecodeError as exc:
+            raise RuntimeError("Candidate-Final CTM source preflight failed") from exc
+        if observed != expected:
+            raise RuntimeError("Candidate-Final CTM source differs")
+
+
+def _ctm_call(
+    payload: dict[str, object], session_id: str | None = None
+) -> tuple[dict[str, object], dict[str, str]]:
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    if session_id is not None:
+        headers["Mcp-Session-Id"] = session_id
+        headers["MCP-Protocol-Version"] = "2025-11-25"
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{CTM_BACKEND_PORT}/mcp",
+        data=json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        response = urllib.request.urlopen(
+            request, timeout=CTM_BACKEND_RESPONSE_TIMEOUT_SECONDS
+        )
+    except (OSError, urllib.error.URLError) as exc:
+        raise RuntimeError("Candidate-Final CTM endpoint is unavailable") from exc
+    with response:
+        body = response.read(65_537)
+        response_headers = {key.lower(): value for key, value in response.headers.items()}
+    if len(body) > 65_536:
+        raise RuntimeError("Candidate-Final CTM response exceeds verification bound")
+    try:
+        raw = body.decode("utf-8", errors="strict")
+        if raw.startswith("data: "):
+            raw = raw[6:].split("\n", 1)[0]
+        value = json.loads(raw)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("Candidate-Final CTM response is malformed") from exc
+    if not isinstance(value, dict):
+        raise RuntimeError("Candidate-Final CTM response differs")
+    return value, response_headers
+
+
+def _ctm_backend_health(candidate_root: Path) -> None:
+    binding = _candidate_binding_for_root(candidate_root)
+    initialize, headers = _ctm_call(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": binding.protocol_version,
+                "capabilities": {},
+                "clientInfo": {"name": "candidate-final-controller", "version": "1"},
+            },
+        }
+    )
+    if not isinstance(initialize.get("result"), dict):
+        raise RuntimeError("Candidate-Final CTM initialize differs")
+    session_id = headers.get("mcp-session-id")
+    if not isinstance(session_id, str) or not session_id:
+        raise RuntimeError("Candidate-Final CTM session is unavailable")
+    response, _headers = _ctm_call(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "server_info", "arguments": {}},
+        },
+        session_id,
+    )
+    result = response.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("structuredContent"), dict):
+        raise RuntimeError("Candidate-Final CTM server info is unavailable")
+    structured = result["structuredContent"]
+    landlock = structured.get("landlock")
+    exec_policy = structured.get("exec_policy")
+    if (
+        structured.get("workspace") != binding.backend_workspace_root
+        or structured.get("harness_backend_mode") is not True
+        or structured.get("permission_mode") != "trusted"
+        or structured.get("execution_identity_non_root") is not True
+        or not isinstance(landlock, dict)
+        or landlock.get("enabled") is not True
+        or not isinstance(exec_policy, dict)
+        or exec_policy.get("secret_env_filter") != "enabled"
+    ):
+        raise RuntimeError("Candidate-Final CTM health fingerprint differs")
+
+
+def _ctm_backend_start(candidate_root: Path) -> None:
+    binding = _candidate_binding_for_root(candidate_root)
+    _ctm_source_preflight(binding)
+    runtime_root = _ctm_runtime_root(binding)
+    runtime_tmp = runtime_root / "tmp"
+    run_root = candidate_root / "run"
+    log_root = candidate_root / "logs"
+    for directory in (run_root, log_root, runtime_root, runtime_tmp):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for directory in (runtime_root, runtime_tmp):
+        stat_result = directory.stat()
+        if stat_result.st_uid != os.getuid() or (stat_result.st_mode & 0o777) != 0o700:
+            raise RuntimeError("Candidate-Final CTM runtime root differs")
+    prior = _ctm_pid(candidate_root)
+    if prior is not None and _pid_exists(prior):
+        _ctm_backend_health(candidate_root)
+        return
+    _ctm_pid_file(candidate_root).unlink(missing_ok=True)
+    _port_free("127.0.0.1", CTM_BACKEND_PORT)
+    environment = {
+        key: value
+        for key in ("LANG", "LC_ALL", "PATH", "TZ")
+        if isinstance((value := os.environ.get(key)), str) and value
+    }
+    environment.update(
+        {
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "CODING_TOOLS_MCP_RUNTIME_ROOT": str(runtime_root),
+            "TMPDIR": str(runtime_tmp),
+            "TMP": str(runtime_tmp),
+            "TEMP": str(runtime_tmp),
+            "XDG_RUNTIME_DIR": str(runtime_root),
+        }
+    )
+    with _ctm_log_file(candidate_root).open("ab") as log:
+        process = subprocess.Popen(
+            [
+                str(CTM_BACKEND_PYTHON),
+                "-m",
+                "coding_tools_mcp.server",
+                "--workspace",
+                binding.backend_workspace_root,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(CTM_BACKEND_PORT),
+                "--permission-mode",
+                "trusted",
+                "--harness-backend-mode",
+                "--enable-view-image",
+            ],
+            cwd=CTM_BACKEND_SOURCE_ROOT,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    _ctm_pid_file(candidate_root).write_text(str(process.pid) + "\n", encoding="ascii")
+    deadline = time.monotonic() + CTM_BACKEND_START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            _ctm_pid_file(candidate_root).unlink(missing_ok=True)
+            raise RuntimeError("Candidate-Final CTM exited during start")
+        try:
+            _ctm_backend_health(candidate_root)
+        except RuntimeError:
+            time.sleep(0.2)
+            continue
+        return
+    try:
+        os.kill(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    _ctm_pid_file(candidate_root).unlink(missing_ok=True)
+    raise RuntimeError("Candidate-Final CTM health timed out")
+
+
+def _ctm_backend_stop(candidate_root: Path, *, require_healthy: bool = True) -> None:
+    pid = _ctm_pid(candidate_root)
+    if pid is None or not _pid_exists(pid):
+        _ctm_pid_file(candidate_root).unlink(missing_ok=True)
+        if require_healthy:
+            raise RuntimeError("Candidate-Final CTM owner is unavailable")
+        return
+    if require_healthy:
+        _ctm_backend_health(candidate_root)
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if not _pid_exists(pid) or _port_closed(CTM_BACKEND_PORT):
+            _ctm_pid_file(candidate_root).unlink(missing_ok=True)
+            return
+        time.sleep(0.1)
+    raise RuntimeError("Candidate-Final CTM did not stop")
 
 
 def stop(*, require_healthy: bool = True) -> None:
@@ -1052,16 +1325,24 @@ def _predecessor_start_public(root: Path) -> None:
 
 
 def promote_successor() -> None:
-    """Promote a healthy canary while preserving one exact prior Final."""
+    """Promote Gateway and its exact-workspace CTM backend as one generation."""
 
     if _gateway_port() == PUBLIC_GATEWAY_PORT:
         raise RuntimeError("candidate successor is already on the public port")
     _assert_final_health(health(_gateway_port()))
     predecessor_root, _metadata = _predecessor()
     _predecessor_control(predecessor_root, "health")
+    _ctm_backend_health(predecessor_root)
     stop()
     _predecessor_control(predecessor_root, "stop")
+    predecessor_ctm_stopped = False
+    successor_ctm_started = False
     try:
+        _ctm_backend_stop(predecessor_root)
+        predecessor_ctm_stopped = True
+        _ctm_backend_start(ROOT)
+        successor_ctm_started = True
+        _ctm_backend_health(ROOT)
         promoted = start(
             gateway_port=PUBLIC_GATEWAY_PORT,
             introspection_port=PUBLIC_INTROSPECTION_PORT,
@@ -1072,7 +1353,15 @@ def promote_successor() -> None:
             stop(require_healthy=False)
         except Exception:
             pass
+        if successor_ctm_started:
+            try:
+                _ctm_backend_stop(ROOT, require_healthy=False)
+            except Exception:
+                pass
         try:
+            if predecessor_ctm_stopped:
+                _ctm_backend_start(predecessor_root)
+            _ctm_backend_health(predecessor_root)
             _predecessor_start_public(predecessor_root)
             _predecessor_control(predecessor_root, "health")
         except Exception:
@@ -1086,17 +1375,38 @@ def promote_successor() -> None:
 
 
 def rollback_successor() -> None:
-    """Return from a promoted successor to its exact sealed predecessor."""
+    """Return Gateway and CTM backend to the exact sealed predecessor."""
 
     predecessor_root, _metadata = _predecessor()
     if _pid() is None or _gateway_port() != PUBLIC_GATEWAY_PORT:
         raise RuntimeError("successor rollback requires the promoted public route")
     _assert_final_health(health(PUBLIC_GATEWAY_PORT))
+    _ctm_backend_health(ROOT)
     stop(require_healthy=False)
+    successor_ctm_stopped = False
     try:
+        _ctm_backend_stop(ROOT)
+        successor_ctm_stopped = True
+        _ctm_backend_start(predecessor_root)
+        _ctm_backend_health(predecessor_root)
         _predecessor_start_public(predecessor_root)
         _predecessor_control(predecessor_root, "health")
     except Exception as exc:
+        if successor_ctm_stopped:
+            try:
+                _ctm_backend_stop(predecessor_root, require_healthy=False)
+            except Exception:
+                pass
+            try:
+                _ctm_backend_start(ROOT)
+                _ctm_backend_health(ROOT)
+                restored = start(
+                    gateway_port=PUBLIC_GATEWAY_PORT,
+                    introspection_port=PUBLIC_INTROSPECTION_PORT,
+                )
+                _assert_final_health(restored)
+            except Exception:
+                pass
         try:
             _candidate_b_control("start-public")
             _candidate_b_health()

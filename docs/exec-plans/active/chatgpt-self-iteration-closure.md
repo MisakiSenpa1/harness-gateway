@@ -80,10 +80,16 @@ loop or changing the production Coding Tools MCP service:
   public route. A successor Candidate binds one canonical non-secret
   `predecessor.json` containing the prior Candidate-Final ID, source commit,
   binding digest, and task ID. The predecessor sealed binding/worktree and
-  public health must verify before it can be stopped. Promotion failure and
-  explicit rollback restore that exact predecessor first; Candidate-B remains
-  only the second-level disaster-recovery route. No permanent ref is moved by
-  deployment control.
+  public health must verify before it can be stopped.
+- The private Coding Tools Harness Backend Mode listener on `127.0.0.1:28668`
+  is part of the same Candidate generation. It is never repaired with a
+  mutable default-cwd operation. The controller derives the exact backend
+  workspace from the sealed handoff binding, verifies the reviewed backend
+  source commit and confinement fingerprint, then switches the PID-file-owned
+  listener together with the Gateway route. Promotion failure and explicit
+  rollback restore the predecessor CTM workspace before restoring the
+  predecessor Gateway; Candidate-B remains only the second-level
+  disaster-recovery route. No permanent ref is moved by deployment control.
 - For this closure bootstrap, ChatGPT Web may use the retained direct Coding
   Tools channel to execute the deployment-only Candidate controller outside
   the task workspace. This is an explicit ADR-0001 rescue/release operation,
@@ -98,5 +104,7 @@ loop or changing the production Coding Tools MCP service:
 
 The loop is complete when one commit produced from the Harness-owned worktree
 is pushed, its Candidate passes the complete acceptance gate, the public route
-is healthy after promotion (or the prior route is proven restored on failure),
-and the same ChatGPT Harness connection can read the resulting project state.
+and private CTM backend both resolve to that same sealed generation after
+promotion (or the prior generation is proven restored on failure), and the
+same ChatGPT Harness connection can read and execute against the resulting Git
+worktree without a manual CTM workspace switch.

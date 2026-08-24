@@ -3725,3 +3725,27 @@ v4_enabled: false
   controller now uses a dedicated 30-second Candidate health response bound;
   OAuth/DCR timeouts are unchanged. A focused controller test locks this
   release-time behavior.
+
+## 2026-08-25 CTM workspace generation closure
+
+- The first post-reconnect `coding_git_status` reached Coding Tools but returned
+  predecessor HEAD `26fe4a9`, even though the final task metadata correctly
+  named the `efe5993` workspace. A task-bound `pwd` proved the private HBM
+  listener itself was still running with `--workspace ...26fe4a9`.
+- The bounded runtime controller stopped old CTM PID `2259187` and started PID
+  `2298514` on the same private `127.0.0.1:28668/mcp` endpoint with workspace
+  `chatgpt-self-iteration-efe5993`. The same ChatGPT Harness connection then
+  proved `pwd` and Git HEAD `efe59936f8396922f889d230ad089106f7c7d16d`;
+  formal `coding_git_status` returned the expected branch with `clean=true`.
+- Candidate control now makes private CTM HBM ownership a first-class
+  generation resource. Promotion verifies predecessor CTM confinement and
+  exact workspace, stops predecessor Gateway + CTM, starts/verifies successor
+  CTM, then starts the successor public Gateway. Recovery reverses that order
+  and restores predecessor CTM before predecessor Gateway.
+- The controller verifies the sealed binding's backend endpoint/mode/workspace,
+  exact reviewed backend source commit, clean backend source checkout,
+  generation-specific 0700 runtime root, trusted mode, non-root execution,
+  Landlock, and secret-env filtering. It never uses mutable default cwd.
+- Focused regressions pass: controller 12/12, generation OAuth 1/1, OAuth scope
+  7/7. `compileall` and `git diff --check` pass. Production standalone Coding
+  Tools MCP was not modified or restarted.

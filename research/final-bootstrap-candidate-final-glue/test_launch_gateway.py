@@ -334,6 +334,11 @@ class CandidateControlTests(unittest.TestCase):
         control = _load_control()
         predecessor = Path("/srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-test/candidate-final-1111111")
         events: list[str] = []
+
+        def ctm_event(prefix: str, root: Path) -> None:
+            generation = "predecessor" if root == predecessor else "successor"
+            events.append(f"{generation}-ctm-{prefix}")
+
         with (
             mock.patch.object(control, "_gateway_port", return_value=control.CANARY_GATEWAY_PORT),
             mock.patch.object(control, "health", return_value={}),
@@ -352,6 +357,21 @@ class CandidateControlTests(unittest.TestCase):
                 "_predecessor_control",
                 side_effect=lambda _root, command: events.append("predecessor-" + command),
             ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_health",
+                side_effect=lambda root: ctm_event("health", root),
+            ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_stop",
+                side_effect=lambda root, **_kwargs: ctm_event("stop", root),
+            ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_start",
+                side_effect=lambda root: ctm_event("start", root),
+            ),
             mock.patch.object(control, "stop", side_effect=lambda *args, **kwargs: events.append("successor-stop")),
             mock.patch.object(
                 control,
@@ -364,8 +384,12 @@ class CandidateControlTests(unittest.TestCase):
             [
                 "canary-health",
                 "predecessor-health",
+                "predecessor-ctm-health",
                 "successor-stop",
                 "predecessor-stop",
+                "predecessor-ctm-stop",
+                "successor-ctm-start",
+                "successor-ctm-health",
                 "successor-public-start",
                 "canary-health",
             ],
@@ -376,6 +400,10 @@ class CandidateControlTests(unittest.TestCase):
         control = _load_control()
         predecessor = Path("/srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-test/candidate-final-1111111")
         events: list[str] = []
+
+        def ctm_event(prefix: str, root: Path) -> None:
+            generation = "predecessor" if root == predecessor else "successor"
+            events.append(f"{generation}-ctm-{prefix}")
 
         def start(**_kwargs: object) -> object:
             events.append("successor-public-start")
@@ -402,6 +430,21 @@ class CandidateControlTests(unittest.TestCase):
             ),
             mock.patch.object(
                 control,
+                "_ctm_backend_health",
+                side_effect=lambda root: ctm_event("health", root),
+            ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_stop",
+                side_effect=lambda root, **_kwargs: ctm_event("stop", root),
+            ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_start",
+                side_effect=lambda root: ctm_event("start", root),
+            ),
+            mock.patch.object(
+                control,
                 "stop",
                 side_effect=lambda *args, **kwargs: events.append("successor-stop"),
             ),
@@ -413,10 +456,88 @@ class CandidateControlTests(unittest.TestCase):
         self.assertEqual(
             [
                 "predecessor-health",
+                "predecessor-ctm-health",
                 "successor-stop",
                 "predecessor-stop",
+                "predecessor-ctm-stop",
+                "successor-ctm-start",
+                "successor-ctm-health",
                 "successor-public-start",
                 "successor-stop",
+                "successor-ctm-stop",
+                "predecessor-ctm-start",
+                "predecessor-ctm-health",
+                "predecessor-public-start",
+                "predecessor-health",
+            ],
+            events,
+        )
+        candidate_b.assert_not_called()
+
+    def test_successor_rollback_switches_ctm_before_predecessor_gateway(self) -> None:
+        control = _load_control()
+        predecessor = Path("/srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-test/candidate-final-1111111")
+        events: list[str] = []
+
+        def ctm_event(prefix: str, root: Path) -> None:
+            generation = "predecessor" if root == predecessor else "successor"
+            events.append(f"{generation}-ctm-{prefix}")
+
+        with (
+            mock.patch.object(control, "_pid", return_value=12345),
+            mock.patch.object(control, "_gateway_port", return_value=control.PUBLIC_GATEWAY_PORT),
+            mock.patch.object(control, "health", return_value={}),
+            mock.patch.object(
+                control,
+                "_assert_final_health",
+                side_effect=lambda _report: events.append("successor-health"),
+            ),
+            mock.patch.object(
+                control,
+                "_predecessor",
+                return_value=(predecessor, {"candidate_id": "candidate-final-1111111"}),
+            ),
+            mock.patch.object(
+                control,
+                "_predecessor_start_public",
+                side_effect=lambda _root: events.append("predecessor-public-start"),
+            ),
+            mock.patch.object(
+                control,
+                "_predecessor_control",
+                side_effect=lambda _root, command: events.append("predecessor-" + command),
+            ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_health",
+                side_effect=lambda root: ctm_event("health", root),
+            ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_stop",
+                side_effect=lambda root, **_kwargs: ctm_event("stop", root),
+            ),
+            mock.patch.object(
+                control,
+                "_ctm_backend_start",
+                side_effect=lambda root: ctm_event("start", root),
+            ),
+            mock.patch.object(
+                control,
+                "stop",
+                side_effect=lambda *args, **kwargs: events.append("successor-stop"),
+            ),
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+        ):
+            control.rollback_successor()
+        self.assertEqual(
+            [
+                "successor-health",
+                "successor-ctm-health",
+                "successor-stop",
+                "successor-ctm-stop",
+                "predecessor-ctm-start",
+                "predecessor-ctm-health",
                 "predecessor-public-start",
                 "predecessor-health",
             ],
