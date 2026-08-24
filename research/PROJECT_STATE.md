@@ -2798,3 +2798,39 @@ exact verified Candidate-Final rather than Candidate-B, preserving the newest
 durable task/DCR/OAuth/authority history. Bootstrap without a predecessor keeps
 the Candidate-B source. The focused Candidate controller suite is now 10/10,
 including a real temporary schema-9 predecessor backup.
+
+## Project-bound OAuth generation bridge (2026-08-24)
+
+The first real successor promotion exposed the final generation-boundary gap:
+the new Candidate and Cloudflare route were healthy, but ChatGPT LineTest's
+saved OAuth family had been bound to the predecessor task ID, so the connector
+returned account-connect 400 after the task changed. Plugin management exposes
+no programmatic reconnect action, so per-generation manual OAuth would leave
+self-iteration incomplete.
+
+The bridge makes new downstream token records project-bound using the fixed
+issuer/audience/client/project/subject tuple. Legacy task-bound access tokens
+are deliberately inactive; only refresh tokens matching at most four fully
+verified predecessor bindings may migrate. Rotation preserves the exact scope
+tuple and writes a project-bound replacement, while token introspection still
+projects only the current Candidate task ID. Once migrated, the token remains
+valid across future task generations under the same project identity.
+
+Because the live connector was already unavailable, this bounded source change
+was made in an isolated `chatgpt-self-iteration-oauth-bridge` checkout through
+the ADR-0001 direct Coding Tools rescue path. The current public Candidate's
+sealed worktree was not modified. Focused migration regression passes 1/1,
+existing OAuth scope semantics pass 7/7, and successor/controller tests pass
+10/10.
+
+~~~text
+change_origin: chatgpt-web-adr0001-break-glass
+implementation_scope: project-bound-oauth-generation-bridge
+legacy_access_inherited: false
+legacy_refresh_migration: sealed-predecessor-lineage-only
+oauth_scope_expansion: false
+generation_handoff_test: 1/1-pass
+oauth_scope_tests: 7/7-pass
+successor_controller_tests: 10/10-pass
+coding_tools_mcp_modified: false
+~~~

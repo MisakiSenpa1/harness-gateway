@@ -110,6 +110,7 @@ EXPECTED_PUBLIC_TOOL_COUNT = 21
 EXPECTED_RUNTIME_GRANTS_COUNT = 8
 PUBLIC_ORIGIN = "https://harness.oceanode.space"
 HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
+PREDECESSOR_PATH = ROOT / "predecessor.json"
 
 CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS = 300
 CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS = 900
@@ -166,6 +167,79 @@ _CANDIDATE_SUPPORTED_SCOPES = (
     "harness.write",
 )
 _CANDIDATE_OAUTH_SCOPES = _CANDIDATE_SUPPORTED_SCOPES + ("offline_access",)
+
+
+def _candidate_legacy_oauth_task_ids() -> tuple[str, ...]:
+    """Return a bounded sealed predecessor lineage for refresh migration only."""
+
+    result: list[str] = []
+    descriptor = PREDECESSOR_PATH
+    seen_candidates: set[str] = set()
+    for _depth in range(4):
+        if not descriptor.is_file():
+            break
+        try:
+            raw = descriptor.read_bytes()
+            value = json.loads(raw.decode("ascii", errors="strict"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise RuntimeError("Candidate-Final predecessor lineage is invalid") from exc
+        canonical = (
+            json.dumps(
+                value,
+                ensure_ascii=True,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("ascii")
+            + b"\n"
+        )
+        if (
+            not isinstance(value, dict)
+            or raw != canonical
+            or set(value)
+            != {
+                "binding_sha256",
+                "candidate_id",
+                "schema_version",
+                "source_commit",
+                "task_id",
+            }
+            or value.get("schema_version") != 1
+        ):
+            raise RuntimeError("Candidate-Final predecessor lineage differs")
+        candidate_id = value.get("candidate_id")
+        source_commit = value.get("source_commit")
+        binding_sha256 = value.get("binding_sha256")
+        task_id = value.get("task_id")
+        if (
+            not isinstance(candidate_id, str)
+            or not isinstance(source_commit, str)
+            or candidate_id != "candidate-final-" + source_commit[:7]
+            or candidate_id in seen_candidates
+            or not isinstance(binding_sha256, str)
+            or len(binding_sha256) != 64
+            or not isinstance(task_id, str)
+        ):
+            raise RuntimeError("Candidate-Final predecessor lineage is invalid")
+        predecessor_root = (ROOT.parent / candidate_id).resolve()
+        if predecessor_root.parent != ROOT.parent.resolve() or not predecessor_root.is_dir():
+            raise RuntimeError("Candidate-Final predecessor lineage root differs")
+        try:
+            binding = load_handoff_binding(predecessor_root / "handoff-binding.json")
+            verify_deployed_workspace(binding)
+        except HandoffBindingError as exc:
+            raise RuntimeError("Candidate-Final predecessor lineage binding failed") from exc
+        if (
+            binding.candidate_id != candidate_id
+            or binding.gateway_source_commit != source_commit
+            or binding.binding_sha256 != binding_sha256
+            or binding.task_id != task_id
+        ):
+            raise RuntimeError("Candidate-Final predecessor lineage binding differs")
+        seen_candidates.add(candidate_id)
+        result.append(task_id)
+        descriptor = predecessor_root / "predecessor.json"
+    return tuple(result)
 
 
 def _candidate_scope_request(value: str) -> tuple[tuple[str, ...], bool]:
@@ -229,6 +303,7 @@ class _CandidateDownstreamTokenStore(_RUNTIME.DownstreamTokenStore):
                 subject=config.oauth_subject,
                 opaque=_RUNTIME._opaque,
                 token_digest=_RUNTIME._token_digest,
+                legacy_task_ids=_candidate_legacy_oauth_task_ids(),
             )
         except CandidateOAuthTokenStoreUnavailable as exc:
             raise RuntimeError("Candidate-Final OAuth persistence is unavailable") from exc

@@ -39,6 +39,7 @@ OAUTH_MAX_DNS_RESULTS = OAUTH_MAX_ADDRESSES_PER_FAMILY * 4
 OAUTH_MAX_BODY_BYTES = 65_536
 
 CANDIDATE_OAUTH_TOKEN_SCHEMA_VERSION = 1
+CANDIDATE_OAUTH_BINDING_VERSION = 2
 CANDIDATE_OAUTH_TOKEN_BUSY_TIMEOUT_MS = 5_000
 CANDIDATE_OAUTH_TOKEN_MAX_RECORDS = 512
 CANDIDATE_ACCESS_TOKEN_SECONDS = 600
@@ -587,6 +588,7 @@ class CandidatePersistentDownstreamTokenStore:
         subject: str,
         opaque: Callable[[str], str],
         token_digest: Callable[[str], str],
+        legacy_task_ids: tuple[str, ...] = (),
         clock: Callable[[], float] = time.time,
         access_seconds: int = CANDIDATE_ACCESS_TOKEN_SECONDS,
         refresh_family_seconds: int = CANDIDATE_REFRESH_FAMILY_SECONDS,
@@ -601,6 +603,13 @@ class CandidatePersistentDownstreamTokenStore:
         self._project_id = self._text(project_id, 256)
         self._task_id = self._text(task_id, 256)
         self._subject = self._text(subject, 256)
+        if (
+            not isinstance(legacy_task_ids, tuple)
+            or len(legacy_task_ids) > 4
+            or len(set(legacy_task_ids)) != len(legacy_task_ids)
+        ):
+            raise CandidateOAuthTokenStoreUnavailable("legacy token binding is invalid")
+        self._legacy_task_ids = tuple(self._text(value, 256) for value in legacy_task_ids)
         if (
             not callable(opaque)
             or not callable(token_digest)
@@ -624,11 +633,14 @@ class CandidatePersistentDownstreamTokenStore:
                     "issuer": self._issuer,
                     "project_id": self._project_id,
                     "subject": self._subject,
-                    "task_id": self._task_id,
+                    "token_binding_version": CANDIDATE_OAUTH_BINDING_VERSION,
                     "token_schema_version": CANDIDATE_OAUTH_TOKEN_SCHEMA_VERSION,
                 }
             ).encode("ascii")
         ).hexdigest()
+        self._legacy_binding_sha256s = frozenset(
+            self._legacy_binding_sha256(task_id) for task_id in self._legacy_task_ids
+        )
         try:
             self._initialize()
         except (OSError, sqlite3.Error) as exc:
@@ -647,6 +659,23 @@ class CandidatePersistentDownstreamTokenStore:
         if len(encoded) > maximum:
             raise CandidateOAuthTokenStoreUnavailable("token binding is invalid")
         return value
+
+    def _legacy_binding_sha256(self, task_id: str) -> str:
+        """Reproduce retired task-bound v1 binding for refresh migration only."""
+
+        return hashlib.sha256(
+            _canonical_json(
+                {
+                    "audience": self._audience,
+                    "client_id": self._client_id,
+                    "issuer": self._issuer,
+                    "project_id": self._project_id,
+                    "subject": self._subject,
+                    "task_id": task_id,
+                    "token_schema_version": CANDIDATE_OAUTH_TOKEN_SCHEMA_VERSION,
+                }
+            ).encode("ascii")
+        ).hexdigest()
 
     def _open(self) -> sqlite3.Connection:
         try:
@@ -875,7 +904,7 @@ class CandidatePersistentDownstreamTokenStore:
             ),
         )
 
-    def _from_row(self, row: sqlite3.Row) -> _TokenRecord:
+    def _from_row(self, row: sqlite3.Row, *, allow_legacy: bool = False) -> _TokenRecord:
         try:
             scopes_value = json.loads(str(row["scopes_json"]))
             if not isinstance(scopes_value, list):
@@ -905,9 +934,12 @@ class CandidatePersistentDownstreamTokenStore:
             )
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise CandidateOAuthTokenStoreUnavailable("token record differs") from exc
-        if (
-            record.client_id != self._client_id
-            or record.binding_sha256 != self._binding_sha256
+        if record.client_id != self._client_id or (
+            record.binding_sha256 != self._binding_sha256
+            and not (
+                allow_legacy
+                and record.binding_sha256 in self._legacy_binding_sha256s
+            )
         ):
             raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
         if (
@@ -1057,7 +1089,7 @@ class CandidatePersistentDownstreamTokenStore:
                     row = self._load(connection, digest)
                     if row is None:
                         raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
-                    record = self._from_row(row)
+                    record = self._from_row(row, allow_legacy=True)
                     if (
                         record.token_kind != "refresh"
                         or record.used_at is not None
@@ -1090,7 +1122,7 @@ class CandidatePersistentDownstreamTokenStore:
                 row = self._load(connection, digest)
                 if row is None:
                     raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
-                prior = self._from_row(row)
+                prior = self._from_row(row, allow_legacy=True)
                 if (
                     prior.token_kind != "refresh"
                     or prior.used_at is not None

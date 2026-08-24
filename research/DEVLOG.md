@@ -3701,3 +3701,22 @@ v4_enabled: false
   through SQLite's backup API; Candidate-B remains the bootstrap-only source.
   A real temporary schema-9 predecessor backup regression brings the focused
   Candidate controller suite to 10/10.
+
+## 2026-08-24 project-bound OAuth generation bridge
+
+- The real successor route reached public health successfully, but the saved
+  ChatGPT LineTest OAuth family remained bound to the predecessor task and the
+  connector returned account-connect 400. No programmatic connector reconnect
+  action is exposed by plugin management.
+- New downstream OAuth records now bind issuer/audience/client/project/subject,
+  not the transient task ID. Legacy access remains inactive. Legacy refresh is
+  accepted only for a bounded chain of fully verified predecessor bindings and
+  rotates into the stable project binding without changing scopes.
+- Introspection continues to project only the current Candidate task ID, so
+  OAuth continuity does not mint or carry task authority; TaskCapability
+  Authority remains the sole positive authorization source.
+- The connector was unavailable during this fix, so the change used the
+  ADR-0001 direct Coding Tools rescue path in an isolated checkout. The live
+  Candidate worktree stayed sealed and unchanged.
+- Regression: generation handoff 1/1, OAuth scope 7/7, successor/controller
+  10/10.

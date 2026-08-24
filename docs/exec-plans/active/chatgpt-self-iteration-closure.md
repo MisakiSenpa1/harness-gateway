@@ -61,6 +61,13 @@ loop or changing the production Coding Tools MCP service:
   exact sealed predecessor Candidate-Final database, preserving the newest
   durable task/DCR/OAuth/authority history through SQLite backup while never
   writing the predecessor database.
+- Downstream OAuth identity is project-bound rather than task-generation-bound.
+  New access/refresh records bind the fixed issuer/audience/client/project/
+  subject tuple and therefore survive later Candidate task changes. Retired
+  task-bound access tokens remain inactive. Only refresh tokens whose legacy
+  binding matches a bounded, fully verified `predecessor.json` lineage may be
+  rotated once into the project binding; scopes cannot expand and introspection
+  still projects only the current Candidate task ID.
 - Acceptance must include source preflight, storage integrity, mTLS validity,
   OAuth discovery, unauthenticated MCP behavior, dependency-complete focused
   regressions, canary health, and public-route rollback evidence.
@@ -76,6 +83,11 @@ loop or changing the production Coding Tools MCP service:
   Tools channel to execute the deployment-only Candidate controller outside
   the task workspace. This is an explicit ADR-0001 rescue/release operation,
   not a source-development path and not a Codex dependency.
+- If a task-generation cutover makes the ChatGPT connector unavailable before
+  the project-bound OAuth bridge exists, the same ADR-0001 rescue channel may
+  carry exactly that bounded bridge source change in an isolated checkout.
+  Normal source development returns to Harness immediately after the connector
+  refreshes successfully.
 
 ## Completion condition
 
