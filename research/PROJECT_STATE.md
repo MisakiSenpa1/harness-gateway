@@ -2972,3 +2972,56 @@ coding_tools_mcp_modified: false
 candidate_b_scope_compatibility: pending-separate-increment
 v4_enabled: false
 ~~~
+
+## Stable project refresh credential for multi-window recovery (2026-08-25)
+
+Release `04360597b2553adf808023aa6735d3d980d64a27` removed immediate access-token
+revocation and added non-secret OAuth lifecycle audit. After that release was
+promoted successfully, the existing ChatGPT LineTest connection still returned
+account-connect 400 without a manual reconnect. The new public audit provided
+the missing hard evidence: the failed connector request reached Candidate-Final
+as `grant_type=refresh_token`. The affected conversation therefore still held a
+project-bound refresh credential that another conversation had already consumed
+under the former single-use rotation rule.
+
+The project-bound refresh credential is now a stable bearer credential for its
+existing bounded family lifetime. A successful refresh issues a new bounded
+access token and returns the same refresh credential; it does not set `used_at`
+and it does not revoke prior access tokens. This lets independent ChatGPT Web
+conversation snapshots use the same project credential without racing to own
+the next rotation result. No plaintext refresh credential is persisted: the
+token store continues to retain only its digest and the caller already presents
+the opaque credential on each refresh request.
+
+Compatibility is deliberately asymmetric. A sealed legacy task-bound refresh
+credential remains single-use and may migrate once into the project binding.
+Historical project-bound records whose `used_at` was written by the prior
+rotation implementation are accepted again, which lets an already-open old
+conversation recover without user reconnect. Used legacy bindings remain
+invalid. Scope equality, issuer/audience/client/project binding, the 14-day
+family bound, database schema, and tool descriptors are unchanged.
+
+Focused verification passes OAuth scope semantics 8/8, refresh/generation
+continuity 3/3, Candidate controller 13/13, and wrapper registry 13/13, plus
+compileall and `git diff --check`. OAuth audit now additionally emits a
+non-secret `token_success` fact with refresh mode `stable_project` or
+`legacy_migration`; raw credentials remain excluded.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: stable-project-refresh-multi-window-recovery
+evidence_release: 04360597b2553adf808023aa6735d3d980d64a27
+failed_existing_connector_grant_type: refresh_token
+project_refresh_behavior: stable-until-family-expiry
+legacy_task_refresh_behavior: single-use-migration-only
+historical_used_project_refresh: accepted
+oauth_scope_tests: 8/8-pass
+oauth_generation_continuity_tests: 3/3-pass
+candidate_controller_tests: 13/13-pass
+wrapper_registry_tests: 13/13-pass
+oauth_contract_changed: false
+database_schema_changed: false
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

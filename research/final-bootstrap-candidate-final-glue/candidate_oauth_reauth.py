@@ -1090,10 +1090,11 @@ class CandidatePersistentDownstreamTokenStore:
                     if row is None:
                         raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
                     record = self._from_row(row, allow_legacy=True)
+                    current_binding = record.binding_sha256 == self._binding_sha256
                     if (
                         record.token_kind != "refresh"
-                        or record.used_at is not None
                         or record.revoked_at is not None
+                        or (not current_binding and record.used_at is not None)
                         or not record.not_before <= now < record.expires_at
                         or now >= record.family_expires_at
                     ):
@@ -1110,10 +1111,9 @@ class CandidatePersistentDownstreamTokenStore:
         digest = self._digest(refresh)
         scopes = self._scopes(scopes)
         access = self._opaque("hg_at_")
-        new_refresh = self._opaque("hg_rt_")
         token_id = self._opaque("hg_jti_")
         access_digest = self._digest(access)
-        refresh_digest = self._digest(new_refresh)
+        returned_refresh = refresh
         with self._lock:
             connection: sqlite3.Connection | None = None
             error: BaseException | None = None
@@ -1123,10 +1123,11 @@ class CandidatePersistentDownstreamTokenStore:
                 if row is None:
                     raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
                 prior = self._from_row(row, allow_legacy=True)
+                current_binding = prior.binding_sha256 == self._binding_sha256
                 if (
                     prior.token_kind != "refresh"
-                    or prior.used_at is not None
                     or prior.revoked_at is not None
+                    or (not current_binding and prior.used_at is not None)
                     or prior.scopes != scopes
                     or not prior.not_before <= now < prior.expires_at
                     or now >= prior.family_expires_at
@@ -1135,19 +1136,25 @@ class CandidatePersistentDownstreamTokenStore:
                 access_expiry = min(now + self._access_seconds, prior.family_expires_at)
                 if access_expiry <= now:
                     raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
-                self._capacity(connection, 2)
-                used = connection.execute(
-                    f"UPDATE {_TOKEN_TABLE} SET used_at = ? "
-                    "WHERE token_digest = ? AND used_at IS NULL AND revoked_at IS NULL",
-                    (now, prior.token_digest),
-                )
-                if used.rowcount != 1:
-                    raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
-                # Refresh-token rotation remains single-use, but it must not
-                # invalidate an access token that may still be serving another
-                # concurrent ChatGPT conversation. OAuth refresh does not
-                # require revoking the previously issued access token; its
-                # existing bounded expiry remains the authority boundary.
+                self._capacity(connection, 1 if current_binding else 2)
+                new_refresh: str | None = None
+                refresh_digest: str | None = None
+                if not current_binding:
+                    new_refresh = self._opaque("hg_rt_")
+                    refresh_digest = self._digest(new_refresh)
+                    used = connection.execute(
+                        f"UPDATE {_TOKEN_TABLE} SET used_at = ? "
+                        "WHERE token_digest = ? AND used_at IS NULL AND revoked_at IS NULL",
+                        (now, prior.token_digest),
+                    )
+                    if used.rowcount != 1:
+                        raise CandidateOAuthTokenGrantInvalid("refresh token is invalid")
+                    returned_refresh = new_refresh
+                # Access continuity must not depend on which ChatGPT
+                # conversation refreshes first. Project-bound refresh tokens
+                # are therefore stable and reusable until their bounded family
+                # expiry. Only a sealed legacy task-bound token is consumed
+                # once while migrating into the project binding.
                 self._insert(
                     connection,
                     self._record(
@@ -1162,20 +1169,21 @@ class CandidatePersistentDownstreamTokenStore:
                         token_id=token_id,
                     ),
                 )
-                self._insert(
-                    connection,
-                    self._record(
-                        digest=refresh_digest,
-                        kind="refresh",
-                        scopes=scopes,
-                        issued_at=now,
-                        expires_at=prior.family_expires_at,
-                        family=prior.rotation_family_id,
-                        family_expires_at=prior.family_expires_at,
-                        related_access_digest=access_digest,
-                        token_id=None,
-                    ),
-                )
+                if new_refresh is not None and refresh_digest is not None:
+                    self._insert(
+                        connection,
+                        self._record(
+                            digest=refresh_digest,
+                            kind="refresh",
+                            scopes=scopes,
+                            issued_at=now,
+                            expires_at=prior.family_expires_at,
+                            family=prior.rotation_family_id,
+                            family_expires_at=prior.family_expires_at,
+                            related_access_digest=access_digest,
+                            token_id=None,
+                        ),
+                    )
             except BaseException as exc:
                 error = exc
                 raise
@@ -1185,7 +1193,7 @@ class CandidatePersistentDownstreamTokenStore:
         return {
             "access_token": access,
             "expires_in": self._access_seconds,
-            "refresh_token": new_refresh,
+            "refresh_token": returned_refresh,
             "scope": " ".join(scopes),
             "token_type": "Bearer",
         }

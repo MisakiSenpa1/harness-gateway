@@ -262,14 +262,14 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
             issued["refresh_token"], ("coding.read", "harness.read")
         )
         self.assertEqual("coding.read harness.read", retained["scope"])
+        self.assertEqual(issued["refresh_token"], retained["refresh_token"])
         self.assertTrue(self.tokens.introspect(prior_access)["active"])
         self.assertTrue(self.tokens.introspect(retained["access_token"])["active"])
-        self._assert_oauth_error(
-            lambda: self.tokens.rotate(
-                issued["refresh_token"], ("coding.read", "harness.read")
-            ),
-            "downstream_refresh_invalid",
+        repeated = self.tokens.rotate(
+            issued["refresh_token"], ("coding.read", "harness.read")
         )
+        self.assertEqual(issued["refresh_token"], repeated["refresh_token"])
+        self.assertTrue(self.tokens.introspect(repeated["access_token"])["active"])
 
     def test_refresh_accepts_same_set_in_any_order_but_not_narrower_or_broader(self) -> None:
         granted = ("coding.read", "harness.read")
@@ -321,8 +321,11 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
         audit = captured.getvalue()
         self.assertIn('"event":"token_attempt"', audit)
         self.assertIn('"grant_type":"refresh_token"', audit)
+        self.assertIn('"event":"token_success"', audit)
+        self.assertIn('"refresh_mode":"stable_project"', audit)
         self.assertNotIn(refresh, audit)
         self.assertEqual("coding.read harness.read", rotated["scope"])
+        self.assertEqual(refresh, rotated["refresh_token"])
 
     def test_temporary_diagnostic_is_absent(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")

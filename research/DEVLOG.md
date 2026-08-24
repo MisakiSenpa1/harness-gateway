@@ -3818,3 +3818,40 @@ coding_tools_mcp_modified: false
 oauth_audit: non-secret-grant-type-only
 v4_enabled: false
 ~~~
+
+## 2026-08-25 stable project refresh credential
+
+- Promoted release `04360597b2553adf808023aa6735d3d980d64a27` successfully
+  with the first concurrent-refresh access-continuity fix. The existing
+  LineTest connection still returned account-connect 400 without reconnect.
+  Candidate-Final's new non-secret audit captured the request as
+  `grant_type=refresh_token`, proving the old conversation retained a refresh
+  credential consumed earlier by another conversation under single-use
+  rotation semantics.
+- Current project-bound refresh credentials are now stable until their existing
+  family expiry. Refresh issues a new access token while returning the same
+  opaque refresh credential; no plaintext token is persisted and access-token
+  lifetime or refresh-family lifetime is not extended.
+- Sealed legacy task-bound refresh credentials remain strict single-use
+  migration inputs. Historical project-bound records already marked `used_at`
+  by the former implementation are accepted, while used legacy records remain
+  invalid. This is the compatibility path needed for already-open ChatGPT
+  conversations to recover without user reconnect.
+- OAuth audit adds a non-secret `token_success` event identifying only
+  `stable_project` versus `legacy_migration`. Tokens, authorization codes,
+  redirects, and raw scope strings remain absent.
+- Focused verification: OAuth scope 8/8, refresh/generation continuity 3/3,
+  Candidate controller 13/13, wrapper registry 13/13, compileall pass, and
+  `git diff --check` pass. Production Coding Tools MCP remains unchanged.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-stability-rescue
+implementation_scope: stable-project-refresh-multi-window-recovery
+focused_regressions: 37/37-pass
+oauth_contract_changed: false
+database_schema_changed: false
+deployment_changed: false
+coding_tools_mcp_modified: false
+candidate_b_scope_compatibility: pending-separate-increment
+v4_enabled: false
+~~~

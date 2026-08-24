@@ -788,9 +788,11 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
                 raise _RUNTIME.OAuthError("invalid_grant", 400)
             if not isinstance(self._downstream_tokens, _CandidateDownstreamTokenStore):
                 raise RuntimeError("Candidate-Final token store differs")
-            return self._downstream_tokens.issue(
+            result = self._downstream_tokens.issue(
                 record.scopes, refreshable=record.refreshable
             )
+            _candidate_oauth_audit("token_success", grant_type=grant_type)
+            return result
         if grant_type != "refresh_token":
             raise _RUNTIME.OAuthError("unsupported_grant_type", 400)
         refresh = _RUNTIME._single(values, "refresh_token")
@@ -802,7 +804,17 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
             )
         else:
             scopes = self._downstream_tokens.refresh_scopes(refresh)
-        return self._downstream_tokens.rotate(refresh, scopes)
+        result = self._downstream_tokens.rotate(refresh, scopes)
+        _candidate_oauth_audit(
+            "token_success",
+            grant_type=grant_type,
+            refresh_mode=(
+                "stable_project"
+                if result.get("refresh_token") == refresh
+                else "legacy_migration"
+            ),
+        )
+        return result
 
     def finish_upstream(self, values: dict[str, list[str]]) -> str:
         state = _RUNTIME._single(values, "state")

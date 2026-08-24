@@ -9,7 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from candidate_oauth_reauth import CandidatePersistentDownstreamTokenStore
+from candidate_oauth_reauth import (
+    CandidateOAuthTokenGrantInvalid,
+    CandidatePersistentDownstreamTokenStore,
+)
 
 
 class OAuthGenerationHandoffTests(unittest.TestCase):
@@ -48,10 +51,18 @@ class OAuthGenerationHandoffTests(unittest.TestCase):
                 issued["refresh_token"], ("coding.read", "harness.read")
             )
 
+            self.assertEqual(issued["refresh_token"], rotated["refresh_token"])
             self.assertTrue(store.introspect(issued["access_token"])["active"])
             self.assertTrue(store.introspect(rotated["access_token"])["active"])
 
-            now += 61
+            now += 30
+            repeated = store.rotate(
+                issued["refresh_token"], ("coding.read", "harness.read")
+            )
+            self.assertEqual(issued["refresh_token"], repeated["refresh_token"])
+            self.assertTrue(store.introspect(repeated["access_token"])["active"])
+
+            now += 31
             self.assertEqual({"active": False}, store.introspect(issued["access_token"]))
 
     def test_legacy_refresh_migrates_to_project_binding_across_future_tasks(self) -> None:
@@ -132,6 +143,11 @@ class OAuthGenerationHandoffTests(unittest.TestCase):
             migrated = successor.rotate(
                 issued["refresh_token"], ("coding.read", "harness.read")
             )
+            self.assertNotEqual(issued["refresh_token"], migrated["refresh_token"])
+            with self.assertRaises(CandidateOAuthTokenGrantInvalid):
+                successor.rotate(
+                    issued["refresh_token"], ("coding.read", "harness.read")
+                )
             active = successor.introspect(migrated["access_token"])
             self.assertTrue(active["active"])
             self.assertEqual([successor_task], active["task_ids"])
@@ -146,6 +162,52 @@ class OAuthGenerationHandoffTests(unittest.TestCase):
                 ("coding.read", "harness.read"),
                 future.refresh_scopes(migrated["refresh_token"]),
             )
+            reused = future.rotate(
+                migrated["refresh_token"], ("coding.read", "harness.read")
+            )
+            self.assertEqual(migrated["refresh_token"], reused["refresh_token"])
+
+    def test_historical_used_project_refresh_remains_usable_for_old_window(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "gateway.sqlite3"
+            counter = 0
+
+            def opaque(prefix: str) -> str:
+                nonlocal counter
+                counter += 1
+                return prefix + ("y" * 48) + str(counter)
+
+            def digest(value: str) -> str:
+                return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+            common = {
+                "client_id": "fixed-client",
+                "issuer": "https://harness.example",
+                "audience": "https://harness.example/mcp",
+                "project_id": "project-a",
+                "task_id": "44444444-4444-4444-8444-444444444444",
+                "subject": "chatgpt",
+                "opaque": opaque,
+                "token_digest": digest,
+            }
+            store = CandidatePersistentDownstreamTokenStore(database, **common)
+            issued = store.issue(("coding.read", "harness.read"), refreshable=True)
+            refresh_digest = digest(issued["refresh_token"])
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "UPDATE gateway_candidate_final_downstream_oauth_tokens "
+                    "SET used_at = 1 WHERE token_digest = ? AND token_kind = 'refresh'",
+                    (refresh_digest,),
+                )
+            self.assertEqual(
+                ("coding.read", "harness.read"),
+                store.refresh_scopes(issued["refresh_token"]),
+            )
+            recovered = store.rotate(
+                issued["refresh_token"], ("coding.read", "harness.read")
+            )
+            self.assertEqual(issued["refresh_token"], recovered["refresh_token"])
+            self.assertTrue(store.introspect(recovered["access_token"])["active"])
 
 
 if __name__ == "__main__":
