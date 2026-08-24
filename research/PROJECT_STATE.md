@@ -2761,3 +2761,33 @@ coding_tools_mcp_modified: false
 production_route_changed: false
 v4_enabled: false
 ~~~
+
+## Successor Candidate release semantics (2026-08-24)
+
+The self-iteration release now has an explicit Candidate-Final-to-Candidate-
+Final generation boundary. `candidate_control.py` retains the original
+Candidate-B bootstrap `promote`/`rollback` commands and adds separate
+`promote-successor` / `rollback-successor` commands. A successor consumes a
+canonical non-secret `predecessor.json` that binds the exact prior candidate
+ID, source commit, handoff binding digest, and task ID. The prior sealed
+binding/worktree and public health must verify before it can be stopped.
+Promotion failure restores that exact predecessor first; Candidate-B remains
+only the second-level disaster-recovery route.
+
+The handoff provisioner now supports the self-iteration publication order. A
+pre-existing canonical task ref is accepted only when it resolves to the exact
+sealed full `worktree_commit`; a differing ref is rejected and the provisioner
+never creates, moves, or repairs the bare ref. Focused successor controller
+regression passes 9/9 and the complete handoff-provisioner directory passes
+13/13. `git diff --check` and Candidate-Final compile checks also pass.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+branch: task/chatgpt-self-iteration-handoff
+implementation_scope: successor-candidate-release-and-published-ref-consumption
+successor_controller_tests: 9/9-pass
+handoff_provisioner_tests: 13/13-pass
+coding_tools_mcp_modified: false
+production_route_changed: false
+v4_enabled: false
+~~~

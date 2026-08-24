@@ -38,6 +38,7 @@ SOURCE_COMMIT_PATH = SOURCE_ROOT / "SOURCE_COMMIT"
 HANDOFF_PLAN_PATH = ROOT / "handoff-plan.json"
 HANDOFF_STATE_PATH = ROOT / "handoff-state.json"
 HANDOFF_BINDING_PATH = ROOT / "handoff-binding.json"
+PREDECESSOR_PATH = ROOT / "predecessor.json"
 CATALOG_LOCK_PATH = ROOT / "catalog" / "coding-tools-vps.catalog.observed.json"
 DATABASE_PATH = ROOT / "data" / "gateway.sqlite3"
 PYTHON = E5_ROOT / "venv" / "bin" / "python"
@@ -58,12 +59,101 @@ EXPECTED_CATALOG_LOCK_SHA256 = "3cae38c561667c194f1be4575636e0463562b899277ecd1d
 EXPECTED_CATALOG_SHA256 = "82613e68636da2669b2fd4398440ce1a5c211282aec5696d80ae865661c285c8"
 KNOWN_GOOD_CANDIDATE_B_LOCK_SHA256 = "219c3546786964bdd68c1930fa9e0e2640c760e4303d314639350aa9889450cd"
 OAUTH_RESTART_RESPONSE_TIMEOUT_SECONDS = 20
+PREDECESSOR_SCHEMA_VERSION = 1
 
 
 def _mtls_root() -> Path:
     """Return Candidate-Final-owned mTLS state, never Candidate-B material."""
 
     return ROOT / "data" / "mtls"
+
+
+def _canonical_json(value: object) -> bytes:
+    return (
+        json.dumps(
+            value,
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("ascii")
+        + b"\n"
+    )
+
+
+def _predecessor() -> tuple[Path, dict[str, str]]:
+    """Load one sealed Candidate-Final predecessor descriptor fail-closed."""
+
+    try:
+        raw = PREDECESSOR_PATH.read_bytes()
+    except OSError as exc:
+        raise RuntimeError("candidate predecessor descriptor is unavailable") from exc
+    if not 1 <= len(raw) <= 4_096:
+        raise RuntimeError("candidate predecessor descriptor is invalid")
+    try:
+        value = json.loads(raw.decode("ascii", errors="strict"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("candidate predecessor descriptor is malformed") from exc
+    if (
+        not isinstance(value, dict)
+        or raw != _canonical_json(value)
+        or set(value)
+        != {
+            "binding_sha256",
+            "candidate_id",
+            "schema_version",
+            "source_commit",
+            "task_id",
+        }
+        or value.get("schema_version") != PREDECESSOR_SCHEMA_VERSION
+    ):
+        raise RuntimeError("candidate predecessor descriptor differs")
+    candidate_id = value.get("candidate_id")
+    source_commit = value.get("source_commit")
+    binding_sha256 = value.get("binding_sha256")
+    task_id = value.get("task_id")
+    if (
+        not isinstance(candidate_id, str)
+        or not candidate_id.startswith("candidate-final-")
+        or candidate_id == ROOT.name
+        or not isinstance(source_commit, str)
+        or len(source_commit) != 40
+        or any(character not in "0123456789abcdef" for character in source_commit)
+        or candidate_id != "candidate-final-" + source_commit[:7]
+        or not isinstance(binding_sha256, str)
+        or len(binding_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in binding_sha256)
+        or not isinstance(task_id, str)
+    ):
+        raise RuntimeError("candidate predecessor descriptor is invalid")
+    try:
+        predecessor_root = (E5_ROOT / candidate_id).resolve(strict=True)
+        expected_root = E5_ROOT.resolve(strict=True)
+    except OSError as exc:
+        raise RuntimeError("candidate predecessor root is unavailable") from exc
+    if predecessor_root.parent != expected_root or predecessor_root.name != candidate_id:
+        raise RuntimeError("candidate predecessor root differs")
+    _install_source_paths()
+    from handoff_binding import HandoffBindingError, load_handoff_binding, verify_deployed_workspace
+
+    try:
+        binding = load_handoff_binding(predecessor_root / "handoff-binding.json")
+        verify_deployed_workspace(binding)
+    except HandoffBindingError as exc:
+        raise RuntimeError("candidate predecessor binding verification failed") from exc
+    if (
+        binding.candidate_id != candidate_id
+        or binding.gateway_source_commit != source_commit
+        or binding.binding_sha256 != binding_sha256
+        or binding.task_id != task_id
+    ):
+        raise RuntimeError("candidate predecessor binding differs")
+    return predecessor_root, {
+        "binding_sha256": binding_sha256,
+        "candidate_id": candidate_id,
+        "source_commit": source_commit,
+        "task_id": task_id,
+    }
 
 
 def _source_paths() -> tuple[Path, Path, Path]:
@@ -906,6 +996,102 @@ def _candidate_b_control(command: str) -> None:
         raise RuntimeError("known-good Candidate-B control failed")
 
 
+def _predecessor_control(root: Path, command: str) -> None:
+    control = root / "candidate_control.py"
+    if not control.is_file() or command not in {"health", "stop"}:
+        raise RuntimeError("Candidate-Final predecessor control is unavailable")
+    completed = subprocess.run(
+        [str(PYTHON), str(control), command],
+        cwd=root,
+        env=dict(os.environ),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=45,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError("Candidate-Final predecessor control failed")
+
+
+def _predecessor_start_public(root: Path) -> None:
+    """Start an exact sealed predecessor on its fixed public ports."""
+
+    code = (
+        "import candidate_control as c; "
+        "r=c.start(gateway_port=c.PUBLIC_GATEWAY_PORT, "
+        "introspection_port=c.PUBLIC_INTROSPECTION_PORT); "
+        "c._assert_final_health(r)"
+    )
+    completed = subprocess.run(
+        [str(PYTHON), "-c", code],
+        cwd=root,
+        env=dict(os.environ),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=45,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError("Candidate-Final predecessor restart failed")
+
+
+def promote_successor() -> None:
+    """Promote a healthy canary while preserving one exact prior Final."""
+
+    if _gateway_port() == PUBLIC_GATEWAY_PORT:
+        raise RuntimeError("candidate successor is already on the public port")
+    _assert_final_health(health(_gateway_port()))
+    predecessor_root, _metadata = _predecessor()
+    _predecessor_control(predecessor_root, "health")
+    stop()
+    _predecessor_control(predecessor_root, "stop")
+    try:
+        promoted = start(
+            gateway_port=PUBLIC_GATEWAY_PORT,
+            introspection_port=PUBLIC_INTROSPECTION_PORT,
+        )
+        _assert_final_health(promoted)
+    except Exception as exc:
+        try:
+            stop(require_healthy=False)
+        except Exception:
+            pass
+        try:
+            _predecessor_start_public(predecessor_root)
+            _predecessor_control(predecessor_root, "health")
+        except Exception:
+            try:
+                _candidate_b_control("start-public")
+                _candidate_b_health()
+            except Exception:
+                pass
+        raise RuntimeError("candidate successor promotion failed; predecessor recovery attempted") from exc
+    print("CANDIDATE_FINAL_SUCCESSOR_PROMOTED schema=9 enable_e4=true")
+
+
+def rollback_successor() -> None:
+    """Return from a promoted successor to its exact sealed predecessor."""
+
+    predecessor_root, _metadata = _predecessor()
+    if _pid() is None or _gateway_port() != PUBLIC_GATEWAY_PORT:
+        raise RuntimeError("successor rollback requires the promoted public route")
+    _assert_final_health(health(PUBLIC_GATEWAY_PORT))
+    stop(require_healthy=False)
+    try:
+        _predecessor_start_public(predecessor_root)
+        _predecessor_control(predecessor_root, "health")
+    except Exception as exc:
+        try:
+            _candidate_b_control("start-public")
+            _candidate_b_health()
+        except Exception:
+            pass
+        raise RuntimeError("candidate successor rollback failed; Candidate-B recovery attempted") from exc
+    print("CANDIDATE_FINAL_SUCCESSOR_ROLLBACK_OK route=predecessor")
+
+
 def promote() -> None:
     canary_port = _gateway_port()
     if canary_port == PUBLIC_GATEWAY_PORT:
@@ -973,6 +1159,8 @@ def main() -> int:
             "failure-isolation",
             "promote",
             "rollback",
+            "promote-successor",
+            "rollback-successor",
             "rotate-mtls",
         ),
     )
@@ -1017,6 +1205,10 @@ def main() -> int:
         promote()
     elif args.command == "rollback":
         rollback()
+    elif args.command == "promote-successor":
+        promote_successor()
+    elif args.command == "rollback-successor":
+        rollback_successor()
     elif args.command == "rotate-mtls":
         rotate_mtls()
         print("CANDIDATE_FINAL_MTLS_ROTATED=1")

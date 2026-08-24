@@ -3669,3 +3669,30 @@ coding_tools_mcp_modified: false
 deployment_changed: false
 v4_enabled: false
 ~~~
+
+## 2026-08-24 successor Candidate release semantics
+
+- Added explicit `promote-successor` and `rollback-successor` deployment-only
+  controls while leaving the original Candidate-B bootstrap commands intact.
+  A canonical `predecessor.json` binds the exact predecessor candidate/source/
+  binding/task and its sealed worktree plus public health must verify before a
+  successor can stop it. Failed promotion restores the predecessor before any
+  Candidate-B disaster-recovery attempt.
+- Updated the handoff provisioner for the closed-loop publication order. An
+  already-published task ref is valid only when it equals the exact sealed full
+  worktree commit; a different ref fails closed and no deployment helper moves
+  that ref.
+- Successor controller focused tests pass 9/9. The complete handoff-provisioner
+  test directory passes 13/13. Candidate-Final compile and diff checks pass.
+- No production route, Coding Tools MCP process, V4/delegation state, or public
+  Candidate changed during this source-only increment.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+branch: task/chatgpt-self-iteration-handoff
+implementation_scope: successor-candidate-release-and-published-ref-consumption
+successor_controller_tests: 9/9-pass
+handoff_provisioner_tests: 13/13-pass
+deployment_changed: false
+v4_enabled: false
+~~~

@@ -354,6 +354,7 @@ class HandoffProvisionTests(unittest.TestCase):
         bootstrap = provision._bootstrap_grants(runtime, task_id)
         self.assertEqual(8, len(runtime))
         self.assertEqual(9, len(bootstrap))
+
         self.clock.value = T1
         bootstrap_presentation = self._presentation_file(
             "bootstrap.presentation",
@@ -415,6 +416,47 @@ class HandoffProvisionTests(unittest.TestCase):
         self.assertNotIn(TaskCapability.TASK_WRITE, {grant.capability for grant in evaluation.effective_grants})
         # Re-entry never reads a replacement presentation or creates a second task.
         self.assertEqual(restricted, self.provisioner.restrict_to_runtime(self.root / "absent", _plus(T3, 1500), None))
+
+    def test_prepare_worktree_accepts_exact_prepublished_task_ref(self) -> None:
+        self._git(
+            "--git-dir",
+            str(self.bare),
+            "update-ref",
+            self.plan.expected_push_ref,
+            self.commit,
+        )
+        prepared = self.provisioner.prepare_worktree()
+        self.assertEqual("worktree_prepared", prepared["phase"])
+        self.assertEqual(
+            self.commit,
+            self._git("-C", str(self.workspace), "rev-parse", "HEAD"),
+        )
+        self.assertEqual(
+            self.commit,
+            self._git(
+                "--git-dir",
+                str(self.bare),
+                "rev-parse",
+                self.plan.expected_push_ref,
+            ),
+        )
+
+    def test_prepare_worktree_rejects_different_prepublished_task_ref(self) -> None:
+        (self.source / "README.md").write_text("different\n", encoding="utf-8")
+        self._git("-C", str(self.source), "add", "README.md")
+        self._git("-C", str(self.source), "commit", "-m", "different")
+        different = self._git("-C", str(self.source), "rev-parse", "HEAD")
+        self._git(
+            "-C",
+            str(self.source),
+            "push",
+            "origin",
+            f"{different}:{self.plan.expected_push_ref}",
+        )
+        with self.assertRaisesRegex(
+            provision.ProvisionError, "published handoff branch differs"
+        ):
+            self.provisioner.prepare_worktree()
 
     def test_plan_rejects_an_unsealed_backend_or_branch(self) -> None:
         value = json.loads(self.plan_path.read_text(encoding="utf-8"))

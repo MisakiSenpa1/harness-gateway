@@ -671,8 +671,13 @@ def _prepare_worktree(plan: HandoffPlan) -> None:
         _verify_worktree(plan)
         return
     _run_git("cat-file", "-e", f"{plan.worktree_commit}^{{commit}}", git_dir=repository)
-    # A pre-existing branch must never be reused or moved by this deployment
-    # helper.  ``show-ref`` exit 1 is the intended absent state.
+    # The original bootstrap accepted only an absent task branch because
+    # publication happened after Candidate verification. Self-iteration closes
+    # the loop in the opposite order: the reviewed commit is published first
+    # and Candidate materialization consumes that exact immutable input. A
+    # pre-existing ref is therefore accepted only when it already equals the
+    # sealed full commit; this helper still never creates, moves, or rewrites
+    # the bare ref. ``show-ref`` exit 1 remains the valid bootstrap state.
     try:
         exists = subprocess.run(
             ["git", "--git-dir", str(repository), "show-ref", "--verify", "--quiet", plan.expected_push_ref],
@@ -685,8 +690,12 @@ def _prepare_worktree(plan: HandoffPlan) -> None:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ProvisionError("Git branch preflight failed") from exc
     if exists.returncode == 0:
-        raise ProvisionError("sealed handoff branch already exists")
-    if exists.returncode != 1:
+        if (
+            _run_git("rev-parse", plan.expected_push_ref, git_dir=repository)
+            != plan.worktree_commit
+        ):
+            raise ProvisionError("published handoff branch differs from sealed commit")
+    elif exists.returncode != 1:
         raise ProvisionError("Git branch preflight failed")
     # The isolated executor may read immutable bare objects while confinement
     # prevents writes to the bare repository's linked-worktree administration.

@@ -52,13 +52,22 @@ loop or changing the production Coding Tools MCP service:
 - A release is identified by one full Git commit SHA on
   `task/chatgpt-self-iteration-handoff` and the matching pushed bare-repository
   ref. No dirty worktree is a release input.
+- The handoff provisioner may consume a pre-existing canonical task ref only
+  when the bare ref resolves to the exact sealed full `worktree_commit`; it
+  never creates, moves, force-updates, or otherwise repairs a differing ref.
 - Candidate materialization uses an isolated `candidate-final-<sha>` / matching
   worktree identity and does not modify the production Coding Tools MCP.
 - Acceptance must include source preflight, storage integrity, mTLS validity,
   OAuth discovery, unauthenticated MCP behavior, dependency-complete focused
   regressions, canary health, and public-route rollback evidence.
 - Promotion is fail-closed: a failed Candidate restores the prior known-good
-  public route. No permanent ref is moved by deployment control.
+  public route. A successor Candidate binds one canonical non-secret
+  `predecessor.json` containing the prior Candidate-Final ID, source commit,
+  binding digest, and task ID. The predecessor sealed binding/worktree and
+  public health must verify before it can be stopped. Promotion failure and
+  explicit rollback restore that exact predecessor first; Candidate-B remains
+  only the second-level disaster-recovery route. No permanent ref is moved by
+  deployment control.
 - For this closure bootstrap, ChatGPT Web may use the retained direct Coding
   Tools channel to execute the deployment-only Candidate controller outside
   the task workspace. This is an explicit ADR-0001 rescue/release operation,

@@ -277,6 +277,100 @@ class CandidateControlTests(unittest.TestCase):
         )
         connection.close.assert_called_once_with()
 
+    def test_successor_promotion_stops_verified_predecessor_only_after_canary(self) -> None:
+        control = _load_control()
+        predecessor = Path("/srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-test/candidate-final-1111111")
+        events: list[str] = []
+        with (
+            mock.patch.object(control, "_gateway_port", return_value=control.CANARY_GATEWAY_PORT),
+            mock.patch.object(control, "health", return_value={}),
+            mock.patch.object(
+                control,
+                "_assert_final_health",
+                side_effect=lambda _report: events.append("canary-health"),
+            ),
+            mock.patch.object(
+                control,
+                "_predecessor",
+                return_value=(predecessor, {"candidate_id": "candidate-final-1111111"}),
+            ),
+            mock.patch.object(
+                control,
+                "_predecessor_control",
+                side_effect=lambda _root, command: events.append("predecessor-" + command),
+            ),
+            mock.patch.object(control, "stop", side_effect=lambda *args, **kwargs: events.append("successor-stop")),
+            mock.patch.object(
+                control,
+                "start",
+                side_effect=lambda **_kwargs: events.append("successor-public-start") or {},
+            ),
+        ):
+            control.promote_successor()
+        self.assertEqual(
+            [
+                "canary-health",
+                "predecessor-health",
+                "successor-stop",
+                "predecessor-stop",
+                "successor-public-start",
+                "canary-health",
+            ],
+            events,
+        )
+
+    def test_successor_promotion_failure_restores_exact_predecessor_first(self) -> None:
+        control = _load_control()
+        predecessor = Path("/srv/chatgpt-mcp-workspace/harness-gateway-infra/runtime/e5-test/candidate-final-1111111")
+        events: list[str] = []
+
+        def start(**_kwargs: object) -> object:
+            events.append("successor-public-start")
+            raise RuntimeError("synthetic promotion failure")
+
+        with (
+            mock.patch.object(control, "_gateway_port", return_value=control.CANARY_GATEWAY_PORT),
+            mock.patch.object(control, "health", return_value={}),
+            mock.patch.object(control, "_assert_final_health"),
+            mock.patch.object(
+                control,
+                "_predecessor",
+                return_value=(predecessor, {"candidate_id": "candidate-final-1111111"}),
+            ),
+            mock.patch.object(
+                control,
+                "_predecessor_control",
+                side_effect=lambda _root, command: events.append("predecessor-" + command),
+            ),
+            mock.patch.object(
+                control,
+                "_predecessor_start_public",
+                side_effect=lambda _root: events.append("predecessor-public-start"),
+            ),
+            mock.patch.object(
+                control,
+                "stop",
+                side_effect=lambda *args, **kwargs: events.append("successor-stop"),
+            ),
+            mock.patch.object(control, "start", side_effect=start),
+            mock.patch.object(control, "_candidate_b_control") as candidate_b,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "predecessor recovery attempted"):
+                control.promote_successor()
+        self.assertEqual(
+            [
+                "predecessor-health",
+                "successor-stop",
+                "predecessor-stop",
+                "successor-public-start",
+                "successor-stop",
+                "predecessor-public-start",
+                "predecessor-health",
+            ],
+            events,
+        )
+        candidate_b.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
