@@ -3342,3 +3342,32 @@ focused_regressions: 46/46-pass
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## Authenticated ingress rate-bucket correction (2026-08-26)
+
+The Candidate-Final ingress limiter now distinguishes temporary pre-auth
+admission from the per-IP unauthenticated request budget. A successfully
+verified MCP request removes its own in-memory admission marker by object
+identity while holding the limiter lock, so valid requests sharing the Tunnel
+peer cannot accumulate into the unauthenticated 30-per-minute limit. Requests
+that remain unauthenticated, fail verification, time out, or are CORS
+preflight requests retain the existing bounded marker and are still rate
+limited. Stale-marker pruning cannot underflow active or pre-auth counters.
+
+No OAuth/DCR, authority, catalog, storage schema, wrapper, CTM, Coding Tools
+MCP, public endpoint, or V4 behavior changes. Focused ingress tests pass
+10/10; the complete suite passes 695 tests with 39 existing skips; compileall
+and `git diff --check` pass before sealed successor staging.
+
+~~~text
+change_origin: codex-bootstrap
+implementation_scope: authenticated-ingress-rate-bucket-hotfix
+per_ip_unauthenticated_limit: 30-per-60-seconds
+successful_authenticated_request_charged_to_unauth_bucket: false
+identity_exact_marker_removal: true
+schema_impact: none
+focused_tests: 10/10-pass
+complete_tests: 695-pass-39-existing-skips
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

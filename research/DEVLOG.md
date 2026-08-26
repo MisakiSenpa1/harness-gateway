@@ -4069,3 +4069,32 @@ focused_regressions: 46/46-pass
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## 2026-08-26 authenticated ingress rate-bucket correction
+
+- Corrected the ingress limiter so a successfully authenticated MCP request no
+  longer consumes the per-IP unauthenticated 30-per-minute bucket. The former
+  behavior could reject the thirty-first valid request sharing the Tunnel peer
+  with HTTP 429 and drive unnecessary client reconnects.
+- Admission is now an identity-only in-memory marker. Successful authentication
+  removes exactly that marker under the limiter lock; unauthenticated, failed,
+  timed-out, and preflight requests retain their marker until the existing
+  bounded window expires. Active and pre-auth counters remain balanced even
+  when a stale marker is pruned before authentication completes.
+- The repair changes no OAuth/DCR contract, authority, catalog, schema, tool
+  registry, CTM backend, Coding Tools MCP, or public endpoint behavior.
+- Focused ingress tests pass 10/10; the dependency-complete suite passes
+  695 tests with 39 existing skips; compileall and `git diff --check` pass.
+
+~~~text
+change_origin: codex-bootstrap
+implementation_scope: authenticated-ingress-rate-bucket-hotfix
+per_ip_unauthenticated_limit: 30-per-60-seconds
+successful_authenticated_request_charged_to_unauth_bucket: false
+identity_exact_marker_removal: true
+focused_tests: 10/10-pass
+complete_tests: 695-pass-39-existing-skips
+coding_tools_mcp_modified: false
+schema_impact: none
+v4_enabled: false
+~~~

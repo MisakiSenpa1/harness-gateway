@@ -24,6 +24,7 @@ from harness_gateway.ingress.mcp_sdk import (
     IngressHTTPConfig,
     MODERN_INBOUND_PROTOCOL_VERSION,
     _AUTHENTICATION,
+    _IngressLimiter,
 )
 from harness_gateway.ingress.projection import GatewayResultProjector
 from harness_gateway.ingress.service import GatewayService
@@ -629,6 +630,77 @@ class BoundedAuthenticatedASGITests(unittest.TestCase):
                     b"access-control-allow-origin", dict(result[0]["headers"])
                 )
         self.assertEqual([], introspector.calls)
+
+
+    def test_authenticated_requests_do_not_consume_unauthenticated_per_ip_quota(self) -> None:
+        introspector = _Introspector(_introspection())
+        app = BoundedAuthenticatedASGI(
+            self._inner([]), verifier=_verifier(introspector), mcp_path="/mcp"
+        )
+
+        statuses = [
+            asyncio.run(
+                _asgi_call(
+                    app,
+                    headers=[(b"authorization", b"Bearer opaque-token")],
+                )
+            )[0]["status"]
+            for _ in range(31)
+        ]
+
+        self.assertEqual([200] * 31, statuses)
+        self.assertEqual([b"opaque-token"] * 31, introspector.calls)
+
+    def test_unauthenticated_requests_still_consume_per_ip_quota(self) -> None:
+        introspector = _Introspector(_introspection())
+        app = BoundedAuthenticatedASGI(
+            self._inner([]), verifier=_verifier(introspector), mcp_path="/mcp"
+        )
+
+        statuses = [asyncio.run(_asgi_call(app))[0]["status"] for _ in range(31)]
+
+        self.assertEqual([401] * 30 + [429], statuses)
+        self.assertEqual([], introspector.calls)
+
+    def test_authenticated_marker_removal_is_identity_exact_at_equal_timestamps(self) -> None:
+        async def exercise() -> None:
+            limiter = _IngressLimiter(clock=lambda: 100.0)
+            first = await limiter.enter("203.0.113.7")
+            second = await limiter.enter("203.0.113.7")
+            self.assertIsNotNone(first)
+            self.assertIsNotNone(second)
+            assert first is not None and second is not None
+
+            await limiter.authenticated(first)
+
+            self.assertEqual([second], list(limiter._per_ip["203.0.113.7"]))
+            await limiter.leave(first)
+            await limiter.leave(second)
+            self.assertEqual(0, limiter._active)
+            self.assertEqual(0, limiter._preauth)
+
+        asyncio.run(exercise())
+
+    def test_delayed_auth_after_bucket_prune_leaves_counters_balanced(self) -> None:
+        async def exercise() -> None:
+            now = [0.0]
+            limiter = _IngressLimiter(clock=lambda: now[0])
+            first = await limiter.enter("203.0.113.7")
+            self.assertIsNotNone(first)
+            assert first is not None
+            now[0] = 61.0
+            second = await limiter.enter("203.0.113.7")
+            self.assertIsNotNone(second)
+            assert second is not None
+
+            await limiter.authenticated(first)
+            await limiter.leave(first)
+            await limiter.leave(second)
+
+            self.assertEqual(0, limiter._active)
+            self.assertEqual(0, limiter._preauth)
+
+        asyncio.run(exercise())
 
 
 if __name__ == "__main__":

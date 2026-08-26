@@ -410,19 +410,27 @@ def _validate_json_body(body: bytes) -> None:
             stack.extend((child, depth + 1) for child in item)
 
 
+@dataclass(eq=False, slots=True)
+class _IngressAdmission:
+    client_ip: str
+    issued_at: float
+    preauth: bool = True
+    active: bool = True
+
+
 class _IngressLimiter:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = asyncio.Lock()
         self._active = 0
         self._preauth = 0
-        self._per_ip: dict[str, deque[float]] = defaultdict(deque)
+        self._per_ip: dict[str, deque[_IngressAdmission]] = defaultdict(deque)
 
-    async def enter(self, client_ip: str) -> bool:
+    async def enter(self, client_ip: str) -> _IngressAdmission | None:
         async with self._lock:
             now = self._clock()
             bucket = self._per_ip[client_ip]
-            while bucket and bucket[0] <= now - 60.0:
+            while bucket and bucket[0].issued_at <= now - 60.0:
                 bucket.popleft()
             if (
                 self._active >= MAX_INGRESS_CONNECTIONS
@@ -430,21 +438,37 @@ class _IngressLimiter:
                 or len(bucket)
                 >= MAX_INGRESS_UNAUTHENTICATED_REQUESTS_PER_MINUTE_PER_IP
             ):
-                return False
+                return None
+            admission = _IngressAdmission(client_ip=client_ip, issued_at=now)
             self._active += 1
             self._preauth += 1
-            bucket.append(now)
-            return True
+            bucket.append(admission)
+            return admission
 
-    async def authenticated(self) -> None:
+    async def authenticated(self, admission: _IngressAdmission) -> None:
         async with self._lock:
+            if not admission.active or not admission.preauth:
+                raise RuntimeError("invalid ingress authentication admission")
+            bucket = self._per_ip.get(admission.client_ip)
+            if bucket is not None:
+                for index, marker in enumerate(bucket):
+                    if marker is admission:
+                        del bucket[index]
+                        break
+                if not bucket:
+                    self._per_ip.pop(admission.client_ip, None)
             self._preauth -= 1
+            admission.preauth = False
 
-    async def leave(self, *, authenticated: bool) -> None:
+    async def leave(self, admission: _IngressAdmission) -> None:
         async with self._lock:
+            if not admission.active:
+                raise RuntimeError("invalid ingress leave admission")
             self._active -= 1
-            if not authenticated:
+            admission.active = False
+            if admission.preauth:
                 self._preauth -= 1
+                admission.preauth = False
 
 
 class BoundedAuthenticatedASGI:
@@ -515,10 +539,10 @@ class BoundedAuthenticatedASGI:
             if isinstance(client, tuple) and client and isinstance(client[0], str)
             else "unknown"
         )
-        if not await self._limiter.enter(client_ip):
+        admission = await self._limiter.enter(client_ip)
+        if admission is None:
             await self._reject(send, 429, IngressFailureCode.QUOTA_EXCEEDED.value)
             return
-        authenticated = False
         try:
             if method == "OPTIONS" and path == self._mcp_path:
                 if preflight_origin is None:
@@ -599,8 +623,7 @@ class BoundedAuthenticatedASGI:
                             ),
                         )
                     return
-                await self._limiter.authenticated()
-                authenticated = True
+                await self._limiter.authenticated(admission)
 
             sent_sse_events = 0
             is_sse = False
@@ -646,7 +669,7 @@ class BoundedAuthenticatedASGI:
                 if token is not None:
                     _AUTHENTICATION.reset(token)
         finally:
-            await self._limiter.leave(authenticated=authenticated)
+            await self._limiter.leave(admission)
 
     def _cors_origin(
         self, path: object, headers: list[tuple[bytes, bytes]]
