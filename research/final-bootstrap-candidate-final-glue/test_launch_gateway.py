@@ -135,6 +135,37 @@ class LaunchGatewayTests(unittest.TestCase):
 
 
 class CandidateControlTests(unittest.TestCase):
+    def test_provision_handoff_requires_the_github_offsite_remote(self) -> None:
+        control = _load_control()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "gateway.sqlite3"
+            database.touch()
+            completed = SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    b'{"phase":"runtime_restricted","binding_sha256":"'
+                    + b"f" * 64
+                    + b'"}\n'
+                ),
+            )
+            with (
+                mock.patch.object(control, "DATABASE_PATH", database),
+                mock.patch.object(control, "HANDOFF_PLAN_PATH", root / "plan.json"),
+                mock.patch.object(control, "HANDOFF_STATE_PATH", root / "state.json"),
+                mock.patch.object(control, "HANDOFF_BINDING_PATH", root / "binding.json"),
+                mock.patch.object(control, "_assert_staged_for_handoff"),
+                mock.patch.object(control, "_pid", return_value=None),
+                mock.patch.object(control, "_handoff_environment", return_value={}),
+                mock.patch.object(control, "_assert_materialized", return_value=object()),
+                mock.patch.object(control.subprocess, "run", return_value=completed) as run,
+            ):
+                control.provision_handoff()
+
+        command = run.call_args.args[0]
+        offsite_index = command.index("--offsite-remote")
+        self.assertEqual("github", command[offsite_index + 1])
+
     def test_health_uses_the_candidate_startup_response_bound(self) -> None:
         control = _load_control()
         with mock.patch.object(

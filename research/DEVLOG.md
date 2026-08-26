@@ -4140,3 +4140,37 @@ database_schema_changed: false
 deployment_changed: false
 v4_enabled: false
 ~~~
+
+## 2026-08-27 GitHub offsite release gate
+
+- Added `research/offsite_git_backup.py`, a standard-library Git wrapper that
+  validates the sealed release ref, pushes all local branches and tags, then
+  verifies every local ref against the offsite remote by exact object ID.
+- Added a real temporary-repository regression proving branch/tag propagation
+  and required-release-SHA verification.
+- `candidate_handoff_runner.py` now requires `--offsite-remote` and executes
+  the offsite gate before runtime authority loading or Candidate worktree
+  preparation. A failed mirror cannot start the new handoff.
+- Candidate-Final `provision_handoff()` passes the fixed `github` remote name;
+  a controller regression locks that production invocation contract.
+- The central Harness bare repository now has a credential-free `github`
+  remote pointing at `https://github.com/MisakiSenpa1/harness-gateway.git`.
+  Non-interactive write authentication remains host Git configuration and is
+  the only deployment prerequisite not supplied by tracked source.
+- Focused verification currently passes offsite mirror 1/1, handoff runner
+  5/5, and Candidate controller 18/18.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: github-offsite-release-gate
+offsite_gate_position: before-candidate-handoff
+offsite_remote: github
+exact_ref_verification: true
+automatic_candidate_on_backup_failure: denied
+focused_offsite_tests: 1/1-pass
+candidate_handoff_runner_tests: 5/5-pass
+candidate_controller_tests: 18/18-pass
+unattended_git_write_auth: pending-host-credential-configuration
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

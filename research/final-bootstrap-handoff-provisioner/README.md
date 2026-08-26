@@ -59,8 +59,14 @@ components plus a `presentation_producer` with exactly two methods:
 The runner obtains the three one-use signed presentations only in memory and
 passes each once to the provisioner through an anonymous `/proc/self/fd/*`
 pipe.  It creates no presentation file and prints only the provisioner's
-digest-only result.  It rejects every non-POSIX host.  No credential, key,
-presentation, or configuration path is an argument or environment value:
+digest-only result.  Before loading the deployment runtime or preparing a
+Candidate worktree, it pushes every local branch and tag from the sealed source
+bare repository to the required offsite Git remote and verifies every local
+ref by object ID.  A failed push or verification aborts the handoff before any
+Candidate state changes.  It rejects every non-POSIX host.  No credential, key,
+presentation, or configuration path is an argument or environment value; Git
+authentication is resolved by the named remote's normal repository-local Git
+configuration:
 
 ```text
 PYTHONPATH=src:research/final-bootstrap-handoff-provisioner \
@@ -68,6 +74,7 @@ PYTHONPATH=src:research/final-bootstrap-handoff-provisioner \
   --plan HANDOFF_PLAN.json --state HANDOFF_STATE.json --database GATEWAY.sqlite3 \
   --binding-output HANDOFF_BINDING.json \
   --runtime-context DEPLOYMENT_OWNED_MODULE:build_candidate_handoff_runtime \
+  --offsite-remote github \
   --create-grant-expires-at UTC_TIMESTAMP \
   --bootstrap-lease-expires-at UTC_TIMESTAMP \
   --runtime-lease-expires-at UTC_TIMESTAMP

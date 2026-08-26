@@ -119,6 +119,75 @@ def _plan() -> provision.HandoffPlan:
 
 
 class CandidateHandoffRunnerTests(unittest.TestCase):
+    def test_main_requires_offsite_backup_before_handoff(self) -> None:
+        plan = _plan()
+        events: list[str] = []
+
+        class FakeRunner:
+            def __init__(self, **kwargs: object) -> None:
+                del kwargs
+                events.append("runner-created")
+
+            def run(self, **kwargs: str) -> dict[str, object]:
+                del kwargs
+                events.append("handoff")
+                return {"phase": "runtime_restricted"}
+
+        def fake_backup(**kwargs: object) -> object:
+            self.assertEqual(Path(plan.source_bare_repository), kwargs["repo"])
+            self.assertEqual("github", kwargs["remote"])
+            self.assertEqual(plan.expected_push_ref, kwargs["required_ref"])
+            self.assertEqual(plan.worktree_commit, kwargs["expected_commit"])
+            events.append("backup")
+            return object()
+
+        arguments = [
+            "--plan", "/sealed/plan.json",
+            "--state", "/sealed/state.json",
+            "--database", "/sealed/gateway.sqlite3",
+            "--binding-output", "/sealed/binding.json",
+            "--runtime-context", "deployment:factory",
+            "--offsite-remote", "github",
+            "--create-grant-expires-at", "2026-08-22T00:05:00.000000Z",
+            "--bootstrap-lease-expires-at", "2026-08-22T00:30:00.000000Z",
+            "--runtime-lease-expires-at", "2026-08-22T00:25:00.000000Z",
+        ]
+        with (
+            mock.patch.object(provision.HandoffPlan, "load", return_value=plan),
+            mock.patch.object(runner, "load_candidate_handoff_runtime", return_value=object()),
+            mock.patch.object(runner, "CandidateHandoffRunner", FakeRunner),
+            mock.patch.object(runner.offsite_git_backup, "backup_repository", side_effect=fake_backup),
+        ):
+            self.assertEqual(0, runner.main(arguments))
+
+        self.assertEqual(["backup", "runner-created", "handoff"], events)
+
+    def test_main_stops_before_handoff_when_offsite_backup_fails(self) -> None:
+        plan = _plan()
+        arguments = [
+            "--plan", "/sealed/plan.json",
+            "--state", "/sealed/state.json",
+            "--database", "/sealed/gateway.sqlite3",
+            "--binding-output", "/sealed/binding.json",
+            "--runtime-context", "deployment:factory",
+            "--offsite-remote", "github",
+            "--create-grant-expires-at", "2026-08-22T00:05:00.000000Z",
+            "--bootstrap-lease-expires-at", "2026-08-22T00:30:00.000000Z",
+            "--runtime-lease-expires-at", "2026-08-22T00:25:00.000000Z",
+        ]
+        with (
+            mock.patch.object(provision.HandoffPlan, "load", return_value=plan),
+            mock.patch.object(
+                runner.offsite_git_backup,
+                "backup_repository",
+                side_effect=RuntimeError("offsite unavailable"),
+            ),
+            mock.patch.object(runner, "CandidateHandoffRunner") as candidate_runner,
+        ):
+            self.assertEqual(1, runner.main(arguments))
+
+        candidate_runner.assert_not_called()
+
     def test_anonymous_pipe_is_vps_only_and_never_names_a_file(self) -> None:
         if os.name != "posix":
             with self.assertRaises(runner.CandidateRunnerError):

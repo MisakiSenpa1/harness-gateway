@@ -20,6 +20,7 @@ import hashlib
 import importlib
 import json
 import os
+import subprocess
 import sys
 import threading
 from contextlib import contextmanager
@@ -40,6 +41,12 @@ from harness_gateway.core.contracts import (
 from harness_gateway.storage import SQLiteStorage
 
 import handoff_provision as provision
+
+RESEARCH_ROOT = Path(__file__).resolve().parent.parent
+if str(RESEARCH_ROOT) not in sys.path:
+    sys.path.insert(0, str(RESEARCH_ROOT))
+
+import offsite_git_backup
 
 
 _FACTORY = provision._FACTORY
@@ -377,16 +384,30 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--database", required=True, type=Path)
     parser.add_argument("--binding-output", required=True, type=Path)
     parser.add_argument("--runtime-context", required=True)
+    parser.add_argument("--offsite-remote", required=True)
     parser.add_argument("--create-grant-expires-at", required=True)
     parser.add_argument("--bootstrap-lease-expires-at", required=True)
     parser.add_argument("--runtime-lease-expires-at", required=True)
     return parser
 
 
+def _verify_offsite_backup(plan: provision.HandoffPlan, remote: str) -> None:
+    try:
+        offsite_git_backup.backup_repository(
+            repo=Path(plan.source_bare_repository),
+            remote=remote,
+            required_ref=plan.expected_push_ref,
+            expected_commit=plan.worktree_commit,
+        )
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        raise CandidateRunnerError("offsite Git backup verification failed") from exc
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         plan = provision.HandoffPlan.load(args.plan)
+        _verify_offsite_backup(plan, args.offsite_remote)
         runtime = load_candidate_handoff_runtime(args.runtime_context)
         result = CandidateHandoffRunner(
             plan=plan,

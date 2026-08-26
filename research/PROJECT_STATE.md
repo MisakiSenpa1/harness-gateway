@@ -3403,3 +3403,46 @@ coding_tools_mcp_modified: false
 schema_impact: none
 v4_enabled: false
 ~~~
+
+## GitHub offsite release gate (2026-08-27)
+
+The Harness self-iteration release path now has an explicit offsite Git gate
+before Candidate materialization. `research/offsite_git_backup.py` uses Git's
+native transport to push every local head and tag from the sealed central bare
+repository, then reads the remote refs and requires every local ref to resolve
+to the identical object ID. The required release ref must already equal the
+sealed full `worktree_commit` before any push begins.
+
+`candidate_handoff_runner.py` requires `--offsite-remote` and runs this gate
+before loading deployment authority runtime or calling `prepare_worktree()`.
+Push or verification failure therefore terminates the new handoff without
+touching the existing predecessor Candidate. Candidate-Final control passes the
+fixed repository-local remote name `github`; the central bare repository now
+maps that name to `https://github.com/MisakiSenpa1/harness-gateway.git` without
+embedding credentials in source or the remote URL.
+
+Focused TDD verification passes the standalone real-Git mirror test 1/1, the
+candidate handoff runner tests 5/5, and Candidate controller tests 18/18. Host
+Git write authentication for unattended pushes remains deployment
+configuration: the remote is configured, while the operator credential helper
+still needs a non-interactive Git credential before the first automated
+Candidate handoff can pass the offsite gate.
+
+~~~text
+change_origin: chatgpt-web-through-harness
+implementation_scope: github-offsite-release-gate
+source_branch: task/offsite-backup-release-closure
+offsite_remote_name: github
+offsite_remote_url: https://github.com/MisakiSenpa1/harness-gateway.git
+offsite_push_heads: all
+offsite_push_tags: all
+offsite_verification: exact-local-ref-object-id
+candidate_handoff_before_offsite_success: denied
+predecessor_runtime_modified_on_offsite_failure: false
+focused_offsite_tests: 1/1-pass
+candidate_handoff_runner_tests: 5/5-pass
+candidate_controller_tests: 18/18-pass
+unattended_git_write_auth: pending-host-credential-configuration
+coding_tools_mcp_modified: false
+v4_enabled: false
+~~~

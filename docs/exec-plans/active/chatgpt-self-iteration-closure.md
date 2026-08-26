@@ -32,6 +32,15 @@ loop or changing the production Coding Tools MCP service:
   source-file mutation is permitted in the Git closure command.
 - Commit and push must occur only after focused tests, compile checks,
   `git diff --check`, complete diff review, and status review pass.
+- The release source bare repository has a dedicated `github` offsite remote.
+  Before a new Candidate handoff begins, `research/offsite_git_backup.py`
+  pushes all local heads and tags to that remote and verifies every local ref
+  by exact object ID.  This offsite gate runs before runtime authority loading,
+  worktree preparation, database staging, or any public-route change.
+- Offsite push or verification failure aborts the new Candidate handoff.  It
+  does not stop, restart, mutate, or roll back the already-running predecessor.
+  Git authentication is repository-local deployment configuration and is not
+  embedded in source, handoff plans, or Candidate runtime arguments.
 
 ## Test closure
 
@@ -49,9 +58,11 @@ loop or changing the production Coding Tools MCP service:
 
 ## Candidate and release closure
 
-- A release is identified by one full Git commit SHA on
-  `task/chatgpt-self-iteration-handoff` and the matching pushed bare-repository
-  ref. No dirty worktree is a release input.
+- A release is identified by one full Git commit SHA on its sealed task source
+  branch and the matching pushed bare-repository ref. No dirty worktree is a
+  release input.  Candidate materialization additionally requires that the
+  same source ref, and every other local head/tag, is present on the offsite
+  `github` remote at the same object ID.
 - The handoff provisioner may consume a pre-existing canonical task ref only
   when the bare ref resolves to the exact sealed full `worktree_commit`; it
   never creates, moves, force-updates, or otherwise repairs a differing ref.
@@ -103,8 +114,9 @@ loop or changing the production Coding Tools MCP service:
 ## Completion condition
 
 The loop is complete when one commit produced from the Harness-owned worktree
-is pushed, its Candidate passes the complete acceptance gate, the public route
-and private CTM backend both resolve to that same sealed generation after
-promotion (or the prior generation is proven restored on failure), and the
-same ChatGPT Harness connection can read and execute against the resulting Git
-worktree without a manual CTM workspace switch.
+is pushed to the central bare repository and independently verified on the
+offsite Git remote, its Candidate passes the complete acceptance gate, the
+public route and private CTM backend both resolve to that same sealed generation
+after promotion (or the prior generation is proven restored on failure), and
+the same ChatGPT Harness connection can read and execute against the resulting
+Git worktree without a manual CTM workspace switch.

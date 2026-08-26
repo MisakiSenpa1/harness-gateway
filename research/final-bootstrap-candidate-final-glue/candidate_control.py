@@ -79,6 +79,7 @@ CANDIDATE_HEALTH_RESPONSE_TIMEOUT_SECONDS = 30
 CTM_BACKEND_PORT = 28668
 CTM_BACKEND_RESPONSE_TIMEOUT_SECONDS = 10
 CTM_BACKEND_START_TIMEOUT_SECONDS = 15
+OFFSITE_REMOTE_NAME = "github"
 CTM_BACKEND_SOURCE_ROOT = Path(
     "/srv/chatgpt-mcp-workspace/research/coding-tools-mcp-harness-backend-mode"
 )
@@ -961,6 +962,8 @@ def provision_handoff() -> None:
         str(HANDOFF_BINDING_PATH),
         "--runtime-context",
         "gateway_runtime:build_candidate_handoff_runtime",
+        "--offsite-remote",
+        OFFSITE_REMOTE_NAME,
         "--create-grant-expires-at",
         _timestamp_after(300),
         "--bootstrap-lease-expires-at",
