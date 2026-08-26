@@ -58,11 +58,11 @@ loop or changing the production Coding Tools MCP service:
 
 ## Candidate and release closure
 
-- A release is identified by one full Git commit SHA on its sealed task source
-  branch and the matching pushed bare-repository ref. No dirty worktree is a
-  release input.  Candidate materialization additionally requires that the
-  same source ref, and every other local head/tag, is present on the offsite
-  `github` remote at the same object ID.
+- A release is identified by one full Git commit SHA on the canonical
+  `task/chatgpt-self-iteration-handoff` source branch and the matching pushed
+  bare-repository ref. No dirty worktree is a release input. Candidate handoff
+  additionally requires that this canonical ref, and every other local
+  head/tag, is present on the offsite `github` remote at the same object ID.
 - The handoff provisioner may consume a pre-existing canonical task ref only
   when the bare ref resolves to the exact sealed full `worktree_commit`; it
   never creates, moves, force-updates, or otherwise repairs a differing ref.
