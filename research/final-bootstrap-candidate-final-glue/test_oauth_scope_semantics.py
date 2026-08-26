@@ -11,6 +11,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +27,13 @@ from types import SimpleNamespace
 SUPPORTED_SCOPES = ()
 DOWNSTREAM_CLIENT_ID = "fixed-downstream-client"
 EXPECTED_CATALOG_LOCK_SHA256 = ""
+UPSTREAM_AUTHORIZE_ENDPOINT = "https://upstream.example/oauth/authorize"
+UPSTREAM_REGISTER_ENDPOINT = "https://upstream.example/oauth/register"
+UPSTREAM_TOKEN_ENDPOINT = "https://upstream.example/oauth/token"
+UPSTREAM_ISSUER = "https://upstream.example"
+UPSTREAM_FLOW_SECONDS = 300
+AUTHORIZATION_CODE_SECONDS = 60
+MAX_OAUTH_STATE_ENTRIES = 128
 
 class OAuthError(Exception):
     def __init__(self, code, status):
@@ -50,6 +58,8 @@ def _opaque(prefix):
     global _opaque_counter
     _opaque_counter += 1
     return prefix + str(_opaque_counter)
+def _pkce_challenge(value):
+    return "challenge-" + value
 
 def _scope_tuple(value):
     scopes = tuple(sorted(value.split()))
@@ -94,6 +104,12 @@ class OAuthBroker:
         self._downstream_tokens = downstream_tokens
         self._lock = threading.RLock()
         self._registered_redirects = set()
+        self._pending = {}
+        self._codes = {}
+        self._upstream_client_id = None
+        self._upstream_network_lock = threading.Lock()
+    def _prune_locked(self):
+        return None
     def _valid_redirect_uri(self, value):
         return value
     def _ensure_upstream_fresh(self):
@@ -212,6 +228,7 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
             project_id="project",
             public_origin="https://harness.example",
             task_id="task",
+            upstream_callback_uri="https://harness.example/oauth/upstream/callback",
         )
         self.tokens = self.module._CandidateDownstreamTokenStore(self.config)
 
@@ -372,6 +389,97 @@ class CandidateOAuthScopeSemanticsTests(unittest.TestCase):
         self.assertIn('"token_count":1', audit)
         self.assertNotIn("private-unknown-scope", audit)
         self.assertNotIn(refresh, audit)
+
+    def test_upstream_dcr_ambiguous_result_retries_once_without_changing_contract(self) -> None:
+        broker = self.module._CandidateOAuthBroker(self.config, object(), self.tokens)
+        first = self.module.CandidateOAuthTransportError(
+            "upstream_oauth_result_unknown",
+            request_sent=True,
+            retryable=False,
+        )
+        with mock.patch.object(
+            self.module._CANDIDATE_UPSTREAM_TRANSPORT,
+            "post_json",
+            side_effect=(first, {"client_id": "replacement-client"}),
+        ) as post_json:
+            client_id = broker._upstream_client()
+        self.assertEqual("replacement-client", client_id)
+        self.assertEqual(2, post_json.call_count)
+        self.assertEqual("replacement-client", broker._upstream_client_id)
+
+    def test_ambiguous_token_result_starts_new_pkce_flow_without_replaying_code(self) -> None:
+        broker = self.module._CandidateOAuthBroker(self.config, object(), self.tokens)
+        broker._upstream_client_id = "upstream-client"
+        pending = self.module._CandidatePendingFederation(
+            redirect_uri="https://chatgpt.example/callback",
+            downstream_state="downstream-state",
+            downstream_code_challenge="downstream-challenge",
+            scopes=("coding.read", "harness.read"),
+            upstream_code_verifier="old-verifier",
+            expires_at=self.module.time.monotonic() + 300,
+            refreshable=True,
+        )
+        broker._pending["old-upstream-state"] = pending
+        ambiguous = self.module.CandidateOAuthTransportError(
+            "upstream_oauth_result_unknown",
+            request_sent=True,
+            retryable=False,
+        )
+        with mock.patch.object(
+            self.module._CANDIDATE_UPSTREAM_TRANSPORT,
+            "post_form",
+            side_effect=ambiguous,
+        ) as post_form:
+            location = broker.finish_upstream(
+                {"state": ["old-upstream-state"], "code": ["old-code"]}
+            )
+        self.assertEqual(1, post_form.call_count)
+        self.assertEqual("old-code", post_form.call_args.args[1]["code"])
+        self.assertTrue(
+            location.startswith(self.module._RUNTIME.UPSTREAM_AUTHORIZE_ENDPOINT + "?")
+        )
+        self.assertNotIn("old-upstream-state", broker._pending)
+        self.assertEqual(1, len(broker._pending))
+        new_state, restarted = next(iter(broker._pending.items()))
+        self.assertNotEqual("old-upstream-state", new_state)
+        self.assertEqual(1, restarted.upstream_restart_count)
+        self.assertIsNotNone(restarted.upstream_code_verifier)
+        self.assertNotEqual("old-verifier", restarted.upstream_code_verifier)
+        self.assertEqual(0, broker._candidate_code_reservations)
+
+    def test_second_ambiguous_token_result_fails_closed_without_replaying_code(self) -> None:
+        broker = self.module._CandidateOAuthBroker(self.config, object(), self.tokens)
+        broker._upstream_client_id = "upstream-client"
+        pending = self.module._CandidatePendingFederation(
+            redirect_uri="https://chatgpt.example/callback",
+            downstream_state="downstream-state",
+            downstream_code_challenge="downstream-challenge",
+            scopes=("coding.read", "harness.read"),
+            upstream_code_verifier="retry-verifier",
+            expires_at=self.module.time.monotonic() + 300,
+            refreshable=True,
+            upstream_restart_count=1,
+        )
+        broker._pending["retry-upstream-state"] = pending
+        ambiguous = self.module.CandidateOAuthTransportError(
+            "upstream_oauth_result_unknown",
+            request_sent=True,
+            retryable=False,
+        )
+        with mock.patch.object(
+            self.module._CANDIDATE_UPSTREAM_TRANSPORT,
+            "post_form",
+            side_effect=ambiguous,
+        ) as post_form:
+            self._assert_oauth_error(
+                lambda: broker.finish_upstream(
+                    {"state": ["retry-upstream-state"], "code": ["retry-code"]}
+                ),
+                "upstream_oauth_result_unknown",
+            )
+        self.assertEqual(1, post_form.call_count)
+        self.assertEqual("retry-code", post_form.call_args.args[1]["code"])
+        self.assertEqual("unknown", pending.phase)
 
     def test_temporary_diagnostic_is_absent(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")

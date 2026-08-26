@@ -3371,3 +3371,35 @@ complete_tests: 695-pass-39-existing-skips
 coding_tools_mcp_modified: false
 v4_enabled: false
 ~~~
+
+## Upstream OAuth ambiguous-result recovery (2026-08-26)
+
+Candidate-Final now has bounded recovery for the real reconnect failure
+`upstream_oauth_result_unknown`. Upstream DCR may be repeated once when the
+transport reports a retry-safe or post-dispatch ambiguous registration result.
+Authorization-code token exchange remains strictly non-replayable: when its
+request was sent but the result is unknown, Candidate-Final discards that
+code/verifier and redirects through one fresh PKCE authorization state instead
+of resending the old code. A second ambiguous token result fails closed.
+
+The repair changes no OAuth scope vocabulary, downstream project refresh
+semantics, token lifetime, DCR redirect contract, authority, catalog, storage
+schema, CTM backend, Coding Tools MCP service, or V4 behavior. The connector
+was unavailable while repairing its own OAuth bridge, so the accepted
+ADR-0001/self-iteration rescue path was used for this bounded source change.
+Dependency-complete E5 verification passes controller 17/17, OAuth
+scope/recovery 13/13, generation continuity 6/6, compileall, and
+`git diff --check` before release staging.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-recovery-rescue
+implementation_scope: upstream-oauth-ambiguous-result-recovery
+dcr_ambiguous_retry_limit: 1
+authorization_code_replay: denied
+fresh_pkce_restart_limit: 1
+second_ambiguous_result: fail-closed
+focused_regressions: 36/36-pass
+coding_tools_mcp_modified: false
+schema_impact: none
+v4_enabled: false
+~~~

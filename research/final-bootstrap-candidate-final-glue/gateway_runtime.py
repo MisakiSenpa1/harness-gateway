@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Mapping
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from handoff_binding import (
@@ -115,6 +115,8 @@ PREDECESSOR_PATH = ROOT / "predecessor.json"
 CANDIDATE_AUTHORITY_RENEWAL_INTERVAL_SECONDS = 300
 CANDIDATE_AUTHORITY_RENEWAL_THRESHOLD_SECONDS = 900
 CANDIDATE_AUTHORITY_RENEWAL_LEASE_SECONDS = 3300
+CANDIDATE_UPSTREAM_DCR_MAX_ATTEMPTS = 2
+CANDIDATE_UPSTREAM_AMBIGUOUS_REAUTH_MAX_ATTEMPTS = 1
 INTROSPECTION_MTLS_EXPIRING_SOON_SECONDS = 7 * 24 * 60 * 60
 INTROSPECTION_MTLS_MAX_VALIDITY_SECONDS = 367 * 24 * 60 * 60
 
@@ -377,6 +379,7 @@ class _CandidatePendingFederation:
     phase: str = "pending"
     outcome: str | None = None
     reservation: bool = False
+    upstream_restart_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -586,21 +589,43 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
                 cached = self._upstream_client_id
             if cached is not None:
                 return cached
-            try:
-                registration = _CANDIDATE_UPSTREAM_TRANSPORT.post_json(
-                    _RUNTIME.UPSTREAM_REGISTER_ENDPOINT,
-                    {
-                        "client_name": "Harness Gateway Candidate-Final isolated broker",
-                        "grant_types": ["authorization_code"],
-                        "redirect_uris": [self._config.upstream_callback_uri],
-                        "response_types": ["code"],
-                        "token_endpoint_auth_method": "none",
-                    },
-                )
-            except CandidateOAuthTransportError as exc:
-                raise self._safe_upstream_error(exc) from None
-            except Exception:
-                raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503) from None
+            registration: Mapping[str, object] | None = None
+            for attempt in range(CANDIDATE_UPSTREAM_DCR_MAX_ATTEMPTS):
+                try:
+                    registration = _CANDIDATE_UPSTREAM_TRANSPORT.post_json(
+                        _RUNTIME.UPSTREAM_REGISTER_ENDPOINT,
+                        {
+                            "client_name": "Harness Gateway Candidate-Final isolated broker",
+                            "grant_types": ["authorization_code"],
+                            "redirect_uris": [self._config.upstream_callback_uri],
+                            "response_types": ["code"],
+                            "token_endpoint_auth_method": "none",
+                        },
+                    )
+                    break
+                except CandidateOAuthTransportError as exc:
+                    safe_retry = exc.retryable or (
+                        exc.safe_reason == "upstream_oauth_result_unknown"
+                        and exc.request_sent
+                    )
+                    if (
+                        safe_retry
+                        and attempt + 1 < CANDIDATE_UPSTREAM_DCR_MAX_ATTEMPTS
+                    ):
+                        _candidate_oauth_audit(
+                            "upstream_dcr_retry",
+                            attempt=attempt + 1,
+                            reason=exc.safe_reason,
+                            request_sent=exc.request_sent,
+                        )
+                        continue
+                    raise self._safe_upstream_error(exc) from None
+                except Exception:
+                    raise _RUNTIME.OAuthError(
+                        "upstream_oauth_result_unknown", 503
+                    ) from None
+            if registration is None:
+                raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503)
             client_id = registration.get("client_id")
             if not isinstance(client_id, str) or not client_id:
                 raise _RUNTIME.OAuthError("upstream_oauth_registration_rejected", 503)
@@ -647,6 +672,56 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
             pending.redirect_uri,
             state=pending.downstream_state,
             code=self._completion_code(state),
+        )
+
+    def _restart_ambiguous_upstream_authorization(
+        self,
+        state: str,
+        pending: _CandidatePendingFederation,
+        client_id: str,
+    ) -> str:
+        if (
+            pending.upstream_restart_count
+            >= CANDIDATE_UPSTREAM_AMBIGUOUS_REAUTH_MAX_ATTEMPTS
+        ):
+            self._terminal_claim(state, "unknown")
+            raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503)
+        upstream_state = _RUNTIME._opaque("hg_us_")
+        upstream_verifier = secrets.token_urlsafe(64)
+        replacement = _CandidatePendingFederation(
+            redirect_uri=pending.redirect_uri,
+            downstream_state=pending.downstream_state,
+            downstream_code_challenge=pending.downstream_code_challenge,
+            scopes=pending.scopes,
+            upstream_code_verifier=upstream_verifier,
+            expires_at=pending.expires_at,
+            refreshable=pending.refreshable,
+            upstream_restart_count=pending.upstream_restart_count + 1,
+        )
+        with self._lock:
+            current = self._pending.get(state)
+            if current is not pending or not pending.reservation:
+                raise _RUNTIME.OAuthError("upstream_oauth_result_unknown", 503)
+            self._candidate_code_reservations -= 1
+            pending.reservation = False
+            pending.upstream_code_verifier = None
+            self._pending.pop(state, None)
+            self._pending[upstream_state] = replacement
+        _candidate_oauth_audit(
+            "upstream_reauthorization",
+            attempt=replacement.upstream_restart_count,
+            reason="ambiguous_token_result",
+        )
+        return _RUNTIME.UPSTREAM_AUTHORIZE_ENDPOINT + "?" + urlencode(
+            {
+                "client_id": client_id,
+                "code_challenge": _RUNTIME._pkce_challenge(upstream_verifier),
+                "code_challenge_method": "S256",
+                "redirect_uri": self._config.upstream_callback_uri,
+                "resource": _RUNTIME.UPSTREAM_ISSUER,
+                "response_type": "code",
+                "state": upstream_state,
+            }
         )
 
     def _release_claim(self, state: str) -> None:
@@ -929,6 +1004,15 @@ class _CandidateOAuthBroker(_RUNTIME.OAuthBroker):
                     },
                 )
             except CandidateOAuthTransportError as exc:
+                if (
+                    exc.safe_reason == "upstream_oauth_result_unknown"
+                    and exc.request_sent
+                    and pending.upstream_restart_count
+                    < CANDIDATE_UPSTREAM_AMBIGUOUS_REAUTH_MAX_ATTEMPTS
+                ):
+                    return self._restart_ambiguous_upstream_authorization(
+                        state, pending, client_id
+                    )
                 if not exc.request_sent and exc.retryable:
                     self._release_claim(state)
                 elif exc.safe_reason == "upstream_oauth_token_rejected":

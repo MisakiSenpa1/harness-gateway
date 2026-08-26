@@ -4098,3 +4098,45 @@ coding_tools_mcp_modified: false
 schema_impact: none
 v4_enabled: false
 ~~~
+
+## 2026-08-26 upstream OAuth ambiguous-result recovery
+
+- A real `Harness Gateway LineTest` reconnect reached Candidate-Final
+  authorization but returned `upstream_oauth_result_unknown` before downstream
+  token issuance. The current upstream OAuth metadata and the exact
+  Candidate-Final DCR transport both verify healthy, isolating the failure to a
+  transient post-dispatch ambiguity rather than a durable issuer, redirect, or
+  Coding Tools MCP outage.
+- Candidate-Final now retries upstream DCR at most once when registration is
+  safe to repeat. An ambiguous authorization-code token exchange is never
+  replayed: the old code/verifier are discarded and one fresh upstream PKCE
+  state/verifier is created for a new authorization attempt while preserving
+  the original downstream state, challenge, scopes, refreshability, and
+  bounded expiry.
+- Automatic ambiguous-result reauthorization is limited to one restart. A
+  second ambiguous token result remains fail-closed as
+  `upstream_oauth_result_unknown`, preventing retry loops and preserving the
+  one-time authorization-code boundary.
+- The Harness connector was unavailable during this repair, so the exact
+  OAuth bridge change used the ADR-0001 direct Coding Tools rescue allowance
+  from the accepted self-iteration closure plan. Production Coding Tools MCP
+  source/service code is unchanged.
+- Dependency-complete E5 verification passes Candidate controller 17/17,
+  OAuth scope/recovery 13/13, and OAuth generation continuity 6/6, plus
+  compileall and `git diff --check`.
+
+~~~text
+change_origin: chatgpt-web-adr0001-connector-recovery-rescue
+implementation_scope: upstream-oauth-ambiguous-result-recovery
+dcr_ambiguous_retry_limit: 1
+authorization_code_replayed_after_ambiguous_result: false
+fresh_pkce_restart_limit: 1
+second_ambiguous_result: fail-closed
+candidate_controller_tests: 17/17-pass
+oauth_scope_recovery_tests: 13/13-pass
+oauth_generation_continuity_tests: 6/6-pass
+coding_tools_mcp_modified: false
+database_schema_changed: false
+deployment_changed: false
+v4_enabled: false
+~~~
